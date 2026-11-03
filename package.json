@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
+    "test": "node --experimental-strip-types --test",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -47,5 +48,9 @@
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.46.4",
     "vite": "^7.2.4"
+  },
+  "overrides": {
+    "minimatch": "^11.0.1",
+    "postcss-selector-parser": "^6.1.5"
   }
 }

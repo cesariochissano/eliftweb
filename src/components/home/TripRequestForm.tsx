@@ -152,6 +152,13 @@ export function TripRequestForm({
 
     const handleRequest = async () => {
         if (!pickup || !destination || !orderSummary) return;
+        if (
+            !GeoService.isValidCoordinates(pickup.lat, pickup.lng)
+            || !GeoService.isValidCoordinates(destination.lat, destination.lng)
+        ) {
+            alert('Não foi possível validar a localização. Seleccione novamente a origem e o destino.');
+            return;
+        }
 
         const priceToSend = orderSummary.originalPrice || orderSummary.price;
 
@@ -163,23 +170,30 @@ export function TripRequestForm({
             }
         }
 
-        await requestTrip({
-            serviceId: orderSummary.serviceId,
-            origin: pickup.address,
-            destination: destination.address,
-            price: priceToSend,
-            distance: `${orderSummary.distance.toFixed(1)} km`,
-            duration: `${orderSummary.duration} min`,
-            paymentMethod: selectedPaymentMethod,
-            originLat: pickup.lat,
-            originLng: pickup.lng,
-            destLat: destination.lat,
-            destLng: destination.lng,
-            // Pro Mode Data
-            guestName: isGuestMode ? guestName : undefined,
-            guestPhone: isGuestMode ? guestPhone : undefined,
-            notes: driverNotes
-        });
+        try {
+            await requestTrip({
+                serviceId: orderSummary.serviceId,
+                origin: pickup.address,
+                destination: destination.address,
+                price: priceToSend,
+                distance: `${orderSummary.distance.toFixed(1)} km`,
+                duration: `${orderSummary.duration} min`,
+                paymentMethod: selectedPaymentMethod,
+                originLat: pickup.lat,
+                originLng: pickup.lng,
+                destLat: destination.lat,
+                destLng: destination.lng,
+                // Pro Mode Data
+                guestName: isGuestMode ? guestName : undefined,
+                guestPhone: isGuestMode ? guestPhone : undefined,
+                notes: driverNotes
+            });
+        } catch (error) {
+            const message = error instanceof Error && error.message.includes('Saldo insuficiente')
+                ? error.message
+                : 'Não foi possível pedir a viagem. Verifique a ligação e tente novamente.';
+            alert(message);
+        }
     };
 
     // Calculate Price Effect

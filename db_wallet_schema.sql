@@ -1,165 +1,72 @@
 -- =============================================
--- eLift Wallet System - Phase 4 (Secure Ledger)
+-- eLift Wallet System — reference schema
 -- =============================================
+-- This file is not a migration for the currently audited live wallet tables.
+-- Review it with the project schema before applying; public.transactions has
+-- multiple incompatible definitions in this repository.
 
--- 1. Create Wallets Table
-create table if not exists wallets (
-    id uuid primary key default gen_random_uuid(),
-    user_id uuid references auth.users(id) not null,
-    balance numeric(12, 2) default 0.00 not null,
-    currency varchar(3) default 'MZN',
-    status varchar(20) default 'active' check (status in ('active', 'frozen')),
-    created_at timestamp with time zone default now(),
-    updated_at timestamp with time zone default now(),
-    unique(user_id)
+CREATE TABLE IF NOT EXISTS public.wallets (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id uuid REFERENCES auth.users(id) NOT NULL UNIQUE,
+    balance numeric(12, 2) DEFAULT 0.00 NOT NULL,
+    currency varchar(3) DEFAULT 'MZN',
+    status varchar(20) DEFAULT 'active' CHECK (status IN ('active', 'frozen')),
+    created_at timestamptz DEFAULT now(),
+    updated_at timestamptz DEFAULT now()
 );
 
--- 2. Create Transactions Table (The Immutable Ledger)
-create table if not exists transactions (
-    id uuid primary key default gen_random_uuid(),
-    wallet_id uuid references wallets(id) not null,
-    amount numeric(12, 2) not null, -- Positive = Credit, Negative = Debit
-    type varchar(50) not null check (type in ('TRIP_PAYMENT', 'TOPUP', 'WITHDRAWAL', 'COMMISSION_DEDUCTION', 'REFUND')),
-    reference_id uuid, -- Can be trip_id or external reference
+CREATE TABLE IF NOT EXISTS public.transactions (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    wallet_id uuid REFERENCES public.wallets(id) NOT NULL,
+    amount numeric(12, 2) NOT NULL,
+    type varchar(50) NOT NULL CHECK (
+        type IN ('TRIP_PAYMENT', 'TOPUP', 'WITHDRAWAL', 'COMMISSION_DEDUCTION', 'REFUND')
+    ),
+    reference_id uuid,
     description text,
-    status varchar(20) default 'COMPLETED' check (status in ('PENDING', 'COMPLETED', 'FAILED')),
-    created_at timestamp with time zone default now()
+    status varchar(20) DEFAULT 'COMPLETED' CHECK (status IN ('PENDING', 'COMPLETED', 'FAILED')),
+    created_at timestamptz DEFAULT now()
 );
 
--- Enable RLS
-alter table wallets enable row level security;
-alter table transactions enable row level security;
+ALTER TABLE public.wallets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.transactions ENABLE ROW LEVEL SECURITY;
 
--- Policies
-create policy "Users can view own wallet" on wallets
-    for select using (auth.uid() = user_id);
+DROP POLICY IF EXISTS "Users can view own wallet" ON public.wallets;
+CREATE POLICY "Users can view own wallet" ON public.wallets
+    FOR SELECT TO authenticated USING (auth.uid() = user_id);
 
-create policy "Users can view own transactions" on transactions
-    for select using (wallet_id in (select id from wallets where user_id = auth.uid()));
+DROP POLICY IF EXISTS "Users can view own transactions" ON public.transactions;
+CREATE POLICY "Users can view own transactions" ON public.transactions
+    FOR SELECT TO authenticated
+    USING (
+        wallet_id IN (
+            SELECT w.id FROM public.wallets AS w WHERE w.user_id = auth.uid()
+        )
+    );
 
--- =============================================
--- RPC Functions (Secure Logic)
--- =============================================
+REVOKE ALL ON TABLE public.wallets, public.transactions FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON TABLE public.wallets, public.transactions TO authenticated;
 
--- RPC 1: Initialize Wallet (Safe to call multiple times)
-create or replace function create_wallet_if_not_exists()
-returns void as $$
-begin
-    insert into wallets (user_id)
-    values (auth.uid())
-    on conflict (user_id) do nothing;
-end;
-$$ language plpgsql security definer;
+-- The only client-callable RPC here creates the caller's own wallet.
+CREATE OR REPLACE FUNCTION public.create_wallet_if_not_exists()
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $function$
+BEGIN
+    IF auth.uid() IS NULL THEN
+        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'Authentication required';
+    END IF;
 
--- RPC 2: Top Up Wallet (Simulated M-Pesa)
--- In a real scenario, this would be called by a webhook with a secret service key.
--- For this MVP, we allow authenticated users to top up (Simulated).
-create or replace function simulate_topup(amount numeric)
-returns json as $$
-declare
-    v_wallet_id uuid;
-    v_new_balance numeric;
-begin
-    -- Get Wallet
-    select id into v_wallet_id from wallets where user_id = auth.uid();
-    if v_wallet_id is null then
-        insert into wallets (user_id) values (auth.uid()) returning id into v_wallet_id;
-    end if;
+    INSERT INTO public.wallets (user_id)
+    VALUES (auth.uid())
+    ON CONFLICT (user_id) DO NOTHING;
+END;
+$function$;
 
-    -- Update Balance
-    update wallets
-    set balance = balance + amount, updated_at = now()
-    where id = v_wallet_id
-    returning balance into v_new_balance;
+REVOKE ALL ON FUNCTION public.create_wallet_if_not_exists() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.create_wallet_if_not_exists() TO authenticated;
 
-    -- Record Transaction
-    insert into transactions (wallet_id, amount, type, description, status)
-    values (v_wallet_id, amount, 'TOPUP', 'Carregamento M-Pesa (Simulado)', 'COMPLETED');
-
-    return json_build_object('success', true, 'new_balance', v_new_balance);
-end;
-$$ language plpgsql security definer;
-
--- RPC 3: Process Trip Payment (Atomic Transfer)
--- Transfers from Passenger -> Driver
--- This function executes two potential actions:
--- 1. Deduct from Passenger
--- 2. Credit to Driver (if online transaction) OR just record cash usage logic if needed.
--- Usage: Called when a trip is completed with WALLET method.
-create or replace function process_trip_payment(
-    p_trip_id uuid,
-    p_driver_id uuid,
-    p_amount numeric
-)
-returns json as $$
-declare
-    v_passenger_wallet_id uuid;
-    v_driver_wallet_id uuid;
-    v_passenger_balance numeric;
-begin
-    -- 1. Get Passenger Wallet
-    select id, balance into v_passenger_wallet_id, v_passenger_balance
-    from wallets
-    where user_id = auth.uid();
-
-    if v_passenger_wallet_id is null then
-        return json_build_object('success', false, 'error', 'Wallet not found');
-    end if;
-
-    -- 2. Check Balance
-    if v_passenger_balance < p_amount then
-        return json_build_object('success', false, 'error', 'Insufficient funds');
-    end if;
-
-    -- 3. Get Driver Wallet
-    select id into v_driver_wallet_id from wallets where user_id = p_driver_id;
-    -- Auto-create driver wallet if missing
-    if v_driver_wallet_id is null then
-        insert into wallets (user_id) values (p_driver_id) returning id into v_driver_wallet_id;
-    end if;
-
-    -- 4. Perform Transfer (Atomic)
-    -- Deduct from Passenger
-    update wallets set balance = balance - p_amount, updated_at = now() where id = v_passenger_wallet_id;
-    insert into transactions (wallet_id, amount, type, reference_id, description)
-    values (v_passenger_wallet_id, -p_amount, 'TRIP_PAYMENT', p_trip_id, 'Pagamento de Viagem');
-
-    -- Credit to Driver
-    update wallets set balance = balance + p_amount, updated_at = now() where id = v_driver_wallet_id;
-    insert into transactions (wallet_id, amount, type, reference_id, description)
-    values (v_driver_wallet_id, p_amount, 'TRIP_PAYMENT', p_trip_id, 'Recebimento de Viagem');
-
-    return json_build_object('success', true);
-exception
-    when others then
-        return json_build_object('success', false, 'error', SQLERRM);
-end;
-$$ language plpgsql security definer;
-
--- RPC 4: Deduct Commission
--- Called automatically or manually to charge the platform fee
-create or replace function deduct_commission(
-    p_driver_id uuid,
-    p_amount numeric,
-    p_trip_id uuid
-)
-returns json as $$
-declare
-    v_wallet_id uuid;
-begin
-    select id into v_wallet_id from wallets where user_id = p_driver_id;
-    
-    if v_wallet_id is null then
-        insert into wallets (user_id) values (p_driver_id) returning id into v_wallet_id;
-    end if;
-
-    -- Deduct
-    update wallets set balance = balance - p_amount, updated_at = now() where id = v_wallet_id;
-    
-    -- Record Transaction
-    insert into transactions (wallet_id, amount, type, reference_id, description)
-    values (v_wallet_id, -p_amount, 'COMMISSION_DEDUCTION', p_trip_id, 'Comissão da Plataforma');
-
-    return json_build_object('success', true);
-end;
-$$ language plpgsql security definer;
+-- Deliberately no client-callable top-up, transfer, or commission RPC is defined here.
+-- Those operations require server-verified payment events and trusted authorization.

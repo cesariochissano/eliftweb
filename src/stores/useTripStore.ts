@@ -3,6 +3,7 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import { supabase } from '../lib/supabase';
 import { EliftIntelligence } from '../lib/elift-intelligence';
 import { TripService } from '../services/trip.service';
+import { GeoService } from '../services/geo.service';
 import type { TripStatus, TripDetails, Message, PromoCode, SavedPlace } from '../types/trip';
 
 interface TripState {
@@ -188,13 +189,26 @@ export const useTripStore = create<TripState>()(
             },
 
             requestTrip: async (details) => {
+                if (get().isActionLoading || get().status !== 'IDLE') return;
+                if (!details.origin?.trim() || !details.destination?.trim()) {
+                    throw new Error('Seleccione a origem e o destino da viagem.');
+                }
+                if (
+                    !GeoService.isValidCoordinates(details.originLat, details.originLng)
+                    || !GeoService.isValidCoordinates(details.destLat, details.destLng)
+                ) {
+                    throw new Error('Não foi possível validar a localização. Seleccione novamente a origem e o destino.');
+                }
+
+                set({ isActionLoading: true });
                 try {
                     const { data: { user } } = await supabase.auth.getUser();
                     if (!user) throw new Error('User not authenticated');
 
                     // VALIDATION: Check Wallet Balance if WALLET is selected
                     if (details.paymentMethod === 'WALLET') {
-                        const { data: wallet } = await supabase.from('wallets').select('balance').eq('user_id', user.id).single();
+                        const { data: wallet, error: walletError } = await supabase.from('wallets').select('balance').eq('user_id', user.id).single();
+                        if (walletError) throw new Error('Não foi possível confirmar o saldo da carteira. Tente novamente.');
                         if (!wallet || wallet.balance < details.price) {
                             throw new Error('Saldo insuficiente na carteira. Por favor, carregue a sua conta.');
                         }
@@ -256,6 +270,8 @@ export const useTripStore = create<TripState>()(
                 } catch (err: any) {
                     console.error('Error requesting trip:', err);
                     throw err;
+                } finally {
+                    set({ isActionLoading: false });
                 }
             },
 
@@ -342,30 +358,10 @@ export const useTripStore = create<TripState>()(
                         return;
                     }
 
-                    const fare = trip.price;
-                    const commission = fare * 0.15;
-
                     set({ tripVersion: newVersion });
-                    get().logEvent(tripId, 'COMPLETED', { fare: fare, commission: commission });
-
-                    // 1. Process Core Payment via RPC (Atomic & Safe)
-                    const { error: payError } = await supabase.rpc('process_trip_payment', {
-                        p_trip_id: tripId
-                    });
-
-                    if (payError) {
-                        console.error('[RPC Error] Payment processing failed:', payError);
-                        // Log event but don't block UI completion (server will retry/audit)
-                        get().logEvent(tripId, 'PAYMENT_RPC_ERROR', { error: payError });
-                    }
-
-                    // 2. Deduct Platform Commission via RPC
-                    const { error: commError } = await supabase.rpc('deduct_commission', {
-                        p_trip_id: tripId,
-                        p_amount: commission
-                    });
-
-                    if (commError) console.error('[RPC Error] Commission deduction failed:', commError);
+                    get().logEvent(tripId, 'COMPLETED');
+                    // Financial settlement is intentionally not attempted from the client.
+                    // The current project has no verified server-side payment/commission flow.
                 } finally {
                     set({ isActionLoading: false });
                 }
@@ -742,23 +738,8 @@ export const useTripStore = create<TripState>()(
                     return;
                 }
 
-                // 2. Create Transaction (Credit to Customer, Debit to Driver? No, Tip is credit TO driver)
-                // Usually tips are paid by passenger. If payment is CASH, driver keeps it. 
-                // If payment is WALLET, we transfer from Passenger Wallet to Driver Wallet.
-                // For MVP, assuming CASH/WALLET differentiation later.
-                // Let's just record the CREDIT to driver's internal ledger for now.
-
-                const { error: txError } = await supabase.from('transactions').insert([
-                    {
-                        driver_id: trip.driverId,
-                        trip_id: tripId,
-                        amount: amount,
-                        type: 'CREDIT',
-                        description: `Gorjeta da Viagem ${tripId.slice(0, 4)}`
-                    }
-                ]);
-
-                if (txError) console.error('Error creating tip transaction:', txError);
+                // The client may record the trip tip request, but must not write to the
+                // financial ledger. Settlement needs a trusted server-side payment flow.
             },
 
             logout: async () => {

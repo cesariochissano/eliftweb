@@ -55,19 +55,6 @@ export const WalletService = {
     },
 
     /**
-     * Simulate Top Up (M-Pesa)
-     */
-    async simulateTopUp(amount: number): Promise<boolean> {
-        const { data, error } = await supabase.rpc('simulate_topup', { amount });
-
-        if (error) {
-            console.error('Topup Error:', error);
-            return false;
-        }
-        return data?.success || false;
-    },
-
-    /**
      * Watch for Wallet Changes (Realtime)
      */
     subscribeToWallet(userId: string, callback: (payload: any) => void) {

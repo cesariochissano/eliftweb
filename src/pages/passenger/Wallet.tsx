@@ -28,12 +28,18 @@ const WalletPage = () => {
                 fetchWallet();
             }
 
-            // Load Saved Payment Data
-            const cards = JSON.parse(localStorage.getItem('saved_cards') || '[]');
-            setSavedCards(cards);
+            // Older builds stored raw card numbers in localStorage. Remove those records;
+            // card data must be tokenized by a payment provider, never stored by this app.
+            localStorage.removeItem('saved_cards');
+            setSavedCards([]);
 
             const def = localStorage.getItem('default_payment_method') || 'WALLET';
-            setDefaultMethod(def);
+            if (def.startsWith('CARD:')) {
+                localStorage.setItem('default_payment_method', 'WALLET');
+                setDefaultMethod('WALLET');
+            } else {
+                setDefaultMethod(def);
+            }
         };
         init();
 

@@ -7,6 +7,18 @@ interface LocationResult {
 }
 
 export const GeoService = {
+    isValidCoordinates(lat: unknown, lng: unknown): lat is number {
+        return typeof lat === 'number'
+            && typeof lng === 'number'
+            && Number.isFinite(lat)
+            && Number.isFinite(lng)
+            && lat >= -90
+            && lat <= 90
+            && lng >= -180
+            && lng <= 180
+            && (lat !== 0 || lng !== 0);
+    },
+
     // Reverse Geocoding (Lat/Lng -> Address)
     async reverseGeocode(lat: number, lng: number): Promise<string> {
         const useGoogle = !!import.meta.env.VITE_GOOGLE_MAPS_API_KEY;

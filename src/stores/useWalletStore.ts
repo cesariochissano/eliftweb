@@ -10,7 +10,6 @@ interface WalletStore {
 
     fetchWallet: () => Promise<void>;
     fetchTransactions: () => Promise<void>;
-    topUp: (amount: number) => Promise<boolean>;
 }
 
 export const useWalletStore = create<WalletStore>((set, get) => ({
@@ -43,21 +42,6 @@ export const useWalletStore = create<WalletStore>((set, get) => ({
             set({ transactions });
         } catch (err: any) {
             console.error('Failed to fetch transactions', err);
-        }
-    },
-
-    topUp: async (amount: number) => {
-        set({ isLoading: true });
-        try {
-            const success = await WalletService.simulateTopUp(amount);
-            if (success) {
-                await get().fetchWallet(); // Refresh balance
-            }
-            set({ isLoading: false });
-            return success;
-        } catch (err: any) {
-            set({ error: err.message, isLoading: false });
-            return false;
         }
     }
 }));
