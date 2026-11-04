@@ -176,9 +176,14 @@ export const useDriverStore = create<DriverState>()(
             },
 
             addRequest: (req) => {
-                set((state) => state.incomingRequests.some((request) => request.id === req.id)
-                    ? state
-                    : { incomingRequests: [...state.incomingRequests, req] });
+                set((state) => {
+                    const existingIndex = state.incomingRequests.findIndex((request) => request.id === req.id);
+                    if (existingIndex === -1) return { incomingRequests: [...state.incomingRequests, req] };
+
+                    const incomingRequests = [...state.incomingRequests];
+                    incomingRequests[existingIndex] = { ...incomingRequests[existingIndex], ...req };
+                    return { incomingRequests };
+                });
             },
 
             ignoreRequest: (reqId) => {

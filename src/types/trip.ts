@@ -9,6 +9,7 @@ export type TripDetails = {
     distance: string; // km
     duration: string; // min
     passengerId?: string;
+    passengerName?: string;
     driverId?: string;
     paymentMethod?: 'CASH' | 'WALLET';
     originLat?: number;

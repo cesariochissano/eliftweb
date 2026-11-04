@@ -4,7 +4,7 @@ import { useTripStore } from '../../stores/useTripStore';
 import type { TripDetails } from '../../types/trip';
 import { useDriverStore } from '../../stores/useDriverStore';
 import { Button } from '../../components/ui/button';
-import { Power, User, BarChart2, Home, Bot } from 'lucide-react';
+import { Power, User, BarChart2, Home, Bot, LogOut } from 'lucide-react';
 import { useGeolocation } from '../../hooks/useGeolocation';
 import { supabase } from '../../lib/supabase';
 import { ChatDrawer } from '../../components/ui/chat-drawer';
@@ -13,18 +13,22 @@ import Map from '../../components/map/Map';
 import { DriverRequestCard } from '../../components/driver/DriverRequestCard';
 import { DriverNavigationMode } from '../../components/driver/DriverNavigationMode';
 import GamificationWidget from './components/GamificationWidget';
+import { reconcileDriverRequestIds } from '../../services/driver-request-reconciliation';
 
 export default function DriverDashboard() {
     // 1. Stores
     const {
         status,
         tripDetails,
+        userRole,
+        userId,
         isActionLoading,
         acceptTrip: acceptTripFromStore,
         arriveAtPickup,
         startTrip,
         completeTrip,
-        cancelTrip
+        cancelTrip,
+        logout
     } = useTripStore();
 
     const navigate = useNavigate();
@@ -48,12 +52,18 @@ export default function DriverDashboard() {
     const [isChatOpen, setIsChatOpen] = useState(false);
     const [isAiOpen, setIsAiOpen] = useState(false);
     const [requestError, setRequestError] = useState<string | null>(null);
+    const [requestConnectionError, setRequestConnectionError] = useState<string | null>(null);
     const [tripActionError, setTripActionError] = useState<string | null>(null);
+    const [isLoggingOut, setIsLoggingOut] = useState(false);
     const [passengerContact, setPassengerContact] = useState<{ name: string; phone: string | null }>({ name: 'Passageiro', phone: null });
 
     // 3. Geolocation & Updates
     const { latitude, longitude } = useGeolocation(isOnline);
     const lastUpdateRef = useRef<number>(0);
+    const ignoredRequestIdsRef = useRef<Set<string>>(new Set());
+    const lookedUpPassengerIdsRef = useRef<Set<string>>(new Set());
+    const passengerNamesRef = useRef(new globalThis.Map<string, string>());
+    const refreshAvailableRequestsRef = useRef<(() => Promise<void>) | null>(null);
 
     // --- EFFECT: Init & Rehydration ---
     useEffect(() => {
@@ -106,18 +116,36 @@ export default function DriverDashboard() {
         if (!isOnline) return;
 
         let isMounted = true;
+        const canReceiveRequests = () => {
+            const tripState = useTripStore.getState();
+            if (tripState.userRole !== 'DRIVER' || !tripState.userId) return false;
+            const hasAssignedActiveTrip = ['ACCEPTED', 'ARRIVED', 'IN_PROGRESS'].includes(tripState.status)
+                && tripState.tripDetails?.driverId === tripState.userId;
+            return !hasAssignedActiveTrip;
+        };
+
         const toRequest = (req: Record<string, any>) => ({
             ...req,
             id: req.id,
             origin: req.origin_address,
             destination: req.destination_address,
-            price: Number(req.price) || 0,
-            distance: Number.isFinite(Number(req.distance_km)) ? `${req.distance_km} km` : '—',
-            duration: Number.isFinite(Number(req.duration_min)) ? `${req.duration_min} min` : '—'
+            passengerName: passengerNamesRef.current.get(req.passenger_id) || undefined,
+            price: req.price === null || req.price === undefined || !Number.isFinite(Number(req.price))
+                ? Number.NaN
+                : Number(req.price),
+            distance: req.distance_km === null || req.distance_km === undefined || !Number.isFinite(Number(req.distance_km))
+                ? '—'
+                : `${Number(req.distance_km)} km`,
+            duration: req.duration_min === null || req.duration_min === undefined || !Number.isFinite(Number(req.duration_min))
+                ? '—'
+                : `${Number(req.duration_min)} min`
         });
 
+        let loadInFlight = false;
         const loadRequests = async () => {
-            if (status !== 'IDLE') return;
+            if (!isMounted || loadInFlight || !canReceiveRequests()) return;
+            loadInFlight = true;
+            try {
             const { data, error } = await supabase
                 .from('trips')
                 .select('*')
@@ -126,13 +154,53 @@ export default function DriverDashboard() {
 
             if (error) {
                 console.error('Failed to load available trips:', error);
+                setRequestConnectionError('Não foi possível sincronizar os pedidos. A tentar novamente…');
                 return;
             }
-            if (isMounted && data && useTripStore.getState().status === 'IDLE') {
+            if (!isMounted) return;
+            setRequestConnectionError(null);
+            if (isMounted && data && canReceiveRequests()) {
                 if (data.length > 0) setRequestError(null);
-                data.forEach((request: Record<string, any>) => addRequest(toRequest(request)));
+
+                const visibleData = data.filter((request: Record<string, any>) => !ignoredRequestIdsRef.current.has(request.id));
+                const reconciliation = reconcileDriverRequestIds(
+                    useDriverStore.getState().incomingRequests.map((request) => request.id),
+                    visibleData.map((request: Record<string, any>) => request.id),
+                    ignoredRequestIdsRef.current
+                );
+                // Drop stale cards as soon as the trips query returns; profile lookup is secondary.
+                reconciliation.removeIds.forEach(ignoreRequest);
+
+                const passengerIdsToLookup = [...new Set<string>(data
+                    .map((request: Record<string, any>) => request.passenger_id)
+                    .filter((id: string | null | undefined): id is string => typeof id === 'string' && id.length > 0))]
+                    .filter((id) => !passengerNamesRef.current.has(id) && !lookedUpPassengerIdsRef.current.has(id));
+                passengerIdsToLookup.forEach((id) => lookedUpPassengerIdsRef.current.add(id));
+                if (passengerIdsToLookup.length > 0) {
+                    const { data: profiles, error: profilesError } = await supabase
+                        .from('profiles')
+                        .select('id, first_name, last_name')
+                        .in('id', passengerIdsToLookup);
+                    if (profilesError) {
+                        console.warn('Passenger names unavailable for driver requests:', profilesError.message);
+                    } else {
+                        profiles?.forEach((profile: { id: string; first_name?: string | null; last_name?: string | null }) => {
+                            const name = [profile.first_name, profile.last_name].filter(Boolean).join(' ').trim();
+                            if (name) passengerNamesRef.current.set(profile.id, name);
+                        });
+                    }
+                }
+
+                if (!isMounted || !canReceiveRequests()) return;
+                visibleData.forEach((request: Record<string, any>) => {
+                    if (!ignoredRequestIdsRef.current.has(request.id)) addRequest(toRequest(request));
+                });
+            }
+            } finally {
+                loadInFlight = false;
             }
         };
+        refreshAvailableRequestsRef.current = loadRequests;
         void loadRequests();
 
         const channel = supabase
@@ -145,22 +213,40 @@ export default function DriverDashboard() {
                     const tripId = trip?.id || payload.old?.id;
                     if (!tripId) return;
                     if (payload.eventType === 'DELETE' || trip?.status !== 'REQUESTING') {
+                        // Keep this tombstone through in-flight queries so stale results cannot resurrect the card.
+                        ignoredRequestIdsRef.current.add(tripId);
                         ignoreRequest(tripId);
                         return;
                     }
-                    if (useTripStore.getState().status === 'IDLE') {
+                    if (canReceiveRequests()) {
                         setRequestError(null);
-                        addRequest(toRequest(trip));
+                        if (!ignoredRequestIdsRef.current.has(tripId)) addRequest(toRequest(trip));
                     }
                 }
             )
-            .subscribe();
+            .subscribe((channelStatus: 'SUBSCRIBED' | 'TIMED_OUT' | 'CLOSED' | 'CHANNEL_ERROR', error?: Error) => {
+                if (!isMounted) return;
+                if (channelStatus === 'SUBSCRIBED') {
+                    setRequestConnectionError(null);
+                    // Backfill after the listener is live so inserts cannot fall into a query/subscribe gap.
+                    void loadRequests();
+                } else if (channelStatus === 'CHANNEL_ERROR' || channelStatus === 'TIMED_OUT') {
+                    console.error('Driver requests Realtime unavailable:', channelStatus, error);
+                    setRequestConnectionError('Ligação em tempo real instável. A sincronizar os pedidos…');
+                }
+            });
+
+        // Realtime is primary; this is a recovery path if the socket drops or is rejected.
+        // Realtime should clear a lost request immediately; 4s polling is the bounded recovery path.
+        const recoveryPoll = window.setInterval(() => { void loadRequests(); }, 4000);
 
         return () => {
             isMounted = false;
+            if (refreshAvailableRequestsRef.current === loadRequests) refreshAvailableRequestsRef.current = null;
+            window.clearInterval(recoveryPoll);
             void supabase.removeChannel(channel);
         };
-    }, [isOnline, status, addRequest, ignoreRequest]);
+    }, [isOnline, status, userRole, userId, addRequest, ignoreRequest]);
 
     const handleAcceptRequest = async (tripId: string) => {
         if (isActionLoading) return;
@@ -169,7 +255,35 @@ export default function DriverDashboard() {
             await acceptTripFromStore(tripId);
             ignoreRequest(tripId);
         } catch (error) {
+            // Remove the stale action immediately, then let the database decide whether it is still open.
+            ignoredRequestIdsRef.current.add(tripId);
+            ignoreRequest(tripId);
             setRequestError(error instanceof Error ? error.message : 'Não foi possível aceitar esta viagem.');
+            void (async () => {
+                try {
+                    const { data, error: lookupError } = await supabase.from('trips').select('*').eq('id', tripId).maybeSingle();
+                    if (lookupError) {
+                        console.error('Could not reconcile failed trip acceptance:', lookupError);
+                        return;
+                    }
+                    if (data?.status === 'REQUESTING') {
+                        ignoredRequestIdsRef.current.delete(tripId);
+                        addRequest({
+                            ...data,
+                            origin: data.origin_address,
+                            destination: data.destination_address,
+                            passengerName: passengerNamesRef.current.get(data.passenger_id) || undefined,
+                            price: data.price === null || data.price === undefined || !Number.isFinite(Number(data.price)) ? Number.NaN : Number(data.price),
+                            distance: data.distance_km === null || data.distance_km === undefined || !Number.isFinite(Number(data.distance_km)) ? '—' : `${Number(data.distance_km)} km`,
+                            duration: data.duration_min === null || data.duration_min === undefined || !Number.isFinite(Number(data.duration_min)) ? '—' : `${Number(data.duration_min)} min`
+                        });
+                    }
+                } catch (lookupError) {
+                    console.error('Could not reconcile failed trip acceptance:', lookupError);
+                } finally {
+                    void refreshAvailableRequestsRef.current?.();
+                }
+            })();
         }
     };
 
@@ -199,6 +313,21 @@ export default function DriverDashboard() {
         if (!tripDetails) return;
         const target = status === 'ACCEPTED' ? tripDetails.origin : tripDetails.destination;
         window.open(`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(target)}`, '_blank');
+    };
+
+    const handleLogout = async () => {
+        if (isLoggingOut) return;
+        setIsLoggingOut(true);
+        try {
+            // Mark the driver offline before ending the authenticated session.
+            await setOnlineStatus(false);
+            useDriverStore.setState({ isOnline: false, isLocationTracking: false, incomingRequests: [] });
+            await logout();
+            navigate('/', { replace: true });
+        } catch (error) {
+            setTripActionError(error instanceof Error ? error.message : 'Não foi possível terminar a sessão.');
+            setIsLoggingOut(false);
+        }
     };
 
     // --- RENDER HELPERS ---
@@ -253,9 +382,12 @@ export default function DriverDashboard() {
                 <DriverRequestCard
                     trip={cardTrip}
                     onAccept={() => void handleAcceptRequest(req.id)}
-                    onReject={() => ignoreRequest(req.id)}
+                    onReject={() => {
+                        ignoredRequestIdsRef.current.add(req.id);
+                        ignoreRequest(req.id);
+                    }}
                     isLoading={isActionLoading}
-                    errorMessage={requestError}
+                    errorMessage={requestError || requestConnectionError}
                 />
             );
         }
@@ -263,7 +395,7 @@ export default function DriverDashboard() {
         // Idle Radar Mode
         return (
             <div className="absolute bottom-24 left-1/2 -translate-x-1/2 flex flex-col items-center gap-3">
-                {requestError && <p role="alert" className="max-w-[min(90vw,420px)] bg-red-50 text-red-700 px-4 py-3 rounded-2xl text-sm font-medium shadow-lg">{requestError}</p>}
+                {(requestError || requestConnectionError) && <p role="status" className="max-w-[min(90vw,420px)] bg-amber-50 text-amber-800 px-4 py-3 rounded-2xl text-sm font-medium shadow-lg">{requestError || requestConnectionError}</p>}
                 <div className="bg-white/90 backdrop-blur px-6 py-3 rounded-full shadow-lg flex items-center gap-3 animate-pulse">
                     <div className="w-3 h-3 bg-green-500 rounded-full" />
                     <span className="font-bold text-sm text-[#101b0d]">Procurando passageiros...</span>
@@ -327,6 +459,32 @@ export default function DriverDashboard() {
                             </div>
                             <GamificationWidget totalTrips={metrics?.tripsToday || 0} rating={metrics?.rating || 5.0} />
                         </div>
+                    )}
+
+                    {activeTab === 'profile' && (
+                        <section className="absolute inset-x-0 bottom-20 top-20 overflow-y-auto bg-gray-50 px-5 py-6">
+                            <div className="mx-auto w-full max-w-lg rounded-3xl border border-gray-100 bg-white p-6 shadow-sm">
+                                <div className="mb-6 flex items-center gap-4">
+                                    <div className="flex h-14 w-14 items-center justify-center rounded-full bg-gray-100 text-gray-600">
+                                        <User size={26} />
+                                    </div>
+                                    <div>
+                                        <h2 className="text-xl font-bold text-[#101b0d]">Perfil do motorista</h2>
+                                        <p className="text-sm text-gray-500">Conta e sessão</p>
+                                    </div>
+                                </div>
+                                {tripActionError && <p role="alert" className="mb-4 rounded-xl bg-red-50 p-3 text-sm text-red-700">{tripActionError}</p>}
+                                <Button
+                                    variant="outline"
+                                    className="h-12 w-full border-red-100 font-bold text-red-600 hover:bg-red-50"
+                                    onClick={() => void handleLogout()}
+                                    disabled={isLoggingOut}
+                                >
+                                    <LogOut size={18} className="mr-2" />
+                                    {isLoggingOut ? 'A terminar sessão…' : 'Terminar sessão'}
+                                </Button>
+                            </div>
+                        </section>
                     )}
                 </div>
             </main>

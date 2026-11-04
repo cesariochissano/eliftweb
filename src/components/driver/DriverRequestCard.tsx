@@ -54,13 +54,13 @@ export function DriverRequestCard({ trip, onAccept, onReject, isLoading = false,
                     <div className="flex justify-between items-end">
                         <div className="flex flex-col">
                             <span className="text-gray-500 text-sm font-bold">GANHO ESTIMADO</span>
-                            <span className="text-4xl font-extrabold text-gray-900">{trip.price} MT</span>
+                            <span className="text-4xl font-extrabold text-gray-900">
+                                {Number.isFinite(trip.price) ? `${trip.price.toLocaleString('pt-MZ')} MT` : 'Preço indisponível'}
+                            </span>
                         </div>
                         <div className="flex flex-col items-end">
-                            <span className="bg-gray-100 px-3 py-1 rounded-full text-xs font-bold text-gray-600 mb-1">
-                                {trip.distance}
-                            </span>
-                            <span className="text-sm text-gray-500">~{trip.duration}</span>
+                            {trip.distance !== '—' && <span className="bg-gray-100 px-3 py-1 rounded-full text-xs font-bold text-gray-600 mb-1">{trip.distance}</span>}
+                            {trip.duration !== '—' && <span className="text-sm text-gray-500">~{trip.duration}</span>}
                         </div>
                     </div>
 
@@ -90,8 +90,8 @@ export function DriverRequestCard({ trip, onAccept, onReject, isLoading = false,
                             <User size={20} />
                         </div>
                         <div>
-                            <span className="font-bold text-sm block">Passageiro</span>
-                            <span className="text-xs text-gray-500">Detalhes do passageiro indisponíveis</span>
+                            <span className="font-bold text-sm block">{trip.passengerName || 'Passageiro'}</span>
+                            <span className="text-xs text-gray-500">Pedido de viagem</span>
                         </div>
                     </div>
 
