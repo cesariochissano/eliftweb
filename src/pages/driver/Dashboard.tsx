@@ -129,6 +129,7 @@ export default function DriverDashboard() {
                 return;
             }
             if (isMounted && data && useTripStore.getState().status === 'IDLE') {
+                if (data.length > 0) setRequestError(null);
                 data.forEach((request: Record<string, any>) => addRequest(toRequest(request)));
             }
         };
@@ -148,6 +149,7 @@ export default function DriverDashboard() {
                         return;
                     }
                     if (useTripStore.getState().status === 'IDLE') {
+                        setRequestError(null);
                         addRequest(toRequest(trip));
                     }
                 }
@@ -260,9 +262,12 @@ export default function DriverDashboard() {
 
         // Idle Radar Mode
         return (
-            <div className="absolute bottom-24 left-1/2 -translate-x-1/2 bg-white/90 backdrop-blur px-6 py-3 rounded-full shadow-lg flex items-center gap-3 animate-pulse">
-                <div className="w-3 h-3 bg-green-500 rounded-full" />
-                <span className="font-bold text-sm text-[#101b0d]">Procurando passageiros...</span>
+            <div className="absolute bottom-24 left-1/2 -translate-x-1/2 flex flex-col items-center gap-3">
+                {requestError && <p role="alert" className="max-w-[min(90vw,420px)] bg-red-50 text-red-700 px-4 py-3 rounded-2xl text-sm font-medium shadow-lg">{requestError}</p>}
+                <div className="bg-white/90 backdrop-blur px-6 py-3 rounded-full shadow-lg flex items-center gap-3 animate-pulse">
+                    <div className="w-3 h-3 bg-green-500 rounded-full" />
+                    <span className="font-bold text-sm text-[#101b0d]">Procurando passageiros...</span>
+                </div>
             </div>
         );
     };
