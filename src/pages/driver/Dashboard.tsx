@@ -19,8 +19,8 @@ export default function DriverDashboard() {
     const {
         status,
         tripDetails,
-        userId,
-        rehydrateActiveTrip,
+        isActionLoading,
+        acceptTrip: acceptTripFromStore,
         arriveAtPickup,
         startTrip,
         completeTrip,
@@ -36,7 +36,6 @@ export default function DriverDashboard() {
         updateLocation,
         addRequest,
         ignoreRequest,
-        acceptTrip,
         metrics,
         walletBalance,
         fetchBalance,
@@ -48,6 +47,8 @@ export default function DriverDashboard() {
     const [activeTab, setActiveTab] = useState<'home' | 'earnings' | 'profile'>('home');
     const [isChatOpen, setIsChatOpen] = useState(false);
     const [isAiOpen, setIsAiOpen] = useState(false);
+    const [requestError, setRequestError] = useState<string | null>(null);
+    const [passengerContact, setPassengerContact] = useState<{ name: string; phone: string | null }>({ name: 'Passageiro', phone: null });
 
     // 3. Geolocation & Updates
     const { latitude, longitude } = useGeolocation(isOnline);
@@ -56,8 +57,8 @@ export default function DriverDashboard() {
     // --- EFFECT: Init & Rehydration ---
     useEffect(() => {
         const init = async () => {
-            useTripStore.getState().setUserRole('DRIVER');
-            await rehydrateActiveTrip();
+            await useTripStore.getState().setUserRole('DRIVER');
+            useTripStore.getState().subscribeToTrips();
 
             // Fetch Real Data
             const { data: { user } } = await supabase.auth.getUser();
@@ -83,37 +84,91 @@ export default function DriverDashboard() {
         update();
     }, [latitude, longitude, isOnline]);
 
-    // --- EFFECT: Simulate Incoming Requests (Realtime) ---
+    useEffect(() => {
+        let isCurrent = true;
+        const passengerId = tripDetails?.passengerId;
+        setPassengerContact({ name: 'Passageiro', phone: null });
+        if (!passengerId) return () => { isCurrent = false; };
+
+        void supabase.from('profiles').select('first_name, last_name, phone').eq('id', passengerId).maybeSingle()
+            .then(({ data }: { data: { first_name?: string | null; last_name?: string | null; phone?: string | null } | null }) => {
+                if (!isCurrent || !data) return;
+                const name = [data.first_name, data.last_name].filter(Boolean).join(' ').trim();
+                setPassengerContact({ name: name || 'Passageiro', phone: data.phone || null });
+            });
+
+        return () => { isCurrent = false; };
+    }, [tripDetails?.passengerId]);
+
+    // --- EFFECT: Load and synchronize requests while available ---
     useEffect(() => {
         if (!isOnline) return;
+
+        let isMounted = true;
+        const toRequest = (req: Record<string, any>) => ({
+            ...req,
+            id: req.id,
+            origin: req.origin_address,
+            destination: req.destination_address,
+            price: Number(req.price) || 0,
+            distance: Number.isFinite(Number(req.distance_km)) ? `${req.distance_km} km` : '—',
+            duration: Number.isFinite(Number(req.duration_min)) ? `${req.duration_min} min` : '—'
+        });
+
+        const loadRequests = async () => {
+            if (status !== 'IDLE') return;
+            const { data, error } = await supabase
+                .from('trips')
+                .select('*')
+                .eq('status', 'REQUESTING')
+                .order('created_at', { ascending: true });
+
+            if (error) {
+                console.error('Failed to load available trips:', error);
+                return;
+            }
+            if (isMounted && data && useTripStore.getState().status === 'IDLE') {
+                data.forEach((request: Record<string, any>) => addRequest(toRequest(request)));
+            }
+        };
+        void loadRequests();
 
         const channel = supabase
             .channel('driver-requests')
             .on(
                 'postgres_changes',
-                { event: 'INSERT', schema: 'public', table: 'trips', filter: `status=eq.REQUESTING` },
-                (payload: { new: any }) => {
-                    const req = payload.new;
-                    if (!req) return;
-                    addRequest({
-                        id: req.id,
-                        origin: req.origin_address,
-                        destination: req.destination_address,
-                        price: req.price,
-                        distance: req.distance_km + ' km',
-                        duration: req.duration_min + ' min',
-                        passenger: {
-                            first_name: 'Passageiro',
-                            avatar_url: null
-                        },
-                        ...req
-                    });
+                { event: '*', schema: 'public', table: 'trips' },
+                (payload: { eventType: string; new: Record<string, any>; old: Record<string, any> }) => {
+                    const trip = payload.new;
+                    const tripId = trip?.id || payload.old?.id;
+                    if (!tripId) return;
+                    if (payload.eventType === 'DELETE' || trip?.status !== 'REQUESTING') {
+                        ignoreRequest(tripId);
+                        return;
+                    }
+                    if (useTripStore.getState().status === 'IDLE') {
+                        addRequest(toRequest(trip));
+                    }
                 }
             )
             .subscribe();
 
-        return () => { supabase.removeChannel(channel); };
-    }, [isOnline]);
+        return () => {
+            isMounted = false;
+            void supabase.removeChannel(channel);
+        };
+    }, [isOnline, status, addRequest, ignoreRequest]);
+
+    const handleAcceptRequest = async (tripId: string) => {
+        if (isActionLoading) return;
+        setRequestError(null);
+        try {
+            await acceptTripFromStore(tripId);
+            ignoreRequest(tripId);
+        } catch (error) {
+            setRequestError(error instanceof Error ? error.message : 'Não foi possível aceitar esta viagem.');
+        }
+    };
 
 
     // --- HANDLERS ---
@@ -125,9 +180,7 @@ export default function DriverDashboard() {
             case 'start': await startTrip(tripDetails.id); break;
             case 'complete': await completeTrip(tripDetails.id); break;
             case 'cancel': await cancelTrip(tripDetails.id, 'driver_cancelled'); break;
-            case 'call': window.open('tel:+258840000000'); break;
             case 'chat': setIsChatOpen(true); break;
-            case 'notify_arrival': alert('Notificação enviada!'); break;
         }
     };
 
@@ -165,6 +218,8 @@ export default function DriverDashboard() {
                 <DriverNavigationMode
                     trip={tripDetails}
                     status={status as any}
+                    passengerName={passengerContact.name}
+                    passengerPhone={passengerContact.phone}
                     onAction={handleAction}
                     onNavigate={handleNavigate}
                 />
@@ -184,8 +239,10 @@ export default function DriverDashboard() {
             return (
                 <DriverRequestCard
                     trip={cardTrip}
-                    onAccept={() => userId && acceptTrip(req.id, userId)}
+                    onAccept={() => void handleAcceptRequest(req.id)}
                     onReject={() => ignoreRequest(req.id)}
+                    isLoading={isActionLoading}
+                    errorMessage={requestError}
                 />
             );
         }
@@ -275,7 +332,7 @@ export default function DriverDashboard() {
             </nav>
 
             {/* --- DRAWERS --- */}
-            <ChatDrawer isOpen={isChatOpen} onClose={() => setIsChatOpen(false)} receiverName="Passageiro" />
+            <ChatDrawer isOpen={isChatOpen} onClose={() => setIsChatOpen(false)} receiverName={passengerContact.name} />
             <AIAssistantDrawer isOpen={isAiOpen} onClose={() => setIsAiOpen(false)} userRole="driver" />
 
             {/* AI Button */}

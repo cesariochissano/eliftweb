@@ -275,18 +275,26 @@ export const useTripStore = create<TripState>()(
             },
 
             acceptTrip: async (tripId) => {
+                if (get().isActionLoading) return;
                 set({ isActionLoading: true });
                 try {
                     const { data: { user } = {} } = await supabase.auth.getUser();
                     if (!user) throw new Error('User not authenticated');
 
-                    // Use Service
                     const version = get().tripVersion + 1;
-                    await TripService.acceptTrip(tripId, user.id, version);
+                    const acceptedTrip = await TripService.acceptTrip(tripId, user.id, version);
+
+                    set({
+                        status: acceptedTrip.status,
+                        tripDetails: get().mapTripToDetails(acceptedTrip),
+                        tripVersion: acceptedTrip.trip_version || version
+                    });
+                    get().subscribeToTrips();
 
                     get().logEvent(tripId, 'ACCEPTED', { driver_id: user.id });
                 } catch (err) {
                     console.error('Error accepting trip:', err);
+                    throw err;
                 } finally {
                     set({ isActionLoading: false });
                 }
@@ -563,8 +571,7 @@ export const useTripStore = create<TripState>()(
                     set((state) => ({
                         messages: state.messages.filter(m => m.id !== optimisticId)
                     }));
-                    // Provide a visual hint that it failed? Or just let it disappear as it was before
-                    // For now, keeping the disappear logic but it matches why user says "doesn't go"
+                    throw err;
                 }
             },
 
@@ -669,6 +676,16 @@ export const useTripStore = create<TripState>()(
                                 set((state) => {
                                     const exists = state.messages.some(m => m.id === payload.new.id);
                                     if (exists) return state;
+                                    const pendingIndex = state.messages.findIndex(m =>
+                                        m.status === 'sending' &&
+                                        m.sender_id === payload.new.sender_id &&
+                                        m.content === payload.new.content
+                                    );
+                                    if (pendingIndex >= 0) {
+                                        const messages = [...state.messages];
+                                        messages[pendingIndex] = payload.new;
+                                        return { messages };
+                                    }
                                     return { messages: [...state.messages, payload.new] };
                                 });
                             } else if (payload.eventType === 'UPDATE') {

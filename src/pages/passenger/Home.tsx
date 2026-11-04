@@ -308,7 +308,7 @@ export default function HomePassenger() {
                     <ChatDrawer
                         isOpen={isChatOpen}
                         onClose={() => setIsChatOpen(false)}
-                        receiverName="João Motorista"
+                        receiverName="Motorista"
                     />
                     <AIAssistantDrawer
                         isOpen={isAiOpen}

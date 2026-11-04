@@ -8,9 +8,11 @@ interface DriverRequestCardProps {
     trip: TripDetails;
     onAccept: () => void;
     onReject: () => void;
+    isLoading?: boolean;
+    errorMessage?: string | null;
 }
 
-export function DriverRequestCard({ trip, onAccept, onReject }: DriverRequestCardProps) {
+export function DriverRequestCard({ trip, onAccept, onReject, isLoading = false, errorMessage }: DriverRequestCardProps) {
     const [timeLeft, setTimeLeft] = useState(30);
 
     useEffect(() => {
@@ -72,7 +74,6 @@ export function DriverRequestCard({ trip, onAccept, onReject }: DriverRequestCar
                             <div className="absolute -left-6 top-1 w-4 h-4 bg-black rounded-full border-2 border-white shadow-sm"></div>
                             <h4 className="font-bold text-gray-900 text-sm">Recolha</h4>
                             <p className="text-sm text-gray-500 line-clamp-1">{trip.origin}</p>
-                            <span className="text-xs text-blue-600 font-bold mt-1 block">2.3 km até lá</span>
                         </div>
 
                         {/* Dest */}
@@ -90,9 +91,11 @@ export function DriverRequestCard({ trip, onAccept, onReject }: DriverRequestCar
                         </div>
                         <div>
                             <span className="font-bold text-sm block">Passageiro</span>
-                            <span className="text-xs text-gray-500">4.8 ⭐ (120 viagens)</span>
+                            <span className="text-xs text-gray-500">Detalhes do passageiro indisponíveis</span>
                         </div>
                     </div>
+
+                    {errorMessage && <p role="alert" className="text-sm text-red-600">{errorMessage}</p>}
 
                     {/* Actions */}
                     <div className="grid grid-cols-[1fr_2fr] gap-3 mt-2">
@@ -105,9 +108,10 @@ export function DriverRequestCard({ trip, onAccept, onReject }: DriverRequestCar
 
                         <button
                             onClick={onAccept}
-                            className="h-14 rounded-2xl bg-black text-white font-bold text-lg shadow-xl active:scale-95 transition-transform flex items-center justify-center gap-2"
+                            disabled={isLoading}
+                            className="h-14 rounded-2xl bg-black text-white font-bold text-lg shadow-xl active:scale-95 transition-transform flex items-center justify-center gap-2 disabled:opacity-60"
                         >
-                            ACEITAR
+                            {isLoading ? 'A ACEITAR…' : 'ACEITAR'}
                             <Navigation size={20} className="text-[#10d772]" />
                         </button>
                     </div>

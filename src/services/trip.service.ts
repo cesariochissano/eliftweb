@@ -46,17 +46,26 @@ export const TripService = {
     },
 
     // Aceitar Viagem
-    async acceptTrip(tripId: string, driverId: string, version: number): Promise<void> {
-        const { error } = await supabase
+    async acceptTrip(tripId: string, driverId: string, version: number): Promise<Record<string, any>> {
+        const { data, error } = await supabase
             .from('trips')
             .update({
                 status: 'ACCEPTED',
                 driver_id: driverId,
-                trip_version: version
+                trip_version: version,
+                updated_at: new Date().toISOString()
             })
-            .eq('id', tripId);
+            .eq('id', tripId)
+            .eq('status', 'REQUESTING')
+            .is('driver_id', null)
+            .select('*')
+            .maybeSingle();
 
         if (error) throw error;
+        if (!data) {
+            throw new Error('Esta viagem já foi aceite, cancelada ou deixou de estar disponível.');
+        }
+        return data;
     },
 
     // Chegar ao Ponto de Recolha

@@ -4,6 +4,7 @@ import { Button } from './button';
 import { useState, useEffect, useRef } from 'react';
 import { useTripStore } from '../../stores/useTripStore';
 import { EliftIntelligence } from '../../lib/elift-intelligence';
+import { supabase } from '../../lib/supabase';
 
 interface ChatDrawerProps {
     isOpen: boolean;
@@ -16,7 +17,25 @@ interface ChatDrawerProps {
 export function ChatDrawer({ isOpen, onClose, receiverName }: ChatDrawerProps) {
     const { tripDetails, messages, sendMessage: sendChatMessage, userRole, status, markMessagesAsRead, userId } = useTripStore();
     const [inputValue, setInputValue] = useState('');
+    const [sendError, setSendError] = useState<string | null>(null);
+    const [profileName, setProfileName] = useState<string | null>(null);
     const messagesEndRef = useRef<HTMLDivElement>(null);
+    const counterpartId = userRole === 'DRIVER' ? tripDetails?.passengerId : tripDetails?.driverId;
+
+    useEffect(() => {
+        let isCurrent = true;
+        setProfileName(null);
+        if (!isOpen || !counterpartId) return () => { isCurrent = false; };
+
+        void supabase.from('profiles').select('first_name, last_name').eq('id', counterpartId).maybeSingle()
+            .then(({ data }: { data: { first_name?: string | null; last_name?: string | null } | null }) => {
+                if (!isCurrent || !data) return;
+                const name = [data.first_name, data.last_name].filter(Boolean).join(' ').trim();
+                if (name) setProfileName(name);
+            });
+
+        return () => { isCurrent = false; };
+    }, [isOpen, counterpartId]);
 
     const quickMessages = EliftIntelligence.getQuickMessages(
         status,
@@ -40,8 +59,13 @@ export function ChatDrawer({ isOpen, onClose, receiverName }: ChatDrawerProps) {
 
     const handleSendMessage = async (text: string) => {
         if (!text.trim() || !tripDetails) return;
-        setInputValue('');
-        await sendChatMessage(tripDetails.id, text);
+        setSendError(null);
+        try {
+            await sendChatMessage(tripDetails.id, text);
+            setInputValue('');
+        } catch {
+            setSendError('A mensagem não foi enviada. Verifique a ligação e tente novamente.');
+        }
     };
 
     return (
@@ -77,8 +101,8 @@ export function ChatDrawer({ isOpen, onClose, receiverName }: ChatDrawerProps) {
                                     <User size={20} className="text-primary" />
                                 </div>
                                 <div>
-                                    <h3 className="font-bold text-gray-900">{receiverName}</h3>
-                                    <p className="text-[10px] text-green-500 font-bold uppercase tracking-wider">Online</p>
+                                    <h3 className="font-bold text-gray-900">{profileName || receiverName}</h3>
+                                    <p className="text-[10px] text-green-600 font-bold uppercase tracking-wider">Viagem activa</p>
                                 </div>
                             </div>
                             <Button variant="ghost" size="icon" className="rounded-full" onClick={onClose}>
@@ -139,6 +163,8 @@ export function ChatDrawer({ isOpen, onClose, receiverName }: ChatDrawerProps) {
                                 </button>
                             ))}
                         </div>
+
+                        {sendError && <p role="alert" className="px-6 text-sm text-red-600">{sendError}</p>}
 
                         {/* Input Area */}
                         <div className="p-6 pt-3 bg-white flex items-center gap-3 pb-8 md:pb-6">

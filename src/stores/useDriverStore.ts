@@ -17,10 +17,6 @@ interface IncomingRequest {
     price: number;
     distance: string;
     duration: string;
-    passenger: {
-        first_name: string;
-        avatar_url: string | null;
-    };
     [key: string]: any;
 }
 
@@ -40,7 +36,6 @@ interface DriverState {
     // Request Actions
     addRequest: (req: IncomingRequest) => void;
     ignoreRequest: (reqId: string) => void;
-    acceptTrip: (reqId: string, driverId: string) => Promise<void>;
 
     // Financials
     fetchBalance: (userId: string) => Promise<void>;
@@ -75,7 +70,11 @@ export const useDriverStore = create<DriverState>()(
 
                     if (error) throw error;
 
-                    set({ isOnline: status, isLocationTracking: status });
+                    set({
+                        isOnline: status,
+                        isLocationTracking: status,
+                        ...(status ? {} : { incomingRequests: [] })
+                    });
                 } catch (err) {
                     console.error('Failed to set online status:', err);
                 }
@@ -177,33 +176,15 @@ export const useDriverStore = create<DriverState>()(
             },
 
             addRequest: (req) => {
-                set((state) => ({ incomingRequests: [...state.incomingRequests, req] }));
+                set((state) => state.incomingRequests.some((request) => request.id === req.id)
+                    ? state
+                    : { incomingRequests: [...state.incomingRequests, req] });
             },
 
             ignoreRequest: (reqId) => {
                 set((state) => ({ incomingRequests: state.incomingRequests.filter(r => r.id !== reqId) }));
             },
 
-            acceptTrip: async (tripId, driverId) => {
-                try {
-                    const { error } = await supabase
-                        .from('trips')
-                        .update({
-                            status: 'ACCEPTED',
-                            driver_id: driverId,
-                            trip_version: 1, // basic increment or fetch? Assuming 1 for new assignment
-                            updated_at: new Date().toISOString()
-                        })
-                        .eq('id', tripId);
-
-                    if (error) throw error;
-
-                    // Clear requests
-                    set({ incomingRequests: [] });
-                } catch (err) {
-                    console.error('Accept Trip Error', err);
-                }
-            }
         }),
         {
             name: 'driver-storage',

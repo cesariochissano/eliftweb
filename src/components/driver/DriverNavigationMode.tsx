@@ -1,15 +1,17 @@
 import { motion } from 'framer-motion';
-import { Phone, MessageSquare, Navigation, Shield, AlertTriangle } from 'lucide-react';
+import { MessageSquare, Navigation, AlertTriangle, User, Phone, Shield } from 'lucide-react';
 import type { TripDetails } from '../../types/trip';
 
 interface DriverNavigationModeProps {
     trip: TripDetails;
     status: 'ACCEPTED' | 'ARRIVED' | 'IN_PROGRESS';
+    passengerName?: string;
+    passengerPhone?: string | null;
     onAction: (action: string, payload?: any) => void;
     onNavigate: () => void;
 }
 
-export function DriverNavigationMode({ trip, status, onAction, onNavigate }: DriverNavigationModeProps) {
+export function DriverNavigationMode({ trip, status, passengerName = 'Passageiro', passengerPhone, onAction, onNavigate }: DriverNavigationModeProps) {
     const isInProgress = status === 'IN_PROGRESS';
 
     return (
@@ -51,24 +53,18 @@ export function DriverNavigationMode({ trip, status, onAction, onNavigate }: Dri
                 <div className="flex items-center justify-between mb-6">
                     <div className="flex items-center gap-4">
                         <div className="w-12 h-12 bg-gray-200 rounded-full flex items-center justify-center">
-                            <span className="font-bold text-gray-500">PA</span>
+                            <User size={20} className="text-gray-500" />
                         </div>
                         <div>
-                            <h3 className="font-bold text-lg">Passageiro</h3>
-                            {isInProgress && (
-                                <p className="text-green-600 text-xs font-bold animate-pulse">
-                                    • Estimativa em atualização
-                                </p>
-                            )}
+                            <h3 className="font-bold text-lg">{passengerName}</h3>
                         </div>
                     </div>
                     <div className="flex gap-2">
-                        <button
-                            onClick={() => onAction('call')}
-                            className="w-12 h-12 bg-green-100 text-green-700 rounded-2xl flex items-center justify-center"
-                        >
-                            <Phone size={24} />
-                        </button>
+                        {passengerPhone && (
+                            <a href={`tel:${passengerPhone}`} aria-label="Ligar ao passageiro" className="w-12 h-12 bg-green-100 text-green-700 rounded-2xl flex items-center justify-center">
+                                <Phone size={24} />
+                            </a>
+                        )}
                         <button
                             onClick={() => onAction('chat')}
                             className="w-12 h-12 bg-blue-100 text-blue-700 rounded-2xl flex items-center justify-center"
@@ -101,15 +97,6 @@ export function DriverNavigationMode({ trip, status, onAction, onNavigate }: Dri
                     </button>
 
                     {/* Secondary Actions */}
-                    {status === 'ARRIVED' && (
-                        <button
-                            onClick={() => onAction('notify_arrival')}
-                            className="h-12 w-full bg-gray-100 text-gray-700 font-bold rounded-xl text-sm"
-                        >
-                            🔔 Enviar "Cheguei"
-                        </button>
-                    )}
-
                     <div className="grid grid-cols-2 gap-3 mt-2">
                         <button
                             onClick={() => onAction('cancel')}
@@ -118,12 +105,10 @@ export function DriverNavigationMode({ trip, status, onAction, onNavigate }: Dri
                             <AlertTriangle size={16} />
                             Cancelar
                         </button>
-                        <button
-                            className="h-12 rounded-xl bg-gray-50 text-gray-500 font-bold text-sm flex items-center justify-center gap-2"
-                        >
+                        <a href="tel:112" className="h-12 rounded-xl bg-red-50 text-red-600 font-bold text-sm flex items-center justify-center gap-2">
                             <Shield size={16} />
-                            SOS
-                        </button>
+                            SOS · 112
+                        </a>
                     </div>
                 </div>
 
