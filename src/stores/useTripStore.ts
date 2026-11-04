@@ -301,41 +301,46 @@ export const useTripStore = create<TripState>()(
             },
 
             arriveAtPickup: async (tripId) => {
+                if (get().isActionLoading) return;
                 set({ isActionLoading: true });
                 try {
+                    const { data: { user } } = await supabase.auth.getUser();
+                    if (!user) throw new Error('User not authenticated');
                     const newVersion = (get().tripVersion || 0) + 1;
+                    const updatedTrip = await TripService.arriveAtPickup(tripId, user.id, newVersion);
 
-                    // Use Service
-                    await TripService.arriveAtPickup(tripId, newVersion);
-
-                    set({ status: 'ARRIVED', tripVersion: newVersion });
+                    set({ status: updatedTrip.status, tripDetails: get().mapTripToDetails(updatedTrip), tripVersion: updatedTrip.trip_version || newVersion });
                     get().logEvent(tripId, 'ARRIVED_AT_PICKUP');
                     set({ waitingStartTime: Date.now() });
                 } catch (error) {
                     console.error('Arrive Error:', error);
+                    throw error;
                 } finally {
                     set({ isActionLoading: false });
                 }
             },
 
             startTrip: async (tripId) => {
+                if (get().isActionLoading) return;
                 set({ isActionLoading: true });
                 try {
+                    const { data: { user } } = await supabase.auth.getUser();
+                    if (!user) throw new Error('User not authenticated');
                     const newVersion = (get().tripVersion || 0) + 1;
+                    const updatedTrip = await TripService.startTrip(tripId, user.id, newVersion);
 
-                    // Use Service
-                    await TripService.startTrip(tripId, newVersion);
-
-                    set({ status: 'IN_PROGRESS', tripVersion: newVersion, isWaitingActive: false, waitingStartTime: null, stopArrivalTime: null });
+                    set({ status: updatedTrip.status, tripDetails: get().mapTripToDetails(updatedTrip), tripVersion: updatedTrip.trip_version || newVersion, isWaitingActive: false, waitingStartTime: null, stopArrivalTime: null });
                     get().logEvent(tripId, 'STARTED');
                 } catch (error) {
                     console.error('Start Error:', error);
+                    throw error;
                 } finally {
                     set({ isActionLoading: false });
                 }
             },
 
             completeTrip: async (tripId) => {
+                if (get().isActionLoading) return;
                 const trip = get().tripDetails;
                 if (!trip || !trip.driverId) return;
 
@@ -343,18 +348,10 @@ export const useTripStore = create<TripState>()(
                 try {
                     const newVersion = get().tripVersion + 1;
 
-                    // Use Service
-                    await TripService.completeTrip(tripId, newVersion);
-
-                    // Transaction Logic kept here or moved? 
-                    // ideally moved, but let's keep simple refactor first.
-                    // Actually, let's keep the transaction logic here for now or adding to service? 
-                    // Implementing logic as is, but abstracting the update.
-
                     // OFFLINE CHECK
                     if (!navigator.onLine) {
                         // Queue Action
-                        const queueItem = { action: 'completeTrip', payload: { tripId, version: newVersion }, id: crypto.randomUUID() };
+                        const queueItem = { action: 'completeTrip', payload: { tripId, version: newVersion, driverId: trip.driverId }, id: crypto.randomUUID() };
                         set((state) => ({
                             offlineQueue: [...state.offlineQueue, queueItem],
                             tripVersion: newVersion, // Optimistic update
@@ -365,7 +362,8 @@ export const useTripStore = create<TripState>()(
                         return;
                     }
 
-                    set({ tripVersion: newVersion });
+                    const completedTrip = await TripService.completeTrip(tripId, newVersion, trip.driverId);
+                    set({ status: completedTrip.status, tripDetails: get().mapTripToDetails(completedTrip), tripVersion: completedTrip.trip_version || newVersion });
                     get().logEvent(tripId, 'COMPLETED');
                     // Financial settlement is intentionally not attempted from the client.
                     // The current project has no verified server-side payment/commission flow.
@@ -375,6 +373,7 @@ export const useTripStore = create<TripState>()(
             },
 
             cancelTrip: async (tripId, reason) => {
+                if (get().isActionLoading) return false;
                 set({ isActionLoading: true });
                 try {
                     const newVersion = get().tripVersion + 1;
@@ -417,7 +416,7 @@ export const useTripStore = create<TripState>()(
                     try {
                         console.log('[Sync] Processing:', item.action);
                         if (item.action === 'completeTrip') {
-                            await TripService.completeTrip(item.payload.tripId, item.payload.version);
+                            await TripService.completeTrip(item.payload.tripId, item.payload.version, item.payload.driverId);
                             // Transaction logic logic would need to be here or Service-side
                             // For MVP, assuming Service handles critical data or we duplicate transaction here?
                             // Ideally Service should handle "Complete Trip + Transaction" atomically.

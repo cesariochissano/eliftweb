@@ -48,6 +48,7 @@ export default function DriverDashboard() {
     const [isChatOpen, setIsChatOpen] = useState(false);
     const [isAiOpen, setIsAiOpen] = useState(false);
     const [requestError, setRequestError] = useState<string | null>(null);
+    const [tripActionError, setTripActionError] = useState<string | null>(null);
     const [passengerContact, setPassengerContact] = useState<{ name: string; phone: string | null }>({ name: 'Passageiro', phone: null });
 
     // 3. Geolocation & Updates
@@ -174,13 +175,21 @@ export default function DriverDashboard() {
     // --- HANDLERS ---
     const handleAction = async (action: string) => {
         if (!tripDetails) return;
-
-        switch (action) {
-            case 'arrive': await arriveAtPickup(tripDetails.id); break;
-            case 'start': await startTrip(tripDetails.id); break;
-            case 'complete': await completeTrip(tripDetails.id); break;
-            case 'cancel': await cancelTrip(tripDetails.id, 'driver_cancelled'); break;
-            case 'chat': setIsChatOpen(true); break;
+        setTripActionError(null);
+        try {
+            switch (action) {
+                case 'arrive': await arriveAtPickup(tripDetails.id); break;
+                case 'start': await startTrip(tripDetails.id); break;
+                case 'complete': await completeTrip(tripDetails.id); break;
+                case 'cancel':
+                    if (!await cancelTrip(tripDetails.id, 'driver_cancelled')) {
+                        throw new Error('Não foi possível cancelar esta viagem. Tente novamente.');
+                    }
+                    break;
+                case 'chat': setIsChatOpen(true); break;
+            }
+        } catch (error) {
+            setTripActionError(error instanceof Error ? error.message : 'Não foi possível actualizar o estado da viagem.');
         }
     };
 
@@ -218,6 +227,8 @@ export default function DriverDashboard() {
                 <DriverNavigationMode
                     trip={tripDetails}
                     status={status as any}
+                    isActionLoading={isActionLoading}
+                    actionError={tripActionError}
                     passengerName={passengerContact.name}
                     passengerPhone={passengerContact.phone}
                     onAction={handleAction}

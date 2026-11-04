@@ -5,13 +5,15 @@ import type { TripDetails } from '../../types/trip';
 interface DriverNavigationModeProps {
     trip: TripDetails;
     status: 'ACCEPTED' | 'ARRIVED' | 'IN_PROGRESS';
+    isActionLoading?: boolean;
+    actionError?: string | null;
     passengerName?: string;
     passengerPhone?: string | null;
     onAction: (action: string, payload?: any) => void;
     onNavigate: () => void;
 }
 
-export function DriverNavigationMode({ trip, status, passengerName = 'Passageiro', passengerPhone, onAction, onNavigate }: DriverNavigationModeProps) {
+export function DriverNavigationMode({ trip, status, isActionLoading = false, actionError, passengerName = 'Passageiro', passengerPhone, onAction, onNavigate }: DriverNavigationModeProps) {
     const isInProgress = status === 'IN_PROGRESS';
 
     return (
@@ -76,8 +78,10 @@ export function DriverNavigationMode({ trip, status, passengerName = 'Passageiro
 
                 {/* Actions */}
                 <div className="flex flex-col gap-3">
+                    {actionError && <p role="alert" className="text-sm text-red-600">{actionError}</p>}
                     {/* Primary Action Button (Slide Simulation) */}
                     <button
+                        disabled={isActionLoading}
                         onClick={() => {
                             if (status === 'ACCEPTED') onAction('arrive');
                             else if (status === 'ARRIVED') onAction('start');
@@ -86,21 +90,21 @@ export function DriverNavigationMode({ trip, status, passengerName = 'Passageiro
                         className={`
                             h-16 w-full rounded-2xl font-bold text-white text-xl shadow-lg
                             active:scale-95 transition-transform flex items-center justify-center gap-2
+                            disabled:opacity-60 disabled:cursor-not-allowed
                             ${status === 'ACCEPTED' ? 'bg-blue-600' :
                                 status === 'ARRIVED' ? 'bg-green-600' :
                                     'bg-black'}
                         `}
                     >
-                        {status === 'ACCEPTED' && '📍 Confirmar Chegada'}
-                        {status === 'ARRIVED' && '🚀 Iniciar Viagem'}
-                        {status === 'IN_PROGRESS' && '🏁 Finalizar Viagem'}
+                        {isActionLoading ? 'A actualizar…' : status === 'ACCEPTED' ? '📍 Confirmar Chegada' : status === 'ARRIVED' ? '🚀 Iniciar Viagem' : '🏁 Finalizar Viagem'}
                     </button>
 
                     {/* Secondary Actions */}
                     <div className="grid grid-cols-2 gap-3 mt-2">
                         <button
+                            disabled={isActionLoading}
                             onClick={() => onAction('cancel')}
-                            className="h-12 rounded-xl bg-gray-50 text-red-500 font-bold text-sm flex items-center justify-center gap-2"
+                            className="h-12 rounded-xl bg-gray-50 text-red-500 font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-60"
                         >
                             <AlertTriangle size={16} />
                             Cancelar
