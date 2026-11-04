@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertCircle, X } from 'lucide-react';
@@ -17,6 +17,7 @@ import { useAuthStore } from '../../stores/useAuthStore';
 import { useGeolocation } from '../../hooks/useGeolocation';
 import { useBackHandler } from '../../hooks/useBackHandler';
 import { GeoService } from '../../services/geo.service';
+import { currentPickupFromGps } from '../../services/trip-location';
 import { supabase } from '../../lib/supabase';
 
 export default function HomePassenger() {
@@ -47,7 +48,19 @@ export default function HomePassenger() {
     const [isOnline, setIsOnline] = useState(navigator.onLine);
 
     // Geolocation Setup
-    const { latitude, longitude } = useGeolocation(true);
+    const {
+        latitude,
+        longitude,
+        loading: isGeolocationLoading,
+        error: geolocationError
+    } = useGeolocation(true);
+    const currentPickup = useMemo(
+        () => currentPickupFromGps(latitude, longitude),
+        [latitude, longitude]
+    );
+    const effectivePickup = pickup ?? currentPickup;
+    const currentAddress = effectivePickup?.address
+        || (isGeolocationLoading ? 'Localizando...' : geolocationError ? 'Localização indisponível — edite a partida' : 'Selecione o local de partida');
     const [onlineDrivers, setOnlineDrivers] = useState<any[]>([]);
 
     // --- STATE MANAGEMENT ---
@@ -56,8 +69,8 @@ export default function HomePassenger() {
     // Derived Logic for Sheet State
     const getSheetState = (): BottomSheetState => {
         if (status !== 'IDLE') return 'HIDDEN'; // Handled by ActiveView
-        if (destination) return 'SELECT';
         if (activeInput) return 'SEARCH';
+        if (destination) return 'SELECT';
         return 'ACTION';
     };
 
@@ -76,6 +89,11 @@ export default function HomePassenger() {
 
     // --- SHEET STATE ---
     const [sheetSnapIndex, setSheetSnapIndex] = useState(0); // 0=Collapsed/Decision, 1=Expanded
+    const handleTripEnded = () => {
+        setDestination(null);
+        setActiveInput(null);
+        setSheetSnapIndex(0);
+    };
 
     // Reset snap index when entering select mode (destination set)
     useEffect(() => {
@@ -170,18 +188,31 @@ export default function HomePassenger() {
 
     // Derived Map Props
     // Logic: If trip active, use trip details. If IDLE, use local state selection.
-    const mapPickup = status === 'IDLE' ? pickup : (tripDetails?.originLat && tripDetails?.originLng ? { lat: tripDetails.originLat, lng: tripDetails.originLng } : null);
+    const mapPickup = status === 'IDLE' ? effectivePickup : (tripDetails?.originLat && tripDetails?.originLng ? { lat: tripDetails.originLat, lng: tripDetails.originLng } : null);
     const mapDest = status === 'IDLE' ? destination : (tripDetails?.destLat && tripDetails?.destLng ? { lat: tripDetails.destLat, lng: tripDetails.destLng } : null);
 
     const handleMapClick = async (lat: number, lng: number) => {
         if (status !== 'IDLE') return; // Map lock during trip?
 
+        if (activeInput === 'pickup') {
+            setPickup({ lat, lng, address: 'Carregando...' });
+            setActiveInput(null);
+            const addr = await GeoService.reverseGeocode(lat, lng);
+            setPickup(current => current?.lat === lat && current?.lng === lng
+                ? { ...current, address: addr }
+                : current);
+            return;
+        }
+
         // Logic: If selecting destination (default map click behavior)
         if (currentSheetState === 'SEARCH' || currentSheetState === 'SELECT') {
             // In these modes, map click updates destination
             setDestination({ lat, lng, address: 'Carregando...' });
+            setActiveInput(null);
             const addr = await GeoService.reverseGeocode(lat, lng);
-            setDestination({ lat, lng, address: addr });
+            setDestination(current => current?.lat === lat && current?.lng === lng
+                ? { ...current, address: addr }
+                : current);
         }
     };
 
@@ -249,7 +280,7 @@ export default function HomePassenger() {
                         userName={displayName}
                         greeting="Olá"
                         userAvatar={displayAvatar}
-                        currentAddress={pickup?.address || 'Localizando...'}
+                        currentAddress={currentAddress}
                         onMenuClick={() => navigate('/passenger/menu')}
                         selectedService={selectedService}
                         onServiceSelect={(id) => openSearchFlow(id)}
@@ -262,7 +293,7 @@ export default function HomePassenger() {
                     {/* --- MAP LAYER --- */}
                     <div className="absolute inset-0 z-0">
                         <Map
-                            userLocation={latitude && longitude ? { lat: latitude, lng: longitude } : undefined}
+                            userLocation={latitude !== null && longitude !== null ? { lat: latitude, lng: longitude } : undefined}
                             driverLocation={undefined}
                             otherDrivers={onlineDrivers}
                             pickupLocation={mapPickup}
@@ -309,11 +340,11 @@ export default function HomePassenger() {
                                 userName={displayName}
                                 greeting="Olá"
                                 userAvatar={displayAvatar}
-                                currentAddress={pickup?.address || 'Localizando...'}
+                                currentAddress={currentAddress}
                                 onMenuClick={() => navigate('/passenger/menu')}
                                 setDestination={setDestination}
                                 setPickup={setPickup}
-                                pickup={pickup}
+                                pickup={effectivePickup}
                                 destination={destination}
                                 activeInput={activeInput}
                                 setActiveInput={setActiveInput}
@@ -324,6 +355,7 @@ export default function HomePassenger() {
                         ) : (
                             <TripActiveView
                                 onChatOpen={() => setIsChatOpen(true)}
+                                onTripEnded={handleTripEnded}
                             />
                         )}
                     </UnifiedBottomSheet>

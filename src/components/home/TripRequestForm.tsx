@@ -4,7 +4,6 @@ import { Clock, Wallet, Banknote, MessageSquare } from 'lucide-react';
 import DestinationHeader from './DestinationHeader';
 // import { HomeDashboard } from './HomeDashboard'; // Lifted to Home.tsx
 import { useTripStore } from '../../stores/useTripStore';
-import { useWalletStore } from '../../stores/useWalletStore';
 import { EliftIntelligence } from '../../lib/elift-intelligence';
 import { GeoService } from '../../services/geo.service';
 import { Skeleton } from '../ui/skeleton';
@@ -60,7 +59,7 @@ export function TripRequestForm({
     // userName,
     // greeting,
     // userAvatar,
-    // currentAddress,
+    currentAddress,
     // onMenuClick,
     setDestination,
     setPickup,
@@ -73,17 +72,15 @@ export function TripRequestForm({
     currentSnapIndex = 0 // Changed default to 0 for 2-State logic
 }: TripRequestFormProps & { onInputFocus?: () => void }) {
     const { requestTrip, activePromo, isActionLoading } = useTripStore();
-    const { wallet, fetchWallet } = useWalletStore(); // Integration for balance check
 
     // Internal State for this form
     const [sheetState, setSheetState] = useState<'IDLE' | 'SEARCHING' | 'SELECTING'>(
         activeInput ? 'SEARCHING' : 'IDLE'
     );
     // Payment Method State (Persisted)
-    const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<'CASH' | 'WALLET'>(() => {
-        const saved = localStorage.getItem('default_payment_method');
-        return saved === 'WALLET' ? 'WALLET' : 'CASH';
-    });
+    // Wallet settlement is disabled until its server-side payment flow is ready.
+    const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<'CASH'>('CASH');
+    const [requestError, setRequestError] = useState<string | null>(null);
     const [selectedService, setSelectedService] = useState(initialService);
     const [searchQuery, setSearchQuery] = useState('');
     const [suggestions, setSuggestions] = useState<any[]>([]);
@@ -118,15 +115,10 @@ export function TripRequestForm({
         }
     }, [destination]);
 
-    // Fetch wallet balance on mount to ensure we have data for validation
-    useEffect(() => {
-        fetchWallet();
-    }, []);
-
-    // Persist selection
-    const handleSetPaymentMethod = (method: 'CASH' | 'WALLET') => {
+    const handleSetPaymentMethod = (method: 'CASH') => {
         setSelectedPaymentMethod(method);
         localStorage.setItem('default_payment_method', method);
+        setRequestError(null);
     };
 
     const handleSearch = async (query: string) => {
@@ -152,23 +144,20 @@ export function TripRequestForm({
 
     const handleRequest = async () => {
         if (!pickup || !destination || !orderSummary) return;
+        setRequestError(null);
+        if (isGuestMode || driverNotes.trim()) {
+            setRequestError('Pedidos para terceiros e notas ao motorista estão temporariamente indisponíveis. Remova essas preferências para continuar.');
+            return;
+        }
         if (
             !GeoService.isValidCoordinates(pickup.lat, pickup.lng)
             || !GeoService.isValidCoordinates(destination.lat, destination.lng)
         ) {
-            alert('Não foi possível validar a localização. Seleccione novamente a origem e o destino.');
+            setRequestError('Não foi possível validar a localização. Seleccione novamente a origem e o destino.');
             return;
         }
 
         const priceToSend = orderSummary.originalPrice || orderSummary.price;
-
-        // Balance Check if Wallet Check
-        if (selectedPaymentMethod === 'WALLET') {
-            if (!wallet || wallet.balance < priceToSend) {
-                alert(`Saldo insuficiente (${wallet?.balance?.toFixed(0) || 0} MT). Por favor carregue sua carteira ou selecione Dinheiro.`);
-                return;
-            }
-        }
 
         try {
             await requestTrip({
@@ -189,10 +178,11 @@ export function TripRequestForm({
                 notes: driverNotes
             });
         } catch (error) {
-            const message = error instanceof Error && error.message.includes('Saldo insuficiente')
-                ? error.message
-                : 'Não foi possível pedir a viagem. Verifique a ligação e tente novamente.';
-            alert(message);
+            const message = error instanceof Error ? error.message : '';
+            const isSafeValidationMessage = /^(Seleccione|Não foi possível validar|A tarifa|A distância|O serviço|Pagamento pela carteira)/.test(message);
+            setRequestError(isSafeValidationMessage
+                ? message
+                : 'Não foi possível pedir a viagem. Verifique a ligação e tente novamente.');
         }
     };
 
@@ -256,7 +246,7 @@ export function TripRequestForm({
 
             {/* 1. HEADER SECTION (Inputs or Route View) */}
             <div className={`px-6 pt-2 pb-2 transition-all duration-300 ${destination ? 'opacity-100' : ''}`}>
-                {!destination ? (
+                {!destination || activeInput ? (
                     // SEARCH MODE (Existing Inputs)
                     <div className="flex flex-col gap-4">
                         {/* Origin Input */}
@@ -301,10 +291,17 @@ export function TripRequestForm({
                 ) : (
                     // SELECT MODE (New Destination Header - Compact)
                     <DestinationHeader
-                        origin={pickup?.address || 'Sua localização atual'}
+                        origin={pickup?.address || currentAddress}
                         destination={destination.address}
-                        onEdit={() => {
-                            setDestination(null);
+                        onEditOrigin={() => {
+                            setSearchQuery('');
+                            setRequestError(null);
+                            setActiveInput('pickup');
+                            setSheetState('SEARCHING');
+                        }}
+                        onEditDestination={() => {
+                            setSearchQuery('');
+                            setRequestError(null);
                             setActiveInput('destination');
                             setSheetState('SEARCHING');
                         }}
@@ -403,13 +400,21 @@ export function TripRequestForm({
                                     <span className="font-bold text-sm">Dinheiro</span>
                                 </button>
                                 <button
-                                    onClick={() => handleSetPaymentMethod('WALLET')}
-                                    className={`flex-1 h-12 flex items-center justify-center gap-2 rounded-xl border-2 active:scale-95 transition-all ${selectedPaymentMethod === 'WALLET' ? 'bg-[#101b0d] text-white border-[#101b0d] shadow-md' : 'bg-white text-gray-400 border-gray-100 hover:border-gray-200'}`}
+                                    type="button"
+                                    disabled
+                                    title="Pagamento pela carteira temporariamente indisponível"
+                                    className="flex-1 h-12 flex items-center justify-center gap-2 rounded-xl border-2 border-gray-100 bg-gray-50 text-gray-300 cursor-not-allowed"
                                 >
-                                    <Wallet className={`w-4 h-4 ${selectedPaymentMethod === 'WALLET' ? 'text-[#10d772]' : 'text-gray-400'}`} />
-                                    <span className="font-bold text-sm">Carteira</span>
+                                    <Wallet className="w-4 h-4 text-gray-300" />
+                                    <span className="font-bold text-sm">Carteira indisponível</span>
                                 </button>
                             </div>
+
+                            {requestError && (
+                                <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                                    {requestError}
+                                </p>
+                            )}
 
                             {/* CONFIRM BUTTON (Huge Black CTA) */}
                             <button

@@ -1,14 +1,14 @@
 # eLift — Contexto de continuidade e plano de finalização
 
-**Actualizado:** 2026-11-03  
-**Estado:** **FASE 0 CONCLUÍDA COM SUCESSO**.
+**Actualizado:** 2026-11-04
+**Estado:** **FASE 0 concluída; FASE 1 validada funcionalmente e com guarda DB; checkpoint Git local em preparação. A FASE 2 é a próxima.** A prontidão de produção continua bloqueada pela revisão/correcção da RLS.
 - Baseline Git verificado (`d7bfbd0`) e 100% alinhado a `origin/main` no GitHub.
 - Deploy activo de produção na Vercel confirmado pelo Director no SHA `d7bfbd0` (`Ready`).
 - Supabase identificado (`iovbmppknhispxpzifby`) e auditoria de segurança concluída (Consultas 1, 2, 3, 4 e 5).
 - Regressão local executada: `npm test` passou (5/5), `npm run build` passou, `npm audit` passou (0 vulnerabilidades), lint documentado com 139 falhas preexistentes.
-- Checkpoint local criado na branch `fix/block-3-trip-request-stability` (commit `e293084`).
-- Nenhuma alteração remota efectuada (sem push, sem deploy, sem alterações em produção no Supabase).
-- Projecto desbloqueado e pronto para a **Fase 1 (Pedido de viagem do passageiro)**.
+- Checkpoint local criado na branch `fix/block-3-trip-request-stability` (commit `5692fe4`).
+- No checkpoint da Fase 0 não havia alterações remotas. Na Fase 1, o Director cancelou três pedidos órfãos de 2025 no Supabase e aplicou/confirmou o índice único parcial de viagens activas. Sem push ou deploy Vercel.
+- Fase 1 validada por teste manual e evidência Supabase; checkpoint local em preparação antes da Fase 2. A RLS permissiva continua a bloquear produção.
 
 ## 1. Objectivo do projecto
 
@@ -31,9 +31,9 @@ Concluir e lançar o MVP do eLift by DigitAfrika para mobilidade urbana em Moça
 - **SHA remoto verificado:** `d7bfbd0dedfa604e54bfea4c71135838a59b09ea` (`fix(home): stabilize map, refine bottom sheet interactivity and visibility`, 2026-02-24, verificado via `git ls-remote origin`).
 - **Branch local de trabalho:** `fix/block-3-trip-request-stability`
 - **SHA local base:** `d7bfbd0dedfa604e54bfea4c71135838a59b09ea` (idêntico a `origin/main`).
-- **Commit local de Checkpoint:** `e293084a8791d2698973783bd179c08a75c65a5c` (`chore(phase-0): baseline checkpoint, block-3 stability and financial security hardening`).
+- **Commit local de Checkpoint:** `5692fe4` (`chore(phase-0): baseline checkpoint, block-3 stability and financial security hardening`).
 - **Divergência remota:** 0 commits de divergência no baseline de produção (`main`). A branch de trabalho contém o checkpoint local com alterações de segurança e estabilidade, sem push para o remoto.
-- **Estado de trabalho local:** Working tree limpo e congelado no commit `e293084`. Zero risco de perda de trabalho.
+- **Estado no fecho da Fase 0:** Working tree limpo e congelado no commit `5692fe4`. As alterações da Fase 1 em curso ainda não estão commitadas.
 
 ### 3.2. Deploy de produção Vercel
 - **Estado:** **CONFIRMADO INDEPENDENTEMENTE**.
@@ -43,7 +43,7 @@ Concluir e lançar o MVP do eLift by DigitAfrika para mobilidade urbana em Moça
   - **Commit SHA:** `d7bfbd0` (`d7bfbd0dedfa604e54bfea4c71135838a59b09ea`) — mensagem `fix(home): stabilize map, refine bottom sheet interactivity and visibility` (Feb 24).
   - **Ambiente:** `Production` (Current).
   - **Status:** `Ready`.
-  - **Alinhamento:** Corresponde com 100% de exactidão ao HEAD da branch local e a `origin/main` no GitHub. Zero discrepâncias.
+  - **Alinhamento:** Corresponde exactamente a `origin/main` (`d7bfbd0`). A branch local já contém o checkpoint `5692fe4` e não está publicada na produção.
 
 ### 3.3. Ambiente Supabase
 - **Identificação do Projecto (não sensível):**
@@ -73,7 +73,7 @@ Concluir e lançar o MVP do eLift by DigitAfrika para mobilidade urbana em Moça
   - Base: `supabase_schema.sql`
   - Migrações: `bloco_7_4_intelligence.sql`, `db_admin_rbac.sql`, `db_assignments_rls.sql`, `db_chat_receipts.sql`, `db_fix_all.sql`, `db_fix_rbac.sql`, `db_fix_replica.sql`, `db_fleet_financials.sql`, `db_fleet_status.sql`, `db_fleet_v4_migration.sql`, `db_passenger_wallet.sql`, `db_recovery_complete.sql`, `db_resilience_schema.sql`, `db_saved_places.sql`, `db_schema_mpesa_update.sql`, `db_schema_tips.sql`, `db_schema_trips_coords.sql`, `db_schema_update_v2.sql`, `db_support_replies.sql`, `db_trips_fleet_rls.sql`, `db_trip_service_type.sql`, `db_vehicles_rls.sql`, `db_wallet_schema.sql`.
   - Auditoria read-only: `SUPABASE_RLS_AUDIT.sql`
-  - Hardening local (não aplicado): `db_security_wallet_hardening.sql`
+  - Hardening local (não aplicado): `db_security_wallet_hardening.sql`, `db_phase1_trip_request_guard.sql`
 
 ### 3.6. Auditoria de permissões Supabase — Consulta 3
 - **Estado:** **CONFIRMADO E CONCLUÍDO**.
@@ -174,10 +174,43 @@ As fases são gates de lançamento. As páginas já existirem não significa que
 
 - Estabilizar Bloco 3: origem/destino, cotação, pagamento escolhido, prevenção de duplicados, erro/retry e persistência do estado.
 - **Saída:** viagem criada uma única vez em condições de repetição/rede incerta; feedback de falha e recuperação sem perder selecções.
+- **Estado actual (implementação local em curso):** validação comum de rota/tarifa/métricas; pagamento em dinheiro como única opção; pedidos para terceiros/notas suspensos enquanto os eventos da viagem tiverem leitura demasiado ampla; pesquisa de viagem activa antes da criação e reconciliação após erro de resposta; migration de índice único parcial preparada para impedir duas viagens activas por passageiro. Capturas do fluxo revelaram tarifa `--- MT`: o ecrã mostrava “Sua localização atual”, mas a origem GPS não era fornecida ao cálculo. A origem agora deriva das coordenadas GPS válidas e pode ser editada; partida e destino têm acções de edição independentes. Se a geolocalização falhar, o pedido fica sem tarifa até seleccionar manualmente uma partida. **Teste manual do Director em 2026-11-04:** tarifa calculada e formulário avançou até ao ecrã `REQUESTING` / “Procurando Motorista”. Isto confirma o envio do pedido pelo fluxo visual, mas não confirma recepção pelo motorista nem persistência/atribuição verificada no banco.
+- **Fase 1 validada funcionalmente (2026-11-04):** Director confirmou manualmente tarifa e ecrã `REQUESTING`, cinco cliques produziram um único pedido persistido para a conta de teste, F5 sincroniza e recupera a viagem sem travar, cancelamento corrigido retorna ao início, três pedidos antigos sem motorista foram cancelados, preflight devolveu zero duplicados e o índice `trips_one_active_per_passenger_uq` foi confirmado no catálogo. Regressão local 16/16 e build/TypeScript passaram. Checkpoint Git local ainda em preparação; sem push/deploy.
+- **Gate de produção continua separado:** rever/corrigir a RLS permissiva de `trips` e demais tabelas antes de usar dados reais ou lançar. Esta fase não validou recepção/aceitação do motorista, concorrência entre sessões nem falha real de rede; esses cenários são Fase 2/segurança transversal.
+
+#### Ordem de fecho da Fase 1
+
+1. **Completar o teste manual do passageiro no browser local.** Usar uma conta de teste e uma única viagem controlada. A tarifa e a chegada a `REQUESTING` já foram confirmadas pelo Director. O Director confirmou depois que, após F5, a aplicação sincroniza e a viagem reaparece sem travamento. Falta confirmar que o botão impede duplo clique enquanto envia e, idealmente, comparar o ID antes/depois no Supabase. Registar ambiente, utilizador de teste, ID da viagem e resultado. Não testar com dados pessoais reais. O Codex tentou inspeccionar o browser em 2026-11-04, mas a ferramenta bloqueou a automação por não conseguir determinar o URL actual com confiança; a validação de browser continua manual pelo Director.
+2. **Confirmar persistência e preflight no Supabase.** Consultar a linha criada e executar a consulta read-only abaixo. Deve existir no máximo uma linha activa por `passenger_id`. **Após cancelar os três pedidos órfãos de 2025, o Director executou o preflight em 2026-11-04 e recebeu zero linhas.** Se o preflight voltar a encontrar duplicados, investigar antes da migration; não apagar viagens para a fazer passar.
+
+   ```sql
+   SELECT passenger_id, COUNT(*) AS active_trip_count,
+          ARRAY_AGG(id ORDER BY created_at DESC) AS trip_ids
+   FROM public.trips
+   WHERE status IN ('REQUESTING', 'ACCEPTED', 'ARRIVED', 'IN_PROGRESS')
+   GROUP BY passenger_id
+   HAVING COUNT(*) > 1;
+   ```
+
+3. **Aplicar e verificar a guarda.** O Director executou `db_phase1_trip_request_guard.sql` após o preflight vazio. A consulta de catálogo confirmou `trips_one_active_per_passenger_uq` como índice único parcial em `public.trips(passenger_id)` para os estados activos. O gate DB de prevenção de duplicados está concluído. Esse índice não corrige a RLS permissiva, que continua a bloquear o lançamento com utilizadores/dados reais.
+
+   ```sql
+   SELECT indexname, indexdef
+   FROM pg_indexes
+   WHERE schemaname = 'public'
+     AND indexname = 'trips_one_active_per_passenger_uq';
+   ```
+
+   Esse índice protege duplicação; não corrige a RLS permissiva, que continua a bloquear o lançamento com utilizadores/dados reais.
+4. **Rever e criar checkpoint Git local.** Inspeccionar o diff integral para confirmar que só entram alterações intencionais; separar correcções visuais não relacionadas se não tiverem validação própria. Executar `npm test`, `npx tsc -b`, `npm run build` e `git diff --check`. Só com resultados registados criar commit local na branch `fix/block-3-trip-request-stability`, incluindo código e contexto. O commit é reversível e não autoriza push/deploy.
+5. **Fechar o gate com evidências.** Marcar Fase 1 concluída apenas quando: (a) pedido confirmado no browser; (b) sem duplicado após duplo clique; (c) mesma viagem recuperada após F5; (d) linha e índice confirmados no Supabase; e (e) testes/build associados ao commit aprovados. Se não houver staging, qualquer validação remota fica identificada como produção e a RLS deve ser corrigida antes de dados reais ou lançamento.
+
+**Fora da Fase 1:** verificar que o pedido chega ao motorista, aceitação exclusiva, chegada, início, conclusão e cancelamento. São trabalho da Fase 2. O fluxo financeiro seguro e as permissões RLS continuam gates transversais; o botão de carteira permanece indisponível.
 
 ### Fase 2 — Ciclo operacional passageiro ↔ motorista
 
 - Verificar descoberta de pedidos pelo motorista, aceitação exclusiva, atribuição, estados Chegou/Iniciar/Concluir, actualização em tempo real e recuperação após refresh/religação.
+- **Risco inspeccionado no código:** `TripService.acceptTrip` actualiza por `id` sem condição `status = REQUESTING` e sem confirmar que uma linha foi afectada. Dois motoristas podem disputar o mesmo pedido; a aceitação precisa de ser atómica no banco/RPC, além de protegida por RLS por papel.
 - Confirmar cancelamento e regras de transição para ambos os papéis; verificar que nenhum estado local afirma sucesso antes de confirmação adequada.
 - **Saída:** fluxo completo testado ponta a ponta em duas sessões autenticadas e dados persistidos coerentes.
 
@@ -215,6 +248,16 @@ Manter entradas novas no topo. Usar commit/hash ou identificador de incidente qu
 
 | Data | Área/versão | Sintoma e passos para reproduzir | Causa confirmada (ou hipótese) | Correcção/decisão | Evidência de regressão | Reversão |
 |---|---|---|---|---|---|---|
+| 2026-11-04 | Fase 1 — atribuição e contagem Lift Carga | Consultada a actividade recente por passageiro após os cinco cliques | Uma viagem das 09:12 e a anterior das 08:43 pertencem à mesma conta de teste; ambas estão agora `CANCELLED`. A viagem das 09:12 é o único novo registo no teste de cinco cliques; as três viagens órfãs de 2025 pertenciam a outro passageiro | Persistência e um único pedido no teste de cinco cliques confirmados; ambas as viagens de teste estão canceladas. Guarda DB permanece activa | Director enviou consulta SQL com contagem, serviço, estados e timestamps; IDs e UUIDs omitidos do documento de continuidade | Nenhuma reversão necessária; preservar os registos e seus estados terminais |
+| 2026-11-04 | Fase 1 — atribuição da viagem de teste | Uma consulta recente filtrada por um UUID antigo devolveu zero linhas | O UUID usado era dos pedidos órfãos de 2025, não da conta autenticada do teste; a consulta posterior identificou a conta correcta e confirmou os dois pedidos | Atribuição resolvida por consulta recente de Lift Carga com `passenger_id`; registar apenas estado e contagem, sem identificadores pessoais | Director enviou consulta SQL com ambos os registos e o mesmo `passenger_id` da conta de teste; identificadores omitidos | Nenhuma alteração; não expor endereços ou identificadores pessoais na consulta |
+| 2026-11-04 | Fase 1 — migration de guarda de duplicados | Após o preflight global retornar zero linhas, aplicada a migration e consultado o catálogo de índices de `public.trips` | Índice `trips_one_active_per_passenger_uq` aparece como UNIQUE parcial em `passenger_id` para `REQUESTING`, `ACCEPTED`, `ARRIVED`, `IN_PROGRESS` | Marcar guarda DB aplicada e confirmada; preservar o rollback `DROP INDEX IF EXISTS public.trips_one_active_per_passenger_uq`, após avaliar dependências | Director enviou definição de `pg_indexes` mostrando a condição parcial correcta | Reversão técnica remove apenas o índice; não altera registos de viagem |
+| 2026-11-04 | Fase 1 — preflight antes do índice | Consulta de duplicados activos executada depois da limpeza dirigida dos três registos antigos | Não existiam duplicados activos no resultado desse preflight | Preflight elegível para a guarda de índice parcial; execução da migration foi reportada depois. Consultar o catálogo para confirmar o índice | Director enviou resultado `Success. No rows returned` da consulta agrupada por `passenger_id` | Nenhuma alteração nesta verificação; se repetir e encontrar linhas, parar a migration e investigar |
+| 2026-11-04 | Fase 1 — cliques repetidos no pedido Lift Carga | Após cancelar uma viagem, Director pediu outra Lift Carga e clicou cerca de cinco vezes no botão de confirmação | Código da mesma aba verifica `isActionLoading` e estado `IDLE` sincronamente antes de qualquer `await`; ao primeiro envio activa o bloqueio, e o botão fica desactivado | Consulta por passageiro confirmou um pedido anterior e um único novo pedido às 09:12; ambos estão cancelados. Três pedidos órfãos `REQUESTING` sem motorista de 2025 foram cancelados e o preflight global devolveu zero. Índice parcial depois aplicado e confirmado | SQL read-only confirmou dois pedidos da conta de teste, não cinco novos inserts; identificadores omitidos do contexto | Sem regressão observada no teste de cinco cliques; a guarda de banco pode ser revertida apenas removendo o índice, após avaliar risco |
+| 2026-11-04 | Fase 1 — pós-cancelamento passageiro | Depois de cancelar, o mapa continuava preso à rota, o painel mostrava o badge `CANCELLED` e ainda oferecia “Cancelar” | O código permitia que um evento Realtime terminal reescrevesse o estado global após o reset; o painel não tinha vista para estados terminais/offline | Ignorar actualizações Realtime `CANCELLED`/`COMPLETED` como viagens activas; após cancelamento confirmado limpar a rota local; mostrar estado terminal/pendente e erro de cancelamento de forma explícita | Director confirmou manualmente que, após cancelar novamente, a app retorna ao início. Correcção passou `npm test` 16/16, `npm run build` e TypeScript (3127 módulos, JS 1,022.02 kB, aviso de chunk >500 kB); `git diff --check` passou | Reverter mudanças em `src/services/trip-realtime.ts`, `src/stores/useTripStore.ts`, `src/components/home/TripActiveView.tsx`, `src/pages/passenger/Home.tsx` e `tests/trip-realtime.test.mjs` |
+| 2026-11-04 | Fase 1 — recuperação após F5 | Passageiro pediu uma viagem, actualizou a página e aguardou sincronização | Recuperação da viagem activa funciona no browser local; a confirmação foi visual e ainda não foi comparado o ID da linha no Supabase | Marcar recuperação visual após F5 como teste manual aprovado; manter persistência/identidade da mesma linha pendente até consultar o banco | Director observou sincronização e reaparecimento da viagem sem travamento após F5 | Sem alteração de código; se regressar, verificar `rehydrateActiveTrip` e `TripService.getActiveTrip` |
+| 2026-11-04 | Fase 1 → descoberta do motorista | Director submeteu uma viagem e viu a tarifa calculada e o ecrã “Procurando Motorista” | Teste manual confirma apenas a transição visual para `REQUESTING`; recepção do motorista e persistência não foram verificadas. Inspecção adicional: `TripService.acceptTrip` faz update por ID, sem guarda condicional de estado/atribuição | Registar evidência como validação manual parcial; próximo passo é garantir aceitação atómica no servidor/RLS e validar com passageiro + motorista em duas sessões | Director confirma o teste manual no ambiente local; código mostra subscrição INSERT no dashboard do motorista e update de aceitação sem condição de concorrência. Confirmação no Supabase/staging pendente | Ainda sem alteração de código para aceitação; solução futura deve usar RPC/UPDATE condicional com autorização e teste concorrente, depois migração reversível |
+| 2026-11-04 | Home UI — Responsividade e ServiceGrid | Imagens 3D colapsadas em cartões de serviço (Bike e Txopela como traços de 1px, Drive cortado pelo badge CONFORTO); vazio branco de >300px ao rolar a página até ao fundo | `NewServiceCard` usava `h-[70%]` dentro de `flex-1 h-full` sem `min-h-0` e `ServiceGrid` tinha `aspect-square`/`aspect-[21/9]` que espremiam a altura útil para <15px em ecrãs estreitos; vazio inferior vinha do acúmulo triplo de padding fantasma (`pb-[120px]` no scroll container + `pb-24` no wrapper motion + `mb-24` em `RecentActivityList`, mesmo vazia) | Altura explícita e fluida nos cartões (`h-[105px] xs:h-[115px] sm:h-[130px]`), padding `p-2.5 sm:p-3`, imagem com `min-h-0` e `max-h-[85px] object-contain`; remoção do `pb-24` e `mb-24` redundantes, fixando `pb-24 sm:pb-28` apenas para a barra flutuante; Hero banner com altura e padding responsivos | `npm test`: 14/14 passaram; `npx tsc -b`: passou limpo (0 erros); layout sem cortes em resoluções compactas (299px-428px) e desktop | Desfazer alterações nos 4 ficheiros (`NewServiceCard.tsx`, `ServiceGrid.tsx`, `HomeDashboard.tsx`, `RecentActivityList.tsx`) via git checkout |
+| 2026-11-03 | Fase 1 — pedido de viagem | Pedido podia usar carteira sem liquidação segura; timeout após insert podia induzir duplicação; métricas do payload eram parseadas permissivamente; capturas mostraram `--- MT` apesar de “Sua localização atual” | Carteira não tem backend seguro; store só travava no estado local; não havia constraint de uma viagem activa por passageiro; `trip_events` tem leitura ampla; pickup GPS era exibido como texto, sem coordenadas no cálculo | Dinheiro como único método seleccionável; validação tipada; recuperação idempotente; suspensão de pedido para terceiros/notas para não expor PII em eventos; migration `db_phase1_trip_request_guard.sql` adiciona índice único parcial após preflight, sem apagar duplicados; pickup passa a derivar de GPS válido; partida e destino editáveis individualmente | `npm test`: 14/14; `npx tsc -b`: passou; `npm run build`: passou (3126 módulos, JS 1,020.69 kB e aviso Vite >500 kB); `git diff --check`: passou. Browser não automatizado (URL não confirmado pela ferramenta); teste manual duplo clique/F5, migration e persistência continuam pendentes. RLS pública de `trips` continua bloqueador de produção | Branch `fix/block-3-trip-request-stability`; migration reversível removendo índice `trips_one_active_per_passenger_uq`; código local ainda sem commit |
 | 2026-11-03 | Bloco 3 — pedido de viagem | Duplo clique, locais inválidos e erros sem feedback/retry | Store não tinha trava nem validação comum; formulário deixava a rejeição escapar | Validação em `GeoService`, guarda/loading e `finally` no store, captura de erro no formulário e verificação de erro de saldo | Build passou; 2 testes unitários passaram; lint continua com 138 erros/13 avisos no repo; sem E2E. Ainda pendente de staging | Branch local `fix/block-3-trip-request-stability`; alterações em 3 ficheiros de código |
 | 2026-11-03 | Dependências | `npm audit` inicial encontrou 22 advisories (15 altas) | Lockfile incluía versões transitivas vulneráveis | `npm audit fix` sem `--force` e overrides transitivos `minimatch@^11.0.1` e `postcss-selector-parser@^6.1.5` | `npm audit` encontrou 0 vulnerabilidades; build e testes passaram após actualização | `package-lock.json` e overrides em `package.json`; reverter juntos se surgir incompatibilidade comprovada |
 | 2026-11-03 | Segurança Supabase | Schemas/migrações locais incluem políticas `Public Usage` em tabelas operacionais | Políticas permissivas não são anuladas por políticas restritas aditivas; migração de mensagens remove nome divergente | Criado `SUPABASE_RLS_AUDIT.sql` só de leitura; não foram aplicadas mudanças remotas sem acesso ao projecto | Código SQL local inspeccionado; estado real das políticas ainda não consultado; automação do browser não conseguiu validar URL para leitura | Nenhuma alteração ao banco |
@@ -238,13 +281,13 @@ Marcar **Passou** apenas com evidência observável (resultado esperado, ambient
 |---|---|---|---|
 | AUTH-01 | Entrar e actualizar a página | Sessão e papel correctos; acesso respeita papel | Pendente |
 | SEC-01 | Consultar políticas RLS activas no Supabase | Passageiros, motoristas, frotistas e admins acedem apenas aos registos e operações autorizados | Falhou na auditoria — permissões ALL concedidas a anon/authenticated em 14 tabelas (consulta 3 concluída); políticas permissivas e RPCs públicos confirmados; migration local criada, ainda não aplicada; teste em staging pendente |
-| TRIP-01 | Passageiro selecciona origem/destino e solicita viagem | Uma viagem persistida com endereços/coordenadas correctos | Pendente |
-| TRIP-02 | Duplo clique/chamadas repetidas | No máximo uma viagem activa criada | Pendente |
-| TRIP-03 | Coordenadas ausentes, não numéricas, fora de intervalo ou (0,0) | Pedido bloqueado com mensagem útil e formulário preservado | Teste unitário passou; E2E pendente |
-| TRIP-04 | Erro Supabase e nova tentativa | Sem estado parcial falso; retry possível sem duplicação | Pendente |
+| TRIP-01 | Passageiro selecciona origem/destino e solicita viagem | Uma viagem persistida com endereços/coordenadas correctos | **Parcial — pedido confirmado e persistido para a conta de teste;** um pedido recente Lift Carga foi criado e depois cancelado; recuperação visual após F5 confirmada, comparação do mesmo ID antes/depois ainda não registada |
+| TRIP-02 | Duplo clique/chamadas repetidas | No máximo uma viagem activa criada | **Passou no teste manual da mesma aba:** cinco cliques produziram apenas um novo pedido (`2d5f…`); índice único parcial aplicado e confirmado. Preflight global ficou limpo após cancelamento dirigido dos três pedidos antigos |
+| TRIP-03 | Coordenadas ausentes, não numéricas, fora de intervalo ou (0,0) | Pedido bloqueado com mensagem útil e formulário preservado | Testes unitários passaram; E2E pendente |
+| TRIP-04 | Erro Supabase e nova tentativa | Sem estado parcial falso; retry possível sem duplicação | Reconciliação da resposta incerta implementada; teste com falha real de rede e staging pendentes |
 | TRIP-05 | Motorista aceita pedido enquanto outra sessão tenta aceitar | Uma atribuição vencedora, visível coerentemente a ambas as partes | Pendente |
-| TRIP-06 | Chegada, início, conclusão e cancelamento | Transições permitidas persistidas e sincronizadas | Pendente |
-| TRIP-07 | Refresh/reconexão em viagem activa | Estado recuperado do servidor sem regressão ou duplicação | Pendente |
+| TRIP-06 | Chegada, início, conclusão e cancelamento | Transições permitidas persistidas e sincronizadas | Correcção da UI após cancelamento implementada; teste manual pendente. Restantes transições ainda pendentes |
+| TRIP-07 | Refresh/reconexão em viagem activa | Estado recuperado do servidor sem regressão ou duplicação | **Parcial — Director confirmou que após F5 sincroniza e reaparece sem travamento;** confirmar mesma linha/ID no Supabase e testar reconexão pendente |
 | FLEET-01 | Frotista gere motorista/veículo/associação | Alterações autorizadas e persistidas | Pendente |
 | ADMIN-01 | Admin aprova/consulta operação | Permissão no servidor e trilho de auditoria coerentes | Pendente |
 | PAY-01 | Pagamento/carteira/comissão com repetição e falha | Sem débito duplicado; total reconciliável | Bloqueado para produção — simulações client-side desactivadas localmente; integração server-side e staging pendentes |

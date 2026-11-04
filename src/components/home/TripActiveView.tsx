@@ -4,18 +4,58 @@ import { useTripStore } from '../../stores/useTripStore';
 
 interface TripActiveViewProps {
     onChatOpen: () => void;
+    onTripEnded: () => void;
 }
 
-export function TripActiveView({ onChatOpen }: TripActiveViewProps) {
-    const { status, tripDetails, cancelTrip } = useTripStore();
+export function TripActiveView({ onChatOpen, onTripEnded }: TripActiveViewProps) {
+    const { status, tripDetails, cancelTrip, isActionLoading, offlineQueue, resetTrip } = useTripStore();
     const [showCancelOptions, setShowCancelOptions] = useState(false);
+    const [cancelError, setCancelError] = useState<string | null>(null);
 
     const handleCancel = async (reason: string) => {
         if (!tripDetails) return;
-        await cancelTrip(tripDetails.id, reason);
+        setCancelError(null);
+        try {
+            const cancelled = await cancelTrip(tripDetails.id, reason);
+            if (!cancelled) {
+                setCancelError('Não foi possível cancelar a viagem. Verifique a ligação e tente novamente.');
+                return;
+            }
+            if (useTripStore.getState().status === 'IDLE') onTripEnded();
+        } catch {
+            setCancelError('Não foi possível cancelar a viagem. Verifique a ligação e tente novamente.');
+        }
     };
 
     if (!tripDetails) return null;
+
+    if (status === 'CANCELLED' || status === 'COMPLETED') {
+        const cancelIsPending = offlineQueue.some(item =>
+            item.action === 'cancelTrip' && item.payload.tripId === tripDetails.id
+        );
+
+        return (
+            <div className="flex-1 px-6 pb-6 flex flex-col items-center justify-center text-center">
+                <h2 className="text-xl font-bold text-gray-900">
+                    {cancelIsPending ? 'Cancelamento pendente' : status === 'CANCELLED' ? 'Viagem cancelada' : 'Viagem concluída'}
+                </h2>
+                <p className="mt-2 text-sm text-gray-500">
+                    {cancelIsPending
+                        ? 'Aguarde a ligação para sincronizar o cancelamento.'
+                        : 'Esta viagem já não está activa.'}
+                </p>
+                <button
+                    onClick={() => {
+                        resetTrip();
+                        onTripEnded();
+                    }}
+                    className="mt-6 h-12 px-6 rounded-2xl bg-black text-white font-bold"
+                >
+                    Voltar ao início
+                </button>
+            </div>
+        );
+    }
 
     return (
         <div className="flex-1 px-6 pb-6 flex flex-col items-stretch">
@@ -91,6 +131,7 @@ export function TripActiveView({ onChatOpen }: TripActiveViewProps) {
             )}
 
             {/* ACTIONS GRID (Safety, Share, Cancel) - Unified & Balanced */}
+            {cancelError && <p role="alert" className="mb-3 text-sm text-red-600">{cancelError}</p>}
             <div className="flex items-center gap-3 mt-auto pb-8">
                 {/* Secondary Actions (Icon Only) */}
                 <div className="flex gap-2">
@@ -107,8 +148,9 @@ export function TripActiveView({ onChatOpen }: TripActiveViewProps) {
                     {showCancelOptions ? (
                         <div className="flex gap-2 animate-fade-in h-12">
                             <button
+                                disabled={isActionLoading}
                                 onClick={() => handleCancel('passenger_changed_mind')}
-                                className="flex-1 bg-red-500 text-white rounded-2xl text-xs font-black uppercase tracking-wider flex items-center justify-center px-4 shadow-lg shadow-red-200 active:scale-95 transition-all"
+                                className="flex-1 bg-red-500 text-white rounded-2xl text-xs font-black uppercase tracking-wider flex items-center justify-center px-4 shadow-lg shadow-red-200 active:scale-95 transition-all disabled:opacity-60"
                             >
                                 Confirmar
                             </button>
@@ -121,8 +163,9 @@ export function TripActiveView({ onChatOpen }: TripActiveViewProps) {
                         </div>
                     ) : (
                         <button
+                            disabled={isActionLoading}
                             onClick={() => setShowCancelOptions(true)}
-                            className="w-full h-12 bg-gray-100 text-gray-500 rounded-2xl text-xs font-bold flex items-center justify-center gap-2 hover:bg-red-50 hover:text-red-500 active:scale-95 transition-all"
+                            className="w-full h-12 bg-gray-100 text-gray-500 rounded-2xl text-xs font-bold flex items-center justify-center gap-2 hover:bg-red-50 hover:text-red-500 active:scale-95 transition-all disabled:opacity-60"
                         >
                             <X size={16} />
                             Cancelar

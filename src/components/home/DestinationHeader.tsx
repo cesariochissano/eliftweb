@@ -3,10 +3,11 @@
 interface DestinationHeaderProps {
     origin: string;
     destination: string;
-    onEdit: () => void;
+    onEditOrigin: () => void;
+    onEditDestination: () => void;
 }
 
-export default function DestinationHeader({ origin, destination, onEdit }: DestinationHeaderProps) {
+export default function DestinationHeader({ origin, destination, onEditOrigin, onEditDestination }: DestinationHeaderProps) {
     return (
         <div className="bg-white rounded-2xl p-4 shadow-[0_2px_8px_rgba(0,0,0,0.04)] border border-gray-100 mb-6">
             <div className="flex items-center justify-between">
@@ -39,24 +40,37 @@ export default function DestinationHeader({ origin, destination, onEdit }: Desti
 
                     {/* Text Content */}
                     <div className="flex flex-col gap-6 flex-1 py-0.5">
-                        <div className="flex flex-col">
-                            <span className="text-[10px] uppercase tracking-wider text-gray-400 font-semibold mb-0.5">Partida</span>
-                            <span className="text-sm font-bold text-gray-900 line-clamp-1">{origin}</span>
+                        <div className="flex items-center justify-between gap-2">
+                            <div className="flex min-w-0 flex-col">
+                                <span className="text-[10px] uppercase tracking-wider text-gray-400 font-semibold mb-0.5">Partida</span>
+                                <span className="text-sm font-bold text-gray-900 line-clamp-1">{origin}</span>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={onEditOrigin}
+                                aria-label="Editar local de partida"
+                                className="shrink-0 px-3 py-1.5 bg-green-50 text-[#10d772] text-xs font-bold rounded-lg hover:bg-green-100 transition-colors"
+                            >
+                                EDITAR
+                            </button>
                         </div>
-                        <div className="flex flex-col">
-                            <span className="text-[10px] uppercase tracking-wider text-gray-400 font-semibold mb-0.5">Destino</span>
-                            <span className="text-sm font-bold text-gray-900 line-clamp-1">{destination}</span>
+                        <div className="flex items-center justify-between gap-2">
+                            <div className="flex min-w-0 flex-col">
+                                <span className="text-[10px] uppercase tracking-wider text-gray-400 font-semibold mb-0.5">Destino</span>
+                                <span className="text-sm font-bold text-gray-900 line-clamp-1">{destination}</span>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={onEditDestination}
+                                aria-label="Editar destino"
+                                className="shrink-0 px-3 py-1.5 bg-green-50 text-[#10d772] text-xs font-bold rounded-lg hover:bg-green-100 transition-colors"
+                            >
+                                EDITAR
+                            </button>
                         </div>
                     </div>
                 </div>
 
-                {/* Edit Button */}
-                <button
-                    onClick={onEdit}
-                    className="ml-4 px-3 py-1.5 bg-green-50 text-[#10d772] text-xs font-bold rounded-lg hover:bg-green-100 transition-colors"
-                >
-                    EDITAR
-                </button>
             </div>
         </div>
     );

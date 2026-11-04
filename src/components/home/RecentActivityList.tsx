@@ -59,7 +59,7 @@ export const RecentActivityList = () => {
     if (trips.length === 0) return null; // Hide if empty
 
     return (
-        <div className="w-full mt-6 mb-24 px-1">
+        <div className="w-full mt-4 px-1">
             <h3 className="text-lg font-bold text-[#101b0d] mb-3">Viagens recentes</h3>
             <div className="flex flex-col gap-3">
                 {trips.map((item) => (
@@ -98,7 +98,7 @@ export const RecentActivityList = () => {
                         <img
                             src={car3d}
                             alt="Car"
-                            className="absolute bottom-1 -right-2 w-20 object-contain drop-shadow-lg opacity-80"
+                            className="absolute -right-6 -bottom-6 w-32 h-32 object-contain opacity-20 pointer-events-none"
                         />
                     </div>
                 ))}

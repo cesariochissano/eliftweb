@@ -3,7 +3,9 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import { supabase } from '../lib/supabase';
 import { EliftIntelligence } from '../lib/elift-intelligence';
 import { TripService } from '../services/trip.service';
-import { GeoService } from '../services/geo.service';
+import { isTerminalTripStatus } from '../services/trip-realtime';
+import { parseTripDistance, parseTripDuration, validateTripRequest } from '../services/trip-request.validation';
+import { createOrRecoverActiveTrip } from '../services/trip-request.resilience';
 import type { TripStatus, TripDetails, Message, PromoCode, SavedPlace } from '../types/trip';
 
 interface TripState {
@@ -32,7 +34,7 @@ interface TripState {
     arriveAtPickup: (tripId: string) => Promise<void>;
     startTrip: (tripId: string) => Promise<void>;
     completeTrip: (tripId: string) => Promise<void>;
-    cancelTrip: (tripId: string, reason: string) => Promise<void>;
+    cancelTrip: (tripId: string, reason: string) => Promise<boolean>;
     syncOfflineQueue: () => Promise<void>; // New: Sync Action
     resetTrip: () => void;
     sendMessage: (trip_id: string, content: string) => Promise<void>;
@@ -190,28 +192,23 @@ export const useTripStore = create<TripState>()(
 
             requestTrip: async (details) => {
                 if (get().isActionLoading || get().status !== 'IDLE') return;
-                if (!details.origin?.trim() || !details.destination?.trim()) {
-                    throw new Error('Seleccione a origem e o destino da viagem.');
-                }
-                if (
-                    !GeoService.isValidCoordinates(details.originLat, details.originLng)
-                    || !GeoService.isValidCoordinates(details.destLat, details.destLng)
-                ) {
-                    throw new Error('Não foi possível validar a localização. Seleccione novamente a origem e o destino.');
-                }
+                const validationMessage = validateTripRequest(details);
+                if (validationMessage) throw new Error(validationMessage);
 
                 set({ isActionLoading: true });
                 try {
                     const { data: { user } } = await supabase.auth.getUser();
                     if (!user) throw new Error('User not authenticated');
 
-                    // VALIDATION: Check Wallet Balance if WALLET is selected
+                    // Wallet payments are disabled until a secure server settlement exists.
                     if (details.paymentMethod === 'WALLET') {
-                        const { data: wallet, error: walletError } = await supabase.from('wallets').select('balance').eq('user_id', user.id).single();
-                        if (walletError) throw new Error('Não foi possível confirmar o saldo da carteira. Tente novamente.');
-                        if (!wallet || wallet.balance < details.price) {
-                            throw new Error('Saldo insuficiente na carteira. Por favor, carregue a sua conta.');
-                        }
+                        throw new Error('Pagamento pela carteira está temporariamente indisponível. Seleccione Dinheiro.');
+                    }
+
+                    const distanceKm = parseTripDistance(details.distance);
+                    const durationMin = parseTripDuration(details.duration);
+                    if (distanceKm === null || durationMin === null) {
+                        throw new Error('A distância ou duração da viagem é inválida. Seleccione novamente o destino.');
                     }
 
                     let finalPrice = details.price;
@@ -232,8 +229,8 @@ export const useTripStore = create<TripState>()(
                         destination_address: details.destination,
                         price: finalPrice,
                         original_price: details.price,
-                        distance_km: parseFloat(details.distance.replace(' km', '')),
-                        duration_min: parseInt(details.duration.replace(' min', '')),
+                        distance_km: distanceKm,
+                        duration_min: durationMin,
                         status: 'REQUESTING',
                         payment_method: details.paymentMethod || 'CASH',
                         promo_code_id: promo?.id || null,
@@ -245,26 +242,28 @@ export const useTripStore = create<TripState>()(
                         trip_version: 1,
                     };
 
-                    const data = await TripService.createTrip(tripPayload);
+                    // Reconcile active rows before creation and after ambiguous insert errors.
+                    // The database partial unique index is the cross-session duplicate guard.
+                    const { trip: data, recovered } = await createOrRecoverActiveTrip(
+                        () => TripService.getActiveTrip(user.id, 'PASSENGER'),
+                        () => TripService.createTrip(tripPayload)
+                    );
 
                     if (data) {
                         set({
-                            status: 'REQUESTING',
+                            status: data.status,
                             tripDetails: get().mapTripToDetails(data),
-                            tripVersion: 1,
+                            tripVersion: data.trip_version || 1,
                             activePromo: null
                         });
                         get().subscribeToTrips();
-                        get().logEvent(data.id, 'REQUESTED', { details });
+                        if (recovered) return;
 
-                        // Log Pro Mode Preferences (Guest/Notes) safely via Events
-                        if (details.guestName || details.notes) {
-                            get().logEvent(data.id, 'TRIP_PREFERENCES', {
-                                guestName: details.guestName,
-                                guestPhone: details.guestPhone,
-                                notes: details.notes
-                            });
-                        }
+                        get().logEvent(data.id, 'REQUESTED', {
+                            serviceId: details.serviceId,
+                            paymentMethod: details.paymentMethod || 'CASH'
+                        });
+
                     }
 
                 } catch (err: any) {
@@ -381,7 +380,7 @@ export const useTripStore = create<TripState>()(
                             status: 'CANCELLED'
                         }));
                         get().logEvent(tripId, 'QUEUED_OFFLINE', { action: 'cancelTrip' });
-                        return; // Return early
+                        return true; // Queued locally; server confirmation is still pending.
                     }
 
                     // Use Service
@@ -390,8 +389,10 @@ export const useTripStore = create<TripState>()(
                     set({ tripVersion: newVersion });
                     get().logEvent(tripId, 'CANCELLED', { reason });
                     get().resetTrip();
+                    return true;
                 } catch (error) {
                     console.error(error);
+                    return false;
                 } finally {
                     set({ isActionLoading: false });
                 }
@@ -611,6 +612,12 @@ export const useTripStore = create<TripState>()(
                             console.log(`[Realtime Trip Update] Role: ${role}, Event: ${payload.eventType}, New Status: ${newTrip?.status}`);
 
                             if (!newTrip && payload.eventType !== 'DELETE') return;
+
+                            // Ignore late terminal events so they cannot restore a finished trip after reset.
+                            if (newTrip && isTerminalTripStatus(newTrip.status)) {
+                                if (state.tripDetails?.id === newTrip.id) get().resetTrip();
+                                return;
+                            }
 
                             // DRIVER LOGIC: See new 'REQUESTING' trips or trips assigned to them
                             if (role === 'DRIVER' && newTrip) {

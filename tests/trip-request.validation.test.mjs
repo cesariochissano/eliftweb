@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+    parseTripDistance,
+    parseTripDuration,
+    validateTripRequest
+} from '../src/services/trip-request.validation.ts';
+
+const validRequest = {
+    origin: 'Baixa, Maputo',
+    destination: 'Costa do Sol, Maputo',
+    price: 450,
+    distance: '10.2 km',
+    duration: '31 min',
+    serviceId: 'drive',
+    paymentMethod: 'CASH',
+    originLat: -25.9692,
+    originLng: 32.5732,
+    destLat: -25.9122,
+    destLng: 32.6347
+};
+
+test('parses only positive trip distances and durations', () => {
+    assert.equal(parseTripDistance('10.2 km'), 10.2);
+    assert.equal(parseTripDistance('0 km'), null);
+    assert.equal(parseTripDistance('NaN km'), null);
+    assert.equal(parseTripDuration('31 min'), 31);
+    assert.equal(parseTripDuration('-1 min'), null);
+    assert.equal(parseTripDuration('3.5 min'), null);
+});
+
+test('accepts a complete cash request with valid Maputo coordinates', () => {
+    assert.equal(validateTripRequest(validRequest), null);
+});
+
+test('rejects incomplete, invalid-fare, invalid-service, and wallet requests', () => {
+    assert.match(validateTripRequest({ ...validRequest, origin: ' ' }), /origem e o destino/);
+    assert.match(validateTripRequest({ ...validRequest, price: Number.NaN }), /tarifa calculada/);
+    assert.match(validateTripRequest({ ...validRequest, serviceId: 'unknown' }), /serviço seleccionado/);
+    assert.match(validateTripRequest({ ...validRequest, paymentMethod: 'WALLET' }), /carteira.*indisponível/);
+    assert.match(validateTripRequest({ ...validRequest, paymentMethod: 'CARD' }), /método de pagamento/);
+    assert.match(validateTripRequest({ ...validRequest, guestPhone: '841234567' }), /Pedidos para terceiros/);
+});

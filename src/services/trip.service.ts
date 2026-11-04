@@ -31,11 +31,12 @@ export const TripService = {
     // Obter Viagem Ativa
     async getActiveTrip(userId: string, role: 'PASSENGER' | 'DRIVER'): Promise<any> {
         const query = supabase.from('trips').select('*');
+        const activeStatuses = ['REQUESTING', 'ACCEPTED', 'ARRIVED', 'IN_PROGRESS'];
 
         if (role === 'DRIVER') {
-            query.eq('driver_id', userId).neq('status', 'COMPLETED').neq('status', 'CANCELLED');
+            query.eq('driver_id', userId).in('status', activeStatuses);
         } else {
-            query.eq('passenger_id', userId).neq('status', 'COMPLETED').neq('status', 'CANCELLED');
+            query.eq('passenger_id', userId).in('status', activeStatuses);
         }
 
         const { data, error } = await query.order('created_at', { ascending: false }).limit(1).maybeSingle();
