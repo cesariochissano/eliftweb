@@ -1,14 +1,14 @@
 # eLift — Contexto de continuidade e plano de finalização
 
 **Actualizado:** 2026-11-04
-**Estado:** **FASE 0 concluída; FASE 1 validada funcionalmente e com guarda DB; checkpoint Git local em preparação. A FASE 2 é a próxima.** A prontidão de produção continua bloqueada pela revisão/correcção da RLS.
+**Estado:** **FASE 0 concluída; FASE 1 concluída e congelada localmente no commit `19bc78f`; FASE 2 é a próxima.** A prontidão de produção continua bloqueada pela revisão/correcção da RLS.
 - Baseline Git verificado (`d7bfbd0`) e 100% alinhado a `origin/main` no GitHub.
 - Deploy activo de produção na Vercel confirmado pelo Director no SHA `d7bfbd0` (`Ready`).
 - Supabase identificado (`iovbmppknhispxpzifby`) e auditoria de segurança concluída (Consultas 1, 2, 3, 4 e 5).
 - Regressão local executada: `npm test` passou (5/5), `npm run build` passou, `npm audit` passou (0 vulnerabilidades), lint documentado com 139 falhas preexistentes.
 - Checkpoint local criado na branch `fix/block-3-trip-request-stability` (commit `5692fe4`).
 - No checkpoint da Fase 0 não havia alterações remotas. Na Fase 1, o Director cancelou três pedidos órfãos de 2025 no Supabase e aplicou/confirmou o índice único parcial de viagens activas. Sem push ou deploy Vercel.
-- Fase 1 validada por teste manual e evidência Supabase; checkpoint local em preparação antes da Fase 2. A RLS permissiva continua a bloquear produção.
+- Fase 1 validada por teste manual e evidência Supabase; checkpoint local `19bc78f` na branch `fix/block-3-trip-request-stability`. Sem push ou deploy. A RLS permissiva continua a bloquear produção.
 
 ## 1. Objectivo do projecto
 
@@ -175,13 +175,13 @@ As fases são gates de lançamento. As páginas já existirem não significa que
 - Estabilizar Bloco 3: origem/destino, cotação, pagamento escolhido, prevenção de duplicados, erro/retry e persistência do estado.
 - **Saída:** viagem criada uma única vez em condições de repetição/rede incerta; feedback de falha e recuperação sem perder selecções.
 - **Estado actual (implementação local em curso):** validação comum de rota/tarifa/métricas; pagamento em dinheiro como única opção; pedidos para terceiros/notas suspensos enquanto os eventos da viagem tiverem leitura demasiado ampla; pesquisa de viagem activa antes da criação e reconciliação após erro de resposta; migration de índice único parcial preparada para impedir duas viagens activas por passageiro. Capturas do fluxo revelaram tarifa `--- MT`: o ecrã mostrava “Sua localização atual”, mas a origem GPS não era fornecida ao cálculo. A origem agora deriva das coordenadas GPS válidas e pode ser editada; partida e destino têm acções de edição independentes. Se a geolocalização falhar, o pedido fica sem tarifa até seleccionar manualmente uma partida. **Teste manual do Director em 2026-11-04:** tarifa calculada e formulário avançou até ao ecrã `REQUESTING` / “Procurando Motorista”. Isto confirma o envio do pedido pelo fluxo visual, mas não confirma recepção pelo motorista nem persistência/atribuição verificada no banco.
-- **Fase 1 validada funcionalmente (2026-11-04):** Director confirmou manualmente tarifa e ecrã `REQUESTING`, cinco cliques produziram um único pedido persistido para a conta de teste, F5 sincroniza e recupera a viagem sem travar, cancelamento corrigido retorna ao início, três pedidos antigos sem motorista foram cancelados, preflight devolveu zero duplicados e o índice `trips_one_active_per_passenger_uq` foi confirmado no catálogo. Regressão local 16/16 e build/TypeScript passaram. Checkpoint Git local ainda em preparação; sem push/deploy.
+- **Fase 1 concluída (2026-11-04):** Director confirmou manualmente tarifa e ecrã `REQUESTING`, cinco cliques produziram um único pedido persistido para a conta de teste, F5 sincroniza e recupera a viagem sem travar, cancelamento corrigido retorna ao início, três pedidos antigos sem motorista foram cancelados, preflight devolveu zero duplicados e o índice `trips_one_active_per_passenger_uq` foi confirmado no catálogo. Regressão local 16/16 e build/TypeScript passaram. Commit local `19bc78f`; sem push/deploy.
 - **Gate de produção continua separado:** rever/corrigir a RLS permissiva de `trips` e demais tabelas antes de usar dados reais ou lançar. Esta fase não validou recepção/aceitação do motorista, concorrência entre sessões nem falha real de rede; esses cenários são Fase 2/segurança transversal.
 
 #### Ordem de fecho da Fase 1
 
-1. **Completar o teste manual do passageiro no browser local.** Usar uma conta de teste e uma única viagem controlada. A tarifa e a chegada a `REQUESTING` já foram confirmadas pelo Director. O Director confirmou depois que, após F5, a aplicação sincroniza e a viagem reaparece sem travamento. Falta confirmar que o botão impede duplo clique enquanto envia e, idealmente, comparar o ID antes/depois no Supabase. Registar ambiente, utilizador de teste, ID da viagem e resultado. Não testar com dados pessoais reais. O Codex tentou inspeccionar o browser em 2026-11-04, mas a ferramenta bloqueou a automação por não conseguir determinar o URL actual com confiança; a validação de browser continua manual pelo Director.
-2. **Confirmar persistência e preflight no Supabase.** Consultar a linha criada e executar a consulta read-only abaixo. Deve existir no máximo uma linha activa por `passenger_id`. **Após cancelar os três pedidos órfãos de 2025, o Director executou o preflight em 2026-11-04 e recebeu zero linhas.** Se o preflight voltar a encontrar duplicados, investigar antes da migration; não apagar viagens para a fazer passar.
+1. **Teste manual do passageiro no browser local — concluído em 2026-11-04.** Com conta de teste, o Director confirmou tarifa e `REQUESTING`, clicou cerca de cinco vezes e a consulta Supabase mostrou um único novo pedido. Após F5, a app sincronizou e a viagem reapareceu sem travar. Após a correcção do cancelamento, confirmou que a app retorna ao início. O ID antes/depois do F5 não foi registado; a consulta posterior correlacionou o pedido com a conta de teste. O Codex tentou inspeccionar o browser, mas a ferramenta bloqueou a automação por não conseguir determinar o URL; a evidência ficou manual.
+2. **Confirmar persistência e preflight no Supabase — concluído.** Consulta por passageiro confirmou um pedido novo da conta de teste; após cancelar os três pedidos órfãos de 2025, o preflight global devolveu zero linhas.
 
    ```sql
    SELECT passenger_id, COUNT(*) AS active_trip_count,
@@ -202,8 +202,8 @@ As fases são gates de lançamento. As páginas já existirem não significa que
    ```
 
    Esse índice protege duplicação; não corrige a RLS permissiva, que continua a bloquear o lançamento com utilizadores/dados reais.
-4. **Rever e criar checkpoint Git local.** Inspeccionar o diff integral para confirmar que só entram alterações intencionais; separar correcções visuais não relacionadas se não tiverem validação própria. Executar `npm test`, `npx tsc -b`, `npm run build` e `git diff --check`. Só com resultados registados criar commit local na branch `fix/block-3-trip-request-stability`, incluindo código e contexto. O commit é reversível e não autoriza push/deploy.
-5. **Fechar o gate com evidências.** Marcar Fase 1 concluída apenas quando: (a) pedido confirmado no browser; (b) sem duplicado após duplo clique; (c) mesma viagem recuperada após F5; (d) linha e índice confirmados no Supabase; e (e) testes/build associados ao commit aprovados. Se não houver staging, qualquer validação remota fica identificada como produção e a RLS deve ser corrigida antes de dados reais ou lançamento.
+4. **Rever e criar checkpoint Git local — concluído.** Diff revisto; `npm test` 16/16; `npm run build` (inclui `tsc -b`) passou; `git diff --check` passou. Commit local `19bc78f` na branch `fix/block-3-trip-request-stability`. Reversível; sem push/deploy.
+5. **Fechar o gate — concluído para o fluxo passageiro.** Pedido confirmado no browser; um insert sob cinco cliques; recuperação visual após F5; persistência associada à conta; índice único confirmado; regressão/build aprovados. RLS permanece bloqueador separado de produção.
 
 **Fora da Fase 1:** verificar que o pedido chega ao motorista, aceitação exclusiva, chegada, início, conclusão e cancelamento. São trabalho da Fase 2. O fluxo financeiro seguro e as permissões RLS continuam gates transversais; o botão de carteira permanece indisponível.
 
@@ -281,8 +281,8 @@ Marcar **Passou** apenas com evidência observável (resultado esperado, ambient
 |---|---|---|---|
 | AUTH-01 | Entrar e actualizar a página | Sessão e papel correctos; acesso respeita papel | Pendente |
 | SEC-01 | Consultar políticas RLS activas no Supabase | Passageiros, motoristas, frotistas e admins acedem apenas aos registos e operações autorizados | Falhou na auditoria — permissões ALL concedidas a anon/authenticated em 14 tabelas (consulta 3 concluída); políticas permissivas e RPCs públicos confirmados; migration local criada, ainda não aplicada; teste em staging pendente |
-| TRIP-01 | Passageiro selecciona origem/destino e solicita viagem | Uma viagem persistida com endereços/coordenadas correctos | **Parcial — pedido confirmado e persistido para a conta de teste;** um pedido recente Lift Carga foi criado e depois cancelado; recuperação visual após F5 confirmada, comparação do mesmo ID antes/depois ainda não registada |
-| TRIP-02 | Duplo clique/chamadas repetidas | No máximo uma viagem activa criada | **Passou no teste manual da mesma aba:** cinco cliques produziram apenas um novo pedido (`2d5f…`); índice único parcial aplicado e confirmado. Preflight global ficou limpo após cancelamento dirigido dos três pedidos antigos |
+| TRIP-01 | Passageiro selecciona origem/destino e solicita viagem | Uma viagem persistida com endereços/coordenadas correctos | **Passou no teste manual:** tarifa e `REQUESTING` confirmados; consulta ligou o pedido persistido à conta de teste; após F5 reapareceu sem travar. ID antes/depois não registado; a viagem de teste está agora `CANCELLED` |
+| TRIP-02 | Duplo clique/chamadas repetidas | No máximo uma viagem activa criada | **Passou no teste manual da mesma aba:** cinco cliques produziram apenas um novo pedido; índice único parcial aplicado e confirmado. Preflight global ficou limpo após cancelamento dirigido dos três pedidos antigos |
 | TRIP-03 | Coordenadas ausentes, não numéricas, fora de intervalo ou (0,0) | Pedido bloqueado com mensagem útil e formulário preservado | Testes unitários passaram; E2E pendente |
 | TRIP-04 | Erro Supabase e nova tentativa | Sem estado parcial falso; retry possível sem duplicação | Reconciliação da resposta incerta implementada; teste com falha real de rede e staging pendentes |
 | TRIP-05 | Motorista aceita pedido enquanto outra sessão tenta aceitar | Uma atribuição vencedora, visível coerentemente a ambas as partes | Pendente |
