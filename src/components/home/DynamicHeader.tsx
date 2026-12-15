@@ -1,37 +1,31 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { User } from 'lucide-react';
 // @ts-ignore
 import { Logo } from '../ui/logo';
-// @ts-ignore
-import { useScrollDirection } from '../../hooks/useScrollDirection';
 
 interface DynamicHeaderProps {
     userAvatar: string | null;
+    userName?: string;
     onMenuClick: () => void;
-    // We pass the scroll container Ref or use window? 
-    // The previous analysis showed HomeDashboard uses a div overflow-y-auto.
-    // So window scroll might NOT work if the body isn't scrolling.
-    // We need to attach the scroll listener to the container.
-    // Or, simpler: We make the HomeDashboard body scroll (remove overflow-y-auto from div and put it on page?).
-    // Given the Phase 1 fixes, we likely have h-dvh and overflow-hidden on body. 
-    // So we need to accept the scrollY from the parent or pass a ref.
-    // Let's assume for now we will refactor HomeDashboard to pass scroll state or we attach to the specific element.
-    // ACTUALLY: The best way for the "Facebook Style" in a PWA structure is to let the ScrollView drive the events.
-    // Let's accept `scrollY` and `scrollDirection` as props if we can't hook into window.
-    // But `useScrollDirection` hooks into window.
-    // IF the scrolling happens in a DIV, `useScrollDirection` needs to accept a Ref. 
-    // Let's update `useScrollDirection` to accept a target element later if needed.
-    // For this step, I'll assume we'll fix the scroll container in HomeDashboard.
     currentScrollY: number;
     isScrollingDown: boolean;
 }
 
 export const DynamicHeader: React.FC<DynamicHeaderProps> = ({
     userAvatar,
+    userName,
     onMenuClick,
     currentScrollY,
     isScrollingDown
 }) => {
+    const initials = (userName || '')
+        .trim()
+        .split(/\s+/)
+        .slice(0, 2)
+        .map((part) => part[0])
+        .join('')
+        .toUpperCase();
     // Anchor-Relay Logic
     // Logo appears when we scroll past the greeting (approx 60-80px)
     const showLogo = currentScrollY > 60;
@@ -75,13 +69,18 @@ export const DynamicHeader: React.FC<DynamicHeaderProps> = ({
                 {/* Avatar Area (Right) - ALWAYS VISIBLE */}
                 <button
                     onClick={onMenuClick}
+                    aria-label="Abrir menu do passageiro"
                     className="relative w-10 h-10 rounded-full overflow-hidden border-2 border-white/50 shadow-sm active:scale-95 transition-transform"
                 >
                     {userAvatar ? (
-                        <img src={userAvatar} alt="Profile" className="w-full h-full object-cover" />
+                        <img src={userAvatar} alt="Perfil" className="w-full h-full object-cover" />
+                    ) : initials ? (
+                        <div className="w-full h-full bg-[#101b0d] flex items-center justify-center">
+                            <span className="text-[#10d772] text-xs font-bold">{initials}</span>
+                        </div>
                     ) : (
-                        <div className="w-full h-full bg-gray-200 flex items-center justify-center">
-                            <span className="text-gray-400 text-[10px] font-bold">IMG</span>
+                        <div className="w-full h-full bg-gray-100 flex items-center justify-center text-gray-600">
+                            <User size={18} />
                         </div>
                     )}
                 </button>

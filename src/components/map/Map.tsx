@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState } from 'react';
 import { MapContainer, TileLayer, Marker, ZoomControl, useMap, Polyline } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
@@ -6,20 +6,21 @@ import L from 'leaflet';
 import icon from 'leaflet/dist/images/marker-icon.png';
 import iconShadow from 'leaflet/dist/images/marker-shadow.png';
 
-// New Component Integration
 import VehicleMarker from './VehicleMarker';
-
-// Import 3D Assets
 import pinPickup from '../../assets/map/pin_pickup.png';
 
-// --- ICONS SETUP ---
+const DEFAULT_TILE_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+const TILE_URL = import.meta.env.VITE_MAP_TILE_URL || DEFAULT_TILE_URL;
+const TILE_ATTRIBUTION = TILE_URL.includes('cartocdn')
+    ? '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+    : '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 
 const passengerPinIcon = L.icon({
     iconUrl: pinPickup,
     iconSize: [48, 56],
     iconAnchor: [24, 56],
     popupAnchor: [0, -50],
-    className: 'drop-shadow-xl' // Green (Original)
+    className: 'drop-shadow-xl'
 });
 
 const destinationPinIcon = L.icon({
@@ -27,7 +28,7 @@ const destinationPinIcon = L.icon({
     iconSize: [48, 56],
     iconAnchor: [24, 56],
     popupAnchor: [0, -50],
-    className: 'drop-shadow-xl hue-rotate-[140deg] brightness-90 saturate-150' // Shift Green -> Red
+    className: 'drop-shadow-xl hue-rotate-[140deg] brightness-90 saturate-150'
 });
 
 const DefaultIcon = L.icon({
@@ -47,183 +48,139 @@ const userIcon = L.divIcon({
     popupAnchor: [0, -10]
 });
 
-// --- TYPES ---
-
 interface MapProps {
     userLocation?: { lat: number; lng: number } | null;
     pickupLocation?: { lat: number; lng: number } | null;
     destinationLocation?: { lat: number; lng: number } | null;
     driverLocation?: { lat: number; lng: number } | null;
-    otherDrivers?: Array<{ id: string; lat: number; lng: number }>;
+    driverBearing?: number;
+    driverServiceType?: 'drive' | 'bike' | 'txopela' | 'carga';
+    otherDrivers?: Array<{ id: string; lat: number; lng: number; bearing?: number; serviceType?: 'drive' | 'bike' | 'txopela' | 'carga' }>;
     onMapClick?: (lat: number, lng: number) => void;
     tripStatus?: string;
     bottomPadding?: number;
 }
 
-// --- HOOKS ---
+interface RouteData {
+    key: string;
+    coords: [number, number][];
+    bounds: L.LatLngBounds;
+}
 
-// Simple Physics Simulation Hook
-const useTripSimulation = (
-    route: [number, number][],
-    isActive: boolean,
-    durationMs: number = 90000 // 1.5 minutes
-) => {
-    const [simulatedPos, setSimulatedPos] = useState<[number, number] | null>(null);
-    const [bearing, setBearing] = useState(0);
-    const [currentRouteIndex, setCurrentRouteIndex] = useState(0);
+function MapController({
+    routeStart,
+    routeEnd,
+    routeKey,
+    onMapClick,
+    onRouteLoaded,
+    currentBounds,
+    bottomPadding = 50
+}: {
+    routeStart?: { lat: number; lng: number } | null;
+    routeEnd?: { lat: number; lng: number } | null;
+    routeKey: string | null;
+    onMapClick?: (lat: number, lng: number) => void;
+    onRouteLoaded: (route: RouteData) => void;
+    currentBounds: L.LatLngBounds | null;
+    bottomPadding?: number;
+}) {
+    const map = useMap();
 
     useEffect(() => {
-        if (!isActive || route.length < 2) return;
-
-        let startTime: number | null = null;
-        let animationFrame: number;
-
-        const animate = (timestamp: number) => {
-            if (!startTime) startTime = timestamp;
-            const elapsed = timestamp - startTime;
-            const progress = Math.min(elapsed / durationMs, 1);
-
-            // Simple Linear Interpolation along path (simplified: assuming equal segments for now)
-            // Ideally should be distance-based, but for demo this is visual enough
-            const totalPoints = route.length;
-            const currentPointIndex = Math.min(Math.floor(progress * (totalPoints - 1)), totalPoints - 2);
-
-            if (currentPointIndex >= 0) {
-                const p1 = route[currentPointIndex];
-                const p2 = route[currentPointIndex + 1];
-                const segmentProgress = (progress * (totalPoints - 1)) - currentPointIndex;
-
-                const lat = p1[0] + (p2[0] - p1[0]) * segmentProgress;
-                const lng = p1[1] + (p2[1] - p1[1]) * segmentProgress;
-
-                setSimulatedPos([lat, lng]);
-                setCurrentRouteIndex(currentPointIndex);
-
-                // Calculate simple bearing
-                const angle = Math.atan2(p2[1] - p1[1], p2[0] - p1[0]) * 180 / Math.PI;
-                setBearing((angle + 360) % 360); // Normalize
+        if (!routeStart || !routeEnd || !routeKey) {
+            if (routeStart && routeStart.lat && routeStart.lng) {
+                map.flyTo([routeStart.lat, routeStart.lng], 16, { animate: true });
             }
+            return;
+        }
 
-            if (progress < 1) {
-                animationFrame = requestAnimationFrame(animate);
+        const controller = new AbortController();
+        const fetchRoute = async () => {
+            try {
+                const response = await fetch(
+                    `https://router.project-osrm.org/route/v1/driving/${routeStart.lng},${routeStart.lat};${routeEnd.lng},${routeEnd.lat}?overview=full&geometries=geojson`,
+                    { signal: controller.signal }
+                );
+                const data = await response.json();
+                if (data.routes && data.routes[0]) {
+                    const coords = data.routes[0].geometry.coordinates.map((c: [number, number]) => [c[1], c[0]] as [number, number]);
+                    const bounds = L.latLngBounds(coords);
+                    onRouteLoaded({ key: routeKey, coords, bounds });
+
+                    map.fitBounds(bounds, {
+                        paddingTopLeft: [50, 50],
+                        paddingBottomRight: [50, bottomPadding],
+                        animate: true,
+                        duration: 1
+                    });
+                }
+            } catch (error: unknown) {
+                if (!(error instanceof Error && error.name === 'AbortError')) {
+                    console.error('Routing error:', error);
+                }
             }
         };
 
-        animationFrame = requestAnimationFrame(animate);
-        return () => cancelAnimationFrame(animationFrame);
-    }, [isActive, route, durationMs]);
+        void fetchRoute();
+        return () => controller.abort();
+    }, [routeStart, routeEnd, routeKey, map, onRouteLoaded, bottomPadding]);
 
-    return { simulatedPos, bearing, currentRouteIndex };
-};
-
-// --- SUB-COMPONENTS ---
-
-function MapController({ routeStart, routeEnd, onMapClick, setRoute, bottomPadding = 50 }: {
-    routeStart?: { lat: number; lng: number } | null,
-    routeEnd?: { lat: number; lng: number } | null,
-    onMapClick?: (lat: number, lng: number) => void,
-    setRoute: (route: [number, number][]) => void,
-    bottomPadding?: number
-}) {
-    const map = useMap();
-    const [currentRouteBounds, setCurrentRouteBounds] = useState<L.LatLngBounds | null>(null);
-
-    // Effect: Calculate Route & Initial Fit
     useEffect(() => {
-        if (routeStart && routeEnd) {
-            const fetchRoute = async () => {
-                try {
-                    const response = await fetch(`https://router.project-osrm.org/route/v1/driving/${routeStart.lng},${routeStart.lat};${routeEnd.lng},${routeEnd.lat}?overview=full&geometries=geojson`);
-                    const data = await response.json();
-                    if (data.routes && data.routes[0]) {
-                        const coords = data.routes[0].geometry.coordinates.map((c: [number, number]) => [c[1], c[0]] as [number, number]);
-                        setRoute(coords);
-
-                        const bounds = L.latLngBounds(coords);
-                        setCurrentRouteBounds(bounds); // Save bounds for re-padding
-
-                        map.fitBounds(bounds, {
-                            paddingTopLeft: [50, 50],
-                            paddingBottomRight: [50, 300], // Initial fallback
-                            animate: true,
-                            duration: 1
-                        });
-                    }
-                } catch (error) {
-                    console.error('Routing error:', error);
-                }
-            };
-            fetchRoute();
-        } else {
-            setCurrentRouteBounds(null);
-            // CHANGE: If missing points, DO NOT clear route here immediately to avoid flickering, 
-            // but 'Map' component will handle cleanup via tripStatus check.
-            // Actually, if routeEnd is explicitly null (e.g. cancelled), we should clear.
-            if (routeEnd && routeEnd.lat && routeEnd.lng) {
-                setRoute([]); // Clear if no destination
-            }
-            if (routeStart && routeStart.lat && routeStart.lng && !routeEnd) {
-                map.flyTo([routeStart.lat, routeStart.lng], 16, { animate: true });
-            }
-        }
-    }, [routeStart?.lat, routeStart?.lng, routeEnd?.lat, routeEnd?.lng, map, setRoute]);
-
-    // Effect: Update Padding when prop changes
-    useEffect(() => {
-        if (currentRouteBounds) {
-            map.fitBounds(currentRouteBounds, {
+        if (currentBounds) {
+            map.fitBounds(currentBounds, {
                 paddingTopLeft: [50, 50],
-                paddingBottomRight: [50, bottomPadding], // Dynamic Padding
+                paddingBottomRight: [50, bottomPadding],
                 animate: true,
                 duration: 0.8
             });
         }
-    }, [bottomPadding, currentRouteBounds, map]);
+    }, [bottomPadding, currentBounds, map]);
 
-    // ... (rest of controller unchanged)
-
-    useMemo(() => {
-        if (onMapClick) {
-            map.on('click', (e) => {
-                onMapClick(e.latlng.lat, e.latlng.lng);
-            });
-            return () => {
-                map.off('click');
-            };
-        }
+    useEffect(() => {
+        if (!onMapClick) return;
+        const handleClick = (e: L.LeafletMouseEvent) => {
+            onMapClick(e.latlng.lat, e.latlng.lng);
+        };
+        map.on('click', handleClick);
+        return () => {
+            map.off('click', handleClick);
+        };
     }, [map, onMapClick]);
 
     return null;
 }
 
-// --- MAIN COMPONENT ---
+export default function Map({
+    userLocation,
+    pickupLocation,
+    destinationLocation,
+    driverLocation,
+    driverBearing = 0,
+    driverServiceType = 'drive',
+    otherDrivers,
+    onMapClick,
+    tripStatus,
+    bottomPadding
+}: MapProps) {
+    const [routeData, setRouteData] = useState<RouteData | null>(null);
 
-export default function Map({ userLocation, pickupLocation, destinationLocation, driverLocation, otherDrivers, onMapClick, tripStatus, bottomPadding }: MapProps) {
-    const [route, setRoute] = useState<[number, number][]>([]);
+    const isTripInProgress = tripStatus === 'IN_PROGRESS';
+    const routeStart = pickupLocation || userLocation || null;
+    const routeEnd = tripStatus === 'IDLE' && !destinationLocation ? null : destinationLocation || null;
+    const activeRouteKey =
+        routeStart && routeEnd && tripStatus !== undefined
+            ? `${routeStart.lat},${routeStart.lng}->${routeEnd.lat},${routeEnd.lng}`
+            : routeStart && routeEnd
+                ? `${routeStart.lat},${routeStart.lng}->${routeEnd.lat},${routeEnd.lng}`
+                : null;
 
-    // 1. Simulation Logic
-    const isTripActive = tripStatus === 'IN_PROGRESS';
-    const { simulatedPos, bearing: simulatedBearing, currentRouteIndex } = useTripSimulation(route, isTripActive);
+    const displayedRoute = activeRouteKey && routeData?.key === activeRouteKey ? routeData.coords : [];
+    const currentBounds = activeRouteKey && routeData?.key === activeRouteKey ? routeData.bounds : null;
 
-    // 2. Clear Route on IDLE (Fix Ghost Routes)
-    useEffect(() => {
-        if (tripStatus === 'IDLE') {
-            setRoute([]);
-        }
-    }, [tripStatus]);
-
-
-    // Determines effective driver position: Real or Simulated
-    const isPosValid = (pos: any): pos is [number, number] =>
-        Array.isArray(pos) && typeof pos[0] === 'number' && typeof pos[1] === 'number' && !isNaN(pos[0]) && !isNaN(pos[1]);
-
-    const effectiveDriverPos = isTripActive && isPosValid(simulatedPos) ? simulatedPos : (driverLocation && typeof driverLocation.lat === 'number' && typeof driverLocation.lng === 'number' ? [driverLocation.lat, driverLocation.lng] : null);
-    const effectiveBearing = isTripActive ? simulatedBearing : 0; // todo: real bearing from props
-
-    // Dynamic Route Clipping: Show only from current car position onwards
-    const displayedRoute = isTripActive && simulatedPos
-        ? [simulatedPos, ...route.slice(currentRouteIndex + 1)]
-        : route;
+    const effectiveDriverPos: [number, number] | null =
+        driverLocation && Number.isFinite(driverLocation.lat) && Number.isFinite(driverLocation.lng)
+            ? [driverLocation.lat, driverLocation.lng]
+            : null;
 
     return (
         <div className="w-full h-full relative z-0">
@@ -235,65 +192,58 @@ export default function Map({ userLocation, pickupLocation, destinationLocation,
                 className="z-0"
             >
                 <TileLayer
-                    url="https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
-                    attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+                    url={TILE_URL}
+                    attribution={TILE_ATTRIBUTION}
                 />
                 <ZoomControl position="topright" />
 
                 <MapController
-                    routeStart={pickupLocation || userLocation}
-                    routeEnd={destinationLocation}
+                    routeStart={routeStart}
+                    routeEnd={routeEnd}
+                    routeKey={activeRouteKey}
                     onMapClick={onMapClick}
-                    setRoute={setRoute}
+                    onRouteLoaded={setRouteData}
+                    currentBounds={currentBounds}
                     bottomPadding={bottomPadding}
                 />
 
-                {/* Route Line (Black) */}
                 {displayedRoute.length > 0 && (
-                    <>
-                        <Polyline
-                            positions={displayedRoute}
-                            color="#000000"
-                            weight={5}
-                            opacity={0.8}
-                        />
-                    </>
+                    <Polyline
+                        positions={displayedRoute}
+                        color="#000000"
+                        weight={5}
+                        opacity={0.8}
+                    />
                 )}
 
-                {/* User Location */}
                 {userLocation && (
                     <Marker position={[userLocation.lat, userLocation.lng]} icon={userIcon} />
                 )}
 
-                {/* Pickup Marker (Hide when IN_PROGRESS) */}
-                {pickupLocation && pickupLocation.lat && pickupLocation.lng && !isTripActive && (
+                {pickupLocation && pickupLocation.lat && pickupLocation.lng && !isTripInProgress && (
                     <Marker position={[pickupLocation.lat, pickupLocation.lng]} icon={passengerPinIcon} />
                 )}
 
-                {/* Destination Marker */}
                 {destinationLocation && destinationLocation.lat && destinationLocation.lng && (
                     <Marker position={[destinationLocation.lat, destinationLocation.lng]} icon={destinationPinIcon} />
                 )}
 
-                {/* --- 3D VEHICLE MARKERS --- */}
-
-                {/* Main Driver (Simulated or Real) */}
-                {effectiveDriverPos && effectiveDriverPos[0] && effectiveDriverPos[1] && (
+                {effectiveDriverPos && (
                     <VehicleMarker
-                        position={effectiveDriverPos as [number, number]}
-                        bearing={effectiveBearing}
+                        position={effectiveDriverPos}
+                        bearing={driverBearing}
+                        type={driverServiceType}
                     />
                 )}
 
-                {/* Other simulated drivers */}
-                {otherDrivers?.filter(d => d.lat && d.lng).map(driver => (
+                {otherDrivers?.filter(d => Number.isFinite(d.lat) && Number.isFinite(d.lng)).map(driver => (
                     <VehicleMarker
                         key={driver.id}
                         position={[driver.lat, driver.lng]}
-                        bearing={Math.random() * 360}
+                        bearing={driver.bearing ?? 0}
+                        type={driver.serviceType ?? 'drive'}
                     />
                 ))}
-
             </MapContainer>
         </div>
     );

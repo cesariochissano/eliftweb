@@ -4,9 +4,11 @@ import { ArrowLeft, User, Mail, Phone, Camera, Save, Users } from 'lucide-react'
 import { useNavigate } from 'react-router-dom';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
+import { useAuthStore } from '../../stores/useAuthStore';
 
 export default function PassengerProfile() {
     const navigate = useNavigate();
+    const { setProfile: setStoreProfile } = useAuthStore();
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [profile, setProfile] = useState<any>(null);
@@ -14,36 +16,56 @@ export default function PassengerProfile() {
 
     useEffect(() => {
         const fetchProfile = async () => {
-            const { data: { user } } = await supabase.auth.getUser();
-            if (!user) return;
+            try {
+                const { data: { user } } = await supabase.auth.getUser();
+                if (!user) return;
 
-            const { data } = await supabase
-                .from('profiles')
-                .select('*')
-                .eq('id', user.id)
-                .single();
+                const { data, error } = await supabase
+                    .from('profiles')
+                    .select('*')
+                    .eq('id', user.id)
+                    .maybeSingle();
 
-            if (data) setProfile(data);
-            setLoading(false);
+                if (error) throw error;
+                if (data) setProfile(data);
+            } catch (err) {
+                console.error(err);
+                setMsg({ type: 'error', text: 'Não foi possível carregar os dados do perfil.' });
+            } finally {
+                setLoading(false);
+            }
         };
 
-        fetchProfile();
+        void fetchProfile();
     }, []);
 
     const handleSave = async () => {
+        if (!profile) return;
+        const firstName = (profile.first_name || '').trim();
+        const lastName = (profile.last_name || '').trim();
+        if (!firstName || !lastName) {
+            setMsg({ type: 'error', text: 'Nome e sobrenome são obrigatórios.' });
+            return;
+        }
+
         setSaving(true);
         setMsg(null);
         try {
-            const { error } = await supabase
+            const payload = {
+                first_name: firstName,
+                last_name: lastName,
+                email: (profile.email || '').trim() || null
+            };
+            const { data: updated, error } = await supabase
                 .from('profiles')
-                .update({
-                    first_name: profile.first_name,
-                    last_name: profile.last_name,
-                    email: profile.email
-                })
-                .eq('id', profile.id);
+                .update(payload)
+                .eq('id', profile.id)
+                .select('*')
+                .single();
 
             if (error) throw error;
+            setProfile(updated);
+            setStoreProfile(updated);
             setMsg({ type: 'success', text: 'Perfil atualizado com sucesso!' });
         } catch (err) {
             console.error(err);
@@ -53,12 +75,20 @@ export default function PassengerProfile() {
         }
     };
 
-    if (loading) return <div className="h-screen flex items-center justify-center"><div className="animate-spin w-8 h-8 border-4 border-primary border-t-transparent rounded-full" /></div>;
+    const isAdmin = profile?.role === 'SUPER_ADMIN' || profile?.role === 'SERVICE_ADMIN';
+
+    if (loading) {
+        return (
+            <div className="h-screen flex items-center justify-center">
+                <div className="animate-spin w-8 h-8 border-4 border-primary border-t-transparent rounded-full" />
+            </div>
+        );
+    }
 
     return (
         <div className="min-h-screen bg-white flex flex-col">
             <header className="bg-white p-4 pt-safe shadow-sm flex items-center gap-4 sticky top-0 z-10">
-                <Button variant="ghost" size="icon" onClick={() => navigate(-1)}>
+                <Button variant="ghost" size="icon" onClick={() => navigate(-1)} aria-label="Voltar">
                     <ArrowLeft size={24} />
                 </Button>
                 <h1 className="text-xl font-bold">Meu Perfil</h1>
@@ -87,9 +117,10 @@ export default function PassengerProfile() {
                                 if (!file || !profile) return;
 
                                 setSaving(true);
+                                setMsg(null);
                                 try {
                                     const fileExt = file.name.split('.').pop();
-                                    const fileName = `${profile.id}-${Math.random()}.${fileExt}`;
+                                    const fileName = `${profile.id}-${Date.now()}.${fileExt}`;
                                     const { error: uploadError } = await supabase.storage
                                         .from('avatars')
                                         .upload(fileName, file, { upsert: true });
@@ -100,16 +131,18 @@ export default function PassengerProfile() {
                                         .from('avatars')
                                         .getPublicUrl(fileName);
 
-                                    // Add timestamp to force string change
-                                    const publicUrlWithParams = `${publicUrl}?t=${new Date().getTime()}`;
+                                    const publicUrlWithParams = `${publicUrl}?t=${Date.now()}`;
 
-                                    const { error: updateError } = await supabase
+                                    const { data: updated, error: updateError } = await supabase
                                         .from('profiles')
                                         .update({ avatar_url: publicUrlWithParams })
-                                        .eq('id', profile.id);
+                                        .eq('id', profile.id)
+                                        .select('*')
+                                        .single();
 
                                     if (updateError) throw updateError;
-                                    setProfile({ ...profile, avatar_url: publicUrlWithParams });
+                                    setProfile(updated);
+                                    setStoreProfile(updated);
                                     setMsg({ type: 'success', text: 'Foto atualizada!' });
                                 } catch (error: any) {
                                     console.error(error);
@@ -122,9 +155,9 @@ export default function PassengerProfile() {
                     </div>
                 </div>
 
-                <div className="space-y-6">
+                <div className="space-y-6 max-w-md mx-auto">
                     {msg && (
-                        <div className={`p-4 rounded-xl text-sm font-bold text-center ${msg.type === 'success' ? 'bg-green-50 text-green-600' : 'bg-red-50 text-red-600'}`}>
+                        <div role="status" className={`p-4 rounded-xl text-sm font-bold text-center ${msg.type === 'success' ? 'bg-green-50 text-green-600' : 'bg-red-50 text-red-600'}`}>
                             {msg.text}
                         </div>
                     )}
@@ -158,13 +191,14 @@ export default function PassengerProfile() {
                             />
                             <Phone size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                         </div>
-                        <p className="text-[10px] text-gray-400 mt-1 pl-1">O número de telemóvel não pode ser alterado.</p>
+                        <p className="text-[10px] text-gray-400 mt-1 pl-1">O número de telemóvel não pode ser alterado diretamente.</p>
                     </div>
 
                     <div>
-                        <label className="block text-xs font-bold text-gray-500 mb-1 uppercase">Email</label>
+                        <label className="block text-xs font-bold text-gray-500 mb-1 uppercase">Email de contacto</label>
                         <div className="relative">
                             <Input
+                                type="email"
                                 value={profile?.email || ''}
                                 onChange={e => setProfile({ ...profile, email: e.target.value })}
                                 className="bg-gray-50 pl-10"
@@ -173,18 +207,17 @@ export default function PassengerProfile() {
                         </div>
                     </div>
 
-                    {/* Admin Access Button - Only for Super Admin */}
-                    {profile?.email === 'admin@elift.com' && (
+                    {isAdmin && (
                         <Button
                             className="w-full h-14 bg-gray-900 text-white font-bold gap-2 mt-4 hover:bg-black"
                             onClick={() => navigate('/admin')}
                         >
                             <Users size={20} />
-                            Painel Super Admin
+                            Painel Admin
                         </Button>
                     )}
 
-                    <Button className="w-full h-14 text-lg font-bold gap-2 mt-8" onClick={handleSave} disabled={saving}>
+                    <Button className="w-full h-14 text-lg font-bold gap-2 mt-8" onClick={() => void handleSave()} disabled={saving}>
                         {saving ? <div className="animate-spin w-5 h-5 border-2 border-white border-t-transparent rounded-full" /> : <Save size={20} />}
                         Guardar Alterações
                     </Button>

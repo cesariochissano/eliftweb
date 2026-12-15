@@ -128,6 +128,20 @@ export class EliftIntelligence {
         return Math.ceil(finalPrice / 10) * 10;
     }
 
+    static applyPromoDiscount(
+        price: number,
+        promo?: { type: 'PERCENT' | 'FIXED_AMOUNT'; value: number } | null
+    ): number {
+        if (!Number.isFinite(price)) return 0;
+        if (!promo || !Number.isFinite(promo.value) || promo.value <= 0) {
+            return Math.max(0, Math.round(price));
+        }
+        const discounted = promo.type === 'PERCENT'
+            ? price * (1 - promo.value / 100)
+            : price - promo.value;
+        return Math.max(0, Math.round(discounted));
+    }
+
     // --- Bloco 7.4: Detalhado (X + Y + Z) ---
     static getFareBreakdown(params: PricingParams): FareBreakdown {
         const { distanceKm, durationMin, serviceType, waitingTimeMin = 0, routeAdjustmentKm = 0 } = params;

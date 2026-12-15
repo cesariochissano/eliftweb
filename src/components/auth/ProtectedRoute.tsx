@@ -1,7 +1,8 @@
 import { Navigate, useLocation } from 'react-router-dom';
-import { useAuthStore } from '../../stores/useAuthStore';
+import { getDefaultRouteForRole, useAuthStore } from '../../stores/useAuthStore';
 import type { UserRole } from '../../stores/useAuthStore';
-import { Loader2 } from 'lucide-react';
+import { Loader2, AlertTriangle, RefreshCw } from 'lucide-react';
+import { Button } from '../ui/button';
 
 interface ProtectedRouteProps {
     children: React.ReactNode;
@@ -9,7 +10,7 @@ interface ProtectedRouteProps {
 }
 
 export default function ProtectedRoute({ children, allowedRoles }: ProtectedRouteProps) {
-    const { user, profile, loading, initialized } = useAuthStore();
+    const { user, profile, profileError, loading, initialized, fetchProfile, logout } = useAuthStore();
     const location = useLocation();
 
     if (loading && !initialized) {
@@ -22,20 +23,41 @@ export default function ProtectedRoute({ children, allowedRoles }: ProtectedRout
     }
 
     if (!user) {
-        // Redirect to login but save the current location
         return <Navigate to="/" state={{ from: location }} replace />;
     }
 
+    if (initialized && profileError && !profile) {
+        return (
+            <div className="h-screen w-full flex flex-col items-center justify-center bg-gray-50 p-6 text-center">
+                <div className="w-14 h-14 bg-amber-100 text-amber-700 rounded-full flex items-center justify-center mb-4">
+                    <AlertTriangle size={28} />
+                </div>
+                <h2 className="text-lg font-bold text-gray-900 mb-2">Erro ao carregar perfil</h2>
+                <p className="text-sm text-gray-500 max-w-sm mb-6">
+                    Não foi possível validar os seus dados de acesso. Verifique a ligação e tente novamente.
+                </p>
+                <div className="flex gap-3">
+                    <Button onClick={() => void fetchProfile(user.id)} className="gap-2">
+                        <RefreshCw size={16} /> Tentar novamente
+                    </Button>
+                    <Button variant="outline" onClick={() => void logout()}>
+                        Sair
+                    </Button>
+                </div>
+            </div>
+        );
+    }
+
+    if (initialized && !profile) {
+        return <Navigate to="/auth/complete-profile" replace />;
+    }
+
+    if (initialized && profile && !profile.role) {
+        return <Navigate to="/auth/role" replace />;
+    }
+
     if (allowedRoles && profile && !allowedRoles.includes(profile.role)) {
-        // Role not authorized
-        console.warn(`Access denied for role: ${profile.role}. Required: ${allowedRoles.join(', ')}`);
-
-        // Redirect based on role
-        if (profile.role === 'DRIVER') return <Navigate to="/driver/dashboard" replace />;
-        if (profile.role === 'FLEET_MANAGER') return <Navigate to="/fleet/dashboard" replace />;
-        if (profile.role === 'PASSENGER') return <Navigate to="/home" replace />;
-
-        return <Navigate to="/" replace />;
+        return <Navigate to={getDefaultRouteForRole(profile.role)} replace />;
     }
 
     return <>{children}</>;

@@ -1,9 +1,11 @@
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { ChevronLeft, Phone } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 
 export default function ReportAccident() {
     const navigate = useNavigate();
+    const location = useLocation();
+    const tripId = (location.state as { tripId?: string } | null)?.tripId;
 
     return (
         <div className="min-h-screen bg-white font-sans flex flex-col">
@@ -49,7 +51,13 @@ export default function ReportAccident() {
                     <Button
                         variant="outline"
                         className="w-full h-14 rounded-2xl border-2 border-gray-100 font-bold hover:bg-gray-50"
-                        onClick={() => navigate('/passenger/contact', { state: { reportType: 'accident', initialSubject: 'Relato de Acidente' } })}
+                        onClick={() => navigate('/passenger/contact', {
+                            state: {
+                                tripId,
+                                reportType: 'accident',
+                                initialSubject: 'Relato de Acidente'
+                            }
+                        })}
                     >
                         Reportar ao Suporte eLift
                     </Button>

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { GeoService } from '../services/geo.service';
 
 const LIBRARIES: string[] = ['places', 'geometry'];
 
@@ -13,7 +14,7 @@ export function useGoogleMapsLoader() {
         }
 
         const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
-        if (!apiKey) {
+        if (!GeoService.hasGoogleMapsApiKey(apiKey)) {
             setLoadError(new Error("Google Maps API Key missing"));
             return;
         }

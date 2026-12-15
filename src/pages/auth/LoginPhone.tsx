@@ -1,7 +1,6 @@
 import { useState } from 'react';
-
-import { useNavigate } from 'react-router-dom';
-import { Phone, ArrowRight, Loader2 } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Phone, ArrowRight, Loader2, AlertCircle } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { supabase } from '../../lib/supabase';
@@ -10,14 +9,20 @@ export default function LoginPhone() {
     const navigate = useNavigate();
     const [phone, setPhone] = useState('');
     const [isLoading, setIsLoading] = useState(false);
+    const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+    const digitsOnly = phone.replace(/\D/g, '');
 
     const handleContinue = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (phone.length < 8) return;
+        if (digitsOnly.length < 8) {
+            setErrorMessage('Insira um número de telefone válido com pelo menos 8 dígitos.');
+            return;
+        }
 
         setIsLoading(true);
-        // Format phone: +258 + number (remove spaces)
-        const formattedPhone = `+258${phone.replace(/\s/g, '')}`;
+        setErrorMessage(null);
+        const formattedPhone = `+258${digitsOnly}`;
 
         try {
             const { error } = await supabase.auth.signInWithOtp({
@@ -29,7 +34,12 @@ export default function LoginPhone() {
             navigate('/auth/otp', { state: { phone: formattedPhone } });
         } catch (error: any) {
             console.error('Error sending OTP:', error);
-            alert(error.message || 'Erro ao enviar código. Verifique o número.');
+            const raw = String(error?.message || '');
+            if (/phone|sms|provider|unsupported/i.test(raw)) {
+                setErrorMessage('Envio de SMS indisponível de momento. Entre com E-mail ou Google abaixo.');
+            } else {
+                setErrorMessage(raw || 'Erro ao enviar código. Verifique o número e tente novamente.');
+            }
         } finally {
             setIsLoading(false);
         }
@@ -37,6 +47,7 @@ export default function LoginPhone() {
 
     const handleGoogleLogin = async () => {
         setIsLoading(true);
+        setErrorMessage(null);
         try {
             const { error } = await supabase.auth.signInWithOAuth({
                 provider: 'google',
@@ -47,16 +58,9 @@ export default function LoginPhone() {
             if (error) throw error;
         } catch (error: any) {
             console.error('Error Google login:', error);
-            alert(error.message || 'Erro ao entrar com Google');
-        } finally {
+            setErrorMessage(error?.message || 'Erro ao entrar com Google.');
             setIsLoading(false);
         }
-    };
-
-
-
-    const goToEmailLogin = () => {
-        navigate('/auth/login-email');
     };
 
     return (
@@ -74,7 +78,7 @@ export default function LoginPhone() {
                     </p>
                 </div>
 
-                <form onSubmit={handleContinue} className="flex flex-col gap-6">
+                <form onSubmit={handleContinue} className="flex flex-col gap-5">
                     <div className="flex gap-3">
                         <div className="shrink-0 h-14 w-20 flex items-center justify-center rounded-2xl border border-gray-200 bg-gray-50 text-sm font-bold text-gray-600">
                             +258
@@ -83,14 +87,24 @@ export default function LoginPhone() {
                             type="tel"
                             placeholder="84 123 4567"
                             value={phone}
-                            onChange={(e) => setPhone(e.target.value)}
+                            onChange={(e) => {
+                                setPhone(e.target.value);
+                                setErrorMessage(null);
+                            }}
                             className="flex-1 text-lg font-medium tracking-wide"
                             autoFocus
                             icon={<Phone className="text-gray-400" size={20} />}
                         />
                     </div>
 
-                    <Button type="submit" size="lg" className="w-full group" disabled={phone.length < 8 || isLoading}>
+                    {errorMessage && (
+                        <div role="alert" className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-sm font-medium">
+                            <AlertCircle size={18} className="shrink-0 mt-0.5" />
+                            <span>{errorMessage}</span>
+                        </div>
+                    )}
+
+                    <Button type="submit" size="lg" className="w-full group" disabled={digitsOnly.length < 8 || isLoading}>
                         {isLoading ? <Loader2 className="animate-spin" size={20} /> : (
                             <>
                                 Continuar com Telefone
@@ -104,13 +118,13 @@ export default function LoginPhone() {
                         variant="ghost"
                         size="lg"
                         className="w-full text-primary font-bold"
-                        onClick={goToEmailLogin}
+                        onClick={() => navigate('/auth/login-email')}
                         disabled={isLoading}
                     >
-                        Entrar com E-mail
+                        Entrar ou registar com E-mail
                     </Button>
 
-                    <div className="relative my-4">
+                    <div className="relative my-2">
                         <div className="absolute inset-0 flex items-center">
                             <span className="w-full border-t border-gray-100"></span>
                         </div>
@@ -147,15 +161,13 @@ export default function LoginPhone() {
                         </svg>
                         Google
                     </Button>
-
-                    <div className="mt-8">
-                        {/* Demo Access Removed */}
-                    </div>
                 </form>
             </div>
 
             <p className="text-center text-xs text-text-muted mt-8">
-                Ao continuar, concorda com os nossos <a href="#" className="underline">Termos de Serviço</a> e <a href="#" className="underline">Política de Privacidade</a>.
+                Ao continuar, concorda com os nossos{' '}
+                <Link to="/terms" className="underline hover:text-text-main">Termos de Serviço</Link> e{' '}
+                <Link to="/terms" className="underline hover:text-text-main">Política de Privacidade</Link>.
             </p>
         </div>
     );

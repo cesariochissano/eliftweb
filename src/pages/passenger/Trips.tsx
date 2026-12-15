@@ -1,24 +1,45 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../../lib/supabase';
-import { ArrowLeft, MapPin, Clock, Calendar, ChevronRight, AlertCircle } from 'lucide-react';
+import { ArrowLeft, MapPin, Clock, Calendar, ChevronRight, AlertCircle, User, RotateCcw } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '../../components/ui/button';
+import Map from '../../components/map/Map';
+import { GeoService } from '../../services/geo.service';
 
-import Map from '../../components/map/Map'; // Import Map
+const STATUS_BADGE: Record<string, { label: string; className: string }> = {
+    REQUESTING: { label: 'A procurar', className: 'bg-yellow-100 text-yellow-800' },
+    ACCEPTED: { label: 'Aceite', className: 'bg-blue-100 text-blue-700' },
+    ARRIVED: { label: 'Motorista chegou', className: 'bg-blue-100 text-blue-700' },
+    IN_PROGRESS: { label: 'Em andamento', className: 'bg-indigo-100 text-indigo-700' },
+    COMPLETED: { label: 'Concluída', className: 'bg-green-100 text-green-700' },
+    CANCELLED: { label: 'Cancelada', className: 'bg-red-100 text-red-700' }
+};
+
+function parseTripPrice(raw: any): number {
+    const val = parseFloat((raw?.toString() || '0').replace(/[^0-9.]/g, ''));
+    return Number.isFinite(val) ? val : 0;
+}
 
 export default function PassengerTrips() {
     const navigate = useNavigate();
     const [trips, setTrips] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
-    const [reportTrip, setReportTrip] = useState<any>(null); // Renamed for clarity
-    const [viewTrip, setViewTrip] = useState<any>(null); // For details/map modal
+    const [error, setError] = useState<string | null>(null);
+    const [reportTrip, setReportTrip] = useState<any>(null);
+    const [viewTrip, setViewTrip] = useState<any>(null);
 
-    useEffect(() => {
-        const fetchTrips = async () => {
+    const fetchTrips = useCallback(async () => {
+        setLoading(true);
+        setError(null);
+        try {
             const { data: { user } } = await supabase.auth.getUser();
-            if (!user) return;
+            if (!user) {
+                setTrips([]);
+                return;
+            }
 
-            const { data } = await supabase
+            let rows: any[] = [];
+            const relResult = await supabase
                 .from('trips')
                 .select(`
                     *,
@@ -35,20 +56,47 @@ export default function PassengerTrips() {
                 .eq('passenger_id', user.id)
                 .order('created_at', { ascending: false });
 
-            if (data) {
-                // Filter logic
-                const relevantTrips = data.filter((trip: any) =>
-                    trip.status !== 'CANCELLED' ||
-                    (trip.status === 'CANCELLED' && trip.driver_id !== null) ||
-                    trip.status === 'NO_DRIVERS'
-                );
-                setTrips(relevantTrips);
-            }
-            setLoading(false);
-        };
+            if (relResult.error) {
+                const flatResult = await supabase
+                    .from('trips')
+                    .select('*')
+                    .eq('passenger_id', user.id)
+                    .order('created_at', { ascending: false });
+                if (flatResult.error) throw flatResult.error;
+                rows = flatResult.data || [];
 
-        fetchTrips();
+                const driverIds = [...new Set(rows.map((r) => r.driver_id).filter(Boolean))];
+                if (driverIds.length > 0) {
+                    const { data: driverProfiles } = await supabase
+                        .from('profiles')
+                        .select('id, first_name, last_name, avatar_url, rating')
+                        .in('id', driverIds);
+                    const profileMap = new globalThis.Map((driverProfiles || []).map((p: any) => [p.id, p]));
+                    rows = rows.map((r) => ({
+                        ...r,
+                        driver: r.driver_id ? { id: r.driver_id, profiles: profileMap.get(r.driver_id) || null } : null
+                    }));
+                }
+            } else {
+                rows = relResult.data || [];
+            }
+
+            const relevantTrips = rows.filter((trip: any) =>
+                trip.status !== 'CANCELLED' ||
+                (trip.status === 'CANCELLED' && trip.driver_id !== null)
+            );
+            setTrips(relevantTrips);
+        } catch (err) {
+            console.error('Failed to load trips:', err);
+            setError('Não foi possível carregar o seu histórico de viagens.');
+        } finally {
+            setLoading(false);
+        }
     }, []);
+
+    useEffect(() => {
+        void fetchTrips();
+    }, [fetchTrips]);
 
     const handleReport = (type: string) => {
         if (!reportTrip) return;
@@ -67,16 +115,50 @@ export default function PassengerTrips() {
         setReportTrip(null);
     };
 
+    const handleRepeat = (trip: any) => {
+        navigate('/home', {
+            state: {
+                repeatTrip: {
+                    origin: trip.origin_address,
+                    originLat: typeof trip.origin_lat === 'number' ? trip.origin_lat : undefined,
+                    originLng: typeof trip.origin_lng === 'number' ? trip.origin_lng : undefined,
+                    destination: trip.destination_address,
+                    destLat: typeof trip.dest_lat === 'number' ? trip.dest_lat : undefined,
+                    destLng: typeof trip.dest_lng === 'number' ? trip.dest_lng : undefined,
+                    serviceType: trip.service_type || 'drive'
+                }
+            }
+        });
+    };
+
+    const renderStatusBadge = (tripStatus: string) => {
+        const badge = STATUS_BADGE[tripStatus] || { label: tripStatus, className: 'bg-gray-100 text-gray-700' };
+        return (
+            <div className={`text-xs font-bold px-2.5 py-1 rounded-full w-fit ${badge.className}`}>
+                {badge.label}
+            </div>
+        );
+    };
+
     return (
         <div className="min-h-screen bg-gray-50 flex flex-col font-sans">
             <header className="bg-white p-4 pt-safe shadow-sm flex items-center gap-4 sticky top-0 z-10">
-                <Button variant="ghost" size="icon" onClick={() => navigate(-1)}>
+                <Button variant="ghost" size="icon" onClick={() => navigate(-1)} aria-label="Voltar">
                     <ArrowLeft size={24} />
                 </Button>
                 <h1 className="text-xl font-bold">Minhas Viagens</h1>
             </header>
 
             <main className="flex-1 p-4 pb-safe space-y-4">
+                {error && (
+                    <div role="alert" className="bg-red-50 border border-red-200 text-red-700 rounded-2xl p-4 flex items-center justify-between gap-3 text-sm">
+                        <span>{error}</span>
+                        <button type="button" onClick={() => void fetchTrips()} className="font-bold underline shrink-0">
+                            Tentar novamente
+                        </button>
+                    </div>
+                )}
+
                 {loading ? (
                     <div className="flex justify-center p-8">
                         <div className="animate-spin w-8 h-8 border-4 border-[#3ae012] border-t-transparent rounded-full" />
@@ -88,74 +170,73 @@ export default function PassengerTrips() {
                     </div>
                 ) : (
                     <div className="space-y-4">
-                        {trips.map((trip) => (
-                            <div key={trip.id} className="bg-white rounded-2xl p-4 shadow-sm border border-gray-100" onClick={() => setViewTrip(trip)}>
-                                <div className="flex justify-between items-start mb-4">
-                                    <div>
-                                        <div className="text-xs text-gray-500 font-medium mb-1">
-                                            {new Date(trip.created_at).toLocaleDateString('pt-PT', {
-                                                weekday: 'long',
-                                                day: 'numeric',
-                                                month: 'long',
-                                                hour: '2-digit',
-                                                minute: '2-digit'
-                                            })}
-                                        </div>
-                                        <div className={`text-xs font-bold px-2 py-1 rounded-full w-fit ${trip.status === 'COMPLETED' ? 'bg-green-100 text-green-700' :
-                                            trip.status === 'CANCELLED' ? 'bg-red-100 text-red-700' :
-                                                'bg-blue-100 text-blue-700'
-                                            }`}>
-                                            {trip.status === 'COMPLETED' ? 'Concluída' :
-                                                trip.status === 'CANCELLED' ? 'Cancelada' : 'Em Andamento'}
-                                        </div>
-                                    </div>
-                                    <div className="text-right">
-                                        <div className="font-bold text-lg">{parseFloat(trip.price?.toString().replace('$', '') || '0')} MZN</div>
-                                        {trip.driver?.profiles && (
-                                            <div className="flex items-center justify-end gap-2 mt-2">
-                                                <div className="text-xs text-right text-gray-500">
-                                                    <div>{trip.driver.profiles.first_name}</div>
-                                                    <div className="flex text-yellow-500">{'★'.repeat(Math.round(trip.driver.profiles.rating || 5))}</div>
-                                                </div>
-                                                <img
-                                                    src={trip.driver.profiles.avatar_url || 'https://via.placeholder.com/40'}
-                                                    alt="Driver"
-                                                    className="w-8 h-8 rounded-full border border-gray-100 object-cover"
-                                                />
+                        {trips.map((trip) => {
+                            const driverProfile = trip.driver?.profiles;
+                            return (
+                                <div key={trip.id} className="bg-white rounded-2xl p-4 shadow-sm border border-gray-100 cursor-pointer" onClick={() => setViewTrip(trip)}>
+                                    <div className="flex justify-between items-start mb-4 gap-2">
+                                        <div>
+                                            <div className="text-xs text-gray-500 font-medium mb-1">
+                                                {new Date(trip.created_at).toLocaleDateString('pt-PT', {
+                                                    weekday: 'long',
+                                                    day: 'numeric',
+                                                    month: 'long',
+                                                    hour: '2-digit',
+                                                    minute: '2-digit'
+                                                })}
                                             </div>
-                                        )}
+                                            {renderStatusBadge(trip.status)}
+                                        </div>
+                                        <div className="text-right">
+                                            <div className="font-bold text-lg">{parseTripPrice(trip.price)} MZN</div>
+                                            {driverProfile && (
+                                                <div className="flex items-center justify-end gap-2 mt-2">
+                                                    <div className="text-xs text-right text-gray-500">
+                                                        <div>{driverProfile.first_name || 'Motorista'}</div>
+                                                        {driverProfile.rating != null && (
+                                                            <div className="flex justify-end text-yellow-500">{'★'.repeat(Math.round(Number(driverProfile.rating) || 5))}</div>
+                                                        )}
+                                                    </div>
+                                                    <div className="w-8 h-8 rounded-full border border-gray-100 overflow-hidden bg-gray-100 flex items-center justify-center text-gray-400 shrink-0">
+                                                        {driverProfile.avatar_url ? (
+                                                            <img src={driverProfile.avatar_url} alt="Motorista" className="w-full h-full object-cover" />
+                                                        ) : (
+                                                            <User size={16} />
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    <div className="relative pl-6 space-y-4 mb-4">
+                                        <div className="absolute left-2 top-2 bottom-4 w-0.5 bg-gray-200" />
+                                        <div className="relative">
+                                            <div className="absolute -left-6 top-1 w-4 h-4 rounded-full border-2 border-green-500 bg-white" />
+                                            <div className="text-sm font-bold text-gray-900 line-clamp-1">{trip.origin_address}</div>
+                                        </div>
+                                        <div className="relative">
+                                            <div className="absolute -left-6 top-1 w-4 h-4 rounded-full border-2 border-red-500 bg-white" />
+                                            <div className="text-sm font-bold text-gray-900 line-clamp-1">{trip.destination_address}</div>
+                                        </div>
+                                    </div>
+
+                                    <div className="pt-4 border-t border-gray-50 flex justify-between items-center text-xs text-gray-500">
+                                        <div className="flex gap-4">
+                                            <span className="flex items-center gap-1"><Clock size={14} /> {trip.duration_min ?? '—'} min</span>
+                                            <span className="flex items-center gap-1"><MapPin size={14} /> {trip.distance_km ?? '—'} km</span>
+                                        </div>
+                                        <Button
+                                            variant="ghost" size="sm"
+                                            className="text-gray-500 hover:text-gray-800 font-medium h-8"
+                                            onClick={(e) => { e.stopPropagation(); setReportTrip(trip); }}
+                                        >
+                                            Relatar Problema
+                                        </Button>
                                     </div>
                                 </div>
-
-                                <div className="relative pl-6 space-y-4 mb-4">
-                                    {/* Timeline Line */}
-                                    <div className="absolute left-2 top-2 bottom-4 w-0.5 bg-gray-200" />
-
-                                    <div className="relative">
-                                        <div className="absolute -left-6 top-1 w-4 h-4 rounded-full border-2 border-green-500 bg-white" />
-                                        <div className="text-sm font-bold text-gray-900 line-clamp-1">{trip.origin_address}</div>
-                                    </div>
-                                    <div className="relative">
-                                        <div className="absolute -left-6 top-1 w-4 h-4 rounded-full border-2 border-red-500 bg-white" />
-                                        <div className="text-sm font-bold text-gray-900 line-clamp-1">{trip.destination_address}</div>
-                                    </div>
-                                </div>
-
-                                <div className="pt-4 border-t border-gray-50 flex justify-between items-center text-xs text-gray-500">
-                                    <div className="flex gap-4">
-                                        <span className="flex items-center gap-1"><Clock size={14} /> {trip.duration_min} min</span>
-                                        <span className="flex items-center gap-1"><MapPin size={14} /> {trip.distance_km} km</span>
-                                    </div>
-                                    <Button
-                                        variant="ghost" size="sm"
-                                        className="text-gray-400 hover:text-gray-600 font-medium h-8"
-                                        onClick={(e) => { e.stopPropagation(); setReportTrip(trip); }}
-                                    >
-                                        Relatar Problema
-                                    </Button>
-                                </div>
-                            </div>
-                        ))}
+                            );
+                        })}
                     </div>
                 )}
             </main>
@@ -164,51 +245,48 @@ export default function PassengerTrips() {
             {viewTrip && (
                 <div className="fixed inset-0 z-50 flex flex-col bg-white animate-in slide-in-from-right duration-300">
                     <header className="p-4 pt-safe shadow-sm flex items-center gap-4 z-10 bg-white">
-                        <Button variant="ghost" size="icon" onClick={() => setViewTrip(null)}>
+                        <Button variant="ghost" size="icon" onClick={() => setViewTrip(null)} aria-label="Fechar detalhes">
                             <ArrowLeft size={24} />
                         </Button>
                         <h1 className="text-xl font-bold">Detalhes da Viagem</h1>
                     </header>
 
-                    <div className="flex-1 relative">
-                        {/* Map Section */}
-                        <div className="h-1/2 w-full relative">
-                            {viewTrip.origin_lat && viewTrip.dest_lat ? (
+                    <div className="flex-1 flex flex-col overflow-y-auto">
+                        <div className="h-[42vh] min-h-[220px] w-full relative">
+                            {GeoService.isValidCoordinates(viewTrip.origin_lat, viewTrip.origin_lng)
+                                && GeoService.isValidCoordinates(viewTrip.dest_lat, viewTrip.dest_lng) ? (
                                 <Map
                                     userLocation={{ lat: viewTrip.origin_lat, lng: viewTrip.origin_lng }}
                                     pickupLocation={{ lat: viewTrip.origin_lat, lng: viewTrip.origin_lng }}
                                     destinationLocation={{ lat: viewTrip.dest_lat, lng: viewTrip.dest_lng }}
-                                    tripStatus="IN_PROGRESS" // Force route rendering
+                                    tripStatus="ACCEPTED"
                                 />
                             ) : (
-                                <div className="w-full h-full flex items-center justify-center bg-gray-100 text-gray-400">
-                                    Mapa indisponível para esta viagem antiga
+                                <div className="w-full h-full flex items-center justify-center bg-gray-100 text-gray-400 text-sm">
+                                    Mapa indisponível para esta viagem
                                 </div>
                             )}
                         </div>
 
-                        {/* Details Section */}
-                        <div className="p-6 space-y-6">
+                        <div className="p-6 space-y-6 flex-1">
                             <div className="flex justify-between items-center">
                                 <div>
-                                    <h2 className="text-2xl font-bold">{parseFloat(viewTrip.price?.toString().replace('$', '') || '0')} MZN</h2>
+                                    <h2 className="text-2xl font-bold">{parseTripPrice(viewTrip.price)} MZN</h2>
                                     <p className="text-sm text-gray-500">{viewTrip.payment_method === 'WALLET' ? 'Carteira eLift' : 'Dinheiro'}</p>
                                 </div>
-                                <div className={`text-xs font-bold px-3 py-1 rounded-full ${viewTrip.status === 'COMPLETED' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
-                                    {viewTrip.status === 'COMPLETED' ? 'Concluída' : 'Cancelada'}
-                                </div>
+                                {renderStatusBadge(viewTrip.status)}
                             </div>
 
                             <div className="space-y-4">
                                 <div className="flex items-start gap-4">
-                                    <div className="mt-1 w-2 h-2 rounded-full bg-green-500" />
+                                    <div className="mt-1.5 w-2.5 h-2.5 rounded-full bg-green-500 shrink-0" />
                                     <div>
                                         <p className="text-xs text-gray-500">Origem</p>
                                         <p className="font-semibold text-sm">{viewTrip.origin_address}</p>
                                     </div>
                                 </div>
                                 <div className="flex items-start gap-4">
-                                    <div className="mt-1 w-2 h-2 rounded-full bg-red-500" />
+                                    <div className="mt-1.5 w-2.5 h-2.5 rounded-full bg-red-500 shrink-0" />
                                     <div>
                                         <p className="text-xs text-gray-500">Destino</p>
                                         <p className="font-semibold text-sm">{viewTrip.destination_address}</p>
@@ -216,13 +294,22 @@ export default function PassengerTrips() {
                                 </div>
                             </div>
 
-                            <Button
-                                className="w-full mt-8 bg-gray-100 text-gray-900 hover:bg-gray-200"
-                                onClick={() => { setReportTrip(viewTrip); }}
-                            >
-                                <AlertCircle className="mr-2 h-4 w-4" />
-                                Relatar Problema
-                            </Button>
+                            <div className="flex flex-col gap-3 pt-2">
+                                <Button
+                                    className="w-full h-12 rounded-2xl bg-[#101b0d] text-white hover:bg-black font-bold gap-2"
+                                    onClick={() => handleRepeat(viewTrip)}
+                                >
+                                    <RotateCcw size={16} />
+                                    Pedir esta viagem novamente
+                                </Button>
+                                <Button
+                                    className="w-full h-12 rounded-2xl bg-gray-100 text-gray-900 hover:bg-gray-200 font-bold"
+                                    onClick={() => setReportTrip(viewTrip)}
+                                >
+                                    <AlertCircle className="mr-2 h-4 w-4" />
+                                    Relatar Problema
+                                </Button>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -236,20 +323,20 @@ export default function PassengerTrips() {
                         <div className="w-12 h-1 bg-gray-200 rounded-full mx-auto mb-6" />
                         <h2 className="text-xl font-bold mb-4 px-2">Relatar um problema</h2>
                         <div className="space-y-2">
-                            <button className="w-full text-left p-4 rounded-xl hover:bg-gray-50 font-bold flex justify-between items-center" onClick={() => handleReport('forgot_item')}>
+                            <button type="button" className="w-full text-left p-4 rounded-xl hover:bg-gray-50 font-bold flex justify-between items-center" onClick={() => handleReport('forgot_item')}>
                                 Esqueci um item
                                 <ChevronRight size={20} className="text-gray-300" />
                             </button>
-                            <button className="w-full text-left p-4 rounded-xl hover:bg-gray-50 font-bold flex justify-between items-center" onClick={() => handleReport('driver_issue')}>
+                            <button type="button" className="w-full text-left p-4 rounded-xl hover:bg-gray-50 font-bold flex justify-between items-center" onClick={() => handleReport('driver_issue')}>
                                 Motorista não profissional
                                 <ChevronRight size={20} className="text-gray-300" />
                             </button>
-                            <button className="w-full text-left p-4 rounded-xl hover:bg-gray-50 font-bold flex justify-between items-center" onClick={() => handleReport('vehicle_issue')}>
+                            <button type="button" className="w-full text-left p-4 rounded-xl hover:bg-gray-50 font-bold flex justify-between items-center" onClick={() => handleReport('vehicle_issue')}>
                                 Veículo em más condições
                                 <ChevronRight size={20} className="text-gray-300" />
                             </button>
                             <div className="h-px bg-gray-100 my-2" />
-                            <button className="w-full text-left p-4 rounded-xl bg-red-50 text-red-600 hover:bg-red-100 font-bold flex justify-between items-center" onClick={() => handleReport('accident')}>
+                            <button type="button" className="w-full text-left p-4 rounded-xl bg-red-50 text-red-600 hover:bg-red-100 font-bold flex justify-between items-center" onClick={() => handleReport('accident')}>
                                 Esteve num acidente?
                                 <AlertCircle size={20} />
                             </button>

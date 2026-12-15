@@ -2,29 +2,44 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import { useTripStore } from '../../stores/useTripStore';
-import { ChevronLeft, Ticket, CheckCircle2, AlertCircle } from 'lucide-react';
+import { ChevronLeft, Ticket, CheckCircle2, AlertCircle, X } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 
 export default function Promotions() {
     const navigate = useNavigate();
-    const { setActivePromo } = useTripStore();
+    const { activePromo, setActivePromo } = useTripStore();
     const [code, setCode] = useState('');
     const [status, setStatus] = useState<'idle' | 'validating' | 'success' | 'error'>('idle');
     const [message, setMessage] = useState('');
 
     const handleApply = async () => {
-        if (!code) return;
+        const normalizedCode = code.trim().toUpperCase();
+        if (!normalizedCode) return;
         setStatus('validating');
+        setMessage('');
 
         try {
-            // 1. Verify Code exists and is active
+            const { data: { user } } = await supabase.auth.getUser();
+            if (!user) {
+                setStatus('error');
+                setMessage('Precisa de estar autenticado para validar códigos.');
+                return;
+            }
+
             const { data: promo, error } = await supabase
                 .from('promo_codes')
                 .select('*')
-                .eq('code', code)
-                .single();
+                .ilike('code', normalizedCode)
+                .maybeSingle();
 
-            if (error || !promo) {
+            if (error) {
+                console.error('Promo lookup failed:', error);
+                setStatus('error');
+                setMessage('Não foi possível validar o código agora. Tente novamente.');
+                return;
+            }
+
+            if (!promo) {
                 setStatus('error');
                 setMessage('Este código não é válido.');
                 return;
@@ -36,18 +51,53 @@ export default function Promotions() {
                 return;
             }
 
-            // 2. Check usage limit (Optional for now, but good practice)
-            // For MVP we skip detailed user_usage check unless required.
+            const now = new Date();
+            if (promo.starts_at && new Date(promo.starts_at) > now) {
+                setStatus('error');
+                setMessage('Este código promocional ainda não começou a vigorar.');
+                return;
+            }
+            if (promo.expires_at && new Date(promo.expires_at) < now) {
+                setStatus('error');
+                setMessage('Este código promocional já expirou.');
+                return;
+            }
+
+            const maxPerUser = Number.isFinite(Number(promo.max_uses_per_user))
+                ? Number(promo.max_uses_per_user)
+                : 1;
+            const { count: userUsageCount, error: usageError } = await supabase
+                .from('user_promo_usage')
+                .select('id', { count: 'exact', head: true })
+                .eq('user_id', user.id)
+                .eq('promo_code_id', promo.id);
+
+            if (!usageError && typeof userUsageCount === 'number' && userUsageCount >= maxPerUser) {
+                setStatus('error');
+                setMessage('Já atingiu o limite de utilizações para este código.');
+                return;
+            }
+
+            if (promo.max_uses_global !== null && promo.max_uses_global !== undefined) {
+                const { count: globalUsageCount, error: globalUsageError } = await supabase
+                    .from('user_promo_usage')
+                    .select('id', { count: 'exact', head: true })
+                    .eq('promo_code_id', promo.id);
+
+                if (!globalUsageError && typeof globalUsageCount === 'number' && globalUsageCount >= Number(promo.max_uses_global)) {
+                    setStatus('error');
+                    setMessage('Este código promocional já atingiu o limite máximo global.');
+                    return;
+                }
+            }
 
             setStatus('success');
             setMessage(`Código aplicado! Desconto de ${promo.type === 'PERCENT' ? promo.value + '%' : promo.value + ' MT'}.`);
+            setActivePromo(promo);
 
-            // 3. Set in Store and Navigate back
-            setTimeout(() => {
-                setActivePromo(promo);
+            window.setTimeout(() => {
                 navigate(-1);
-            }, 1500);
-
+            }, 1000);
         } catch (err) {
             console.error(err);
             setStatus('error');
@@ -57,23 +107,46 @@ export default function Promotions() {
 
     return (
         <div className="min-h-screen bg-white font-sans flex flex-col">
-            {/* Header */}
             <div className="bg-white pt-safe pb-4 px-4 flex items-center justify-between sticky top-0 z-10">
-                <button onClick={() => navigate(-1)} className="w-10 h-10 rounded-full bg-gray-50 flex items-center justify-center hover:bg-gray-100 transition-colors">
+                <button
+                    type="button"
+                    onClick={() => navigate(-1)}
+                    aria-label="Voltar"
+                    className="w-10 h-10 rounded-full bg-gray-50 flex items-center justify-center hover:bg-gray-100 transition-colors"
+                >
                     <ChevronLeft size={24} className="text-black" />
                 </button>
                 <h1 className="text-lg font-bold text-black">Promoções</h1>
                 <div className="w-10" />
             </div>
 
-            <div className="flex-1 px-6 pt-6">
+            <div className="flex-1 px-6 pt-6 max-w-md mx-auto w-full">
+                {activePromo && (
+                    <div className="mb-6 flex items-center justify-between gap-3 rounded-2xl border border-green-200 bg-green-50 p-4">
+                        <div className="min-w-0">
+                            <p className="text-[11px] font-bold uppercase tracking-wider text-green-700">Promoção ativa</p>
+                            <p className="font-bold text-gray-900 truncate">
+                                {activePromo.code} • {activePromo.type === 'PERCENT' ? `-${activePromo.value}%` : `-${activePromo.value} MT`}
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => setActivePromo(null)}
+                            aria-label="Remover promoção ativa"
+                            className="p-2 rounded-full text-green-700 hover:bg-green-100"
+                        >
+                            <X size={18} />
+                        </button>
+                    </div>
+                )}
+
                 <div className="text-center mb-8">
                     <div className="w-20 h-20 bg-green-50 rounded-full flex items-center justify-center mx-auto mb-4">
                         <Ticket size={32} className="text-[#3ae012]" />
                     </div>
                     <h2 className="text-xl font-bold text-[#101b0d] mb-2">Tem um código?</h2>
                     <p className="text-gray-500 text-sm">
-                        Insira o código promocional para ganhar descontos nas suas viagens.
+                        Insira o código promocional para ganhar descontos na sua próxima viagem.
                     </p>
                 </div>
 
@@ -85,6 +158,7 @@ export default function Promotions() {
                             onChange={(e) => {
                                 setCode(e.target.value.toUpperCase());
                                 setStatus('idle');
+                                setMessage('');
                             }}
                             placeholder="Inserir código"
                             className="w-full h-14 bg-gray-50 border border-transparent focus:border-[#3ae012] focus:bg-white rounded-2xl px-4 font-bold text-center text-lg uppercase outline-none transition-all tracking-widest"
@@ -92,23 +166,23 @@ export default function Promotions() {
                     </div>
 
                     {status === 'error' && (
-                        <div className="flex items-center gap-2 text-red-500 bg-red-50 p-3 rounded-xl text-sm font-medium animate-in slide-in-from-top-1">
-                            <AlertCircle size={16} />
+                        <div role="alert" className="flex items-center gap-2 text-red-600 bg-red-50 p-3 rounded-xl text-sm font-medium animate-in slide-in-from-top-1">
+                            <AlertCircle size={16} className="shrink-0" />
                             {message}
                         </div>
                     )}
 
                     {status === 'success' && (
-                        <div className="flex items-center gap-2 text-green-700 bg-green-50 p-3 rounded-xl text-sm font-medium animate-in slide-in-from-top-1">
-                            <CheckCircle2 size={16} />
+                        <div role="status" className="flex items-center gap-2 text-green-700 bg-green-50 p-3 rounded-xl text-sm font-medium animate-in slide-in-from-top-1">
+                            <CheckCircle2 size={16} className="shrink-0" />
                             {message}
                         </div>
                     )}
 
                     <Button
                         className="w-full h-14 rounded-2xl bg-[#101b0d] text-white hover:bg-black font-bold shadow-lg shadow-black/10 mt-4"
-                        onClick={handleApply}
-                        disabled={!code || status === 'validating' || status === 'success'}
+                        onClick={() => void handleApply()}
+                        disabled={!code.trim() || status === 'validating' || status === 'success'}
                     >
                         {status === 'validating' ? 'A verificar...' : 'Aplicar Código'}
                     </Button>

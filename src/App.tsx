@@ -1,9 +1,9 @@
 import { useState, useEffect } from 'react';
 import { WifiOff, Loader2 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { BrowserRouter, Routes, Route, useNavigate, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { supabase } from './lib/supabase';
-import { useAuthStore } from './stores/useAuthStore';
+import { getDefaultRouteForRole, useAuthStore } from './stores/useAuthStore';
 import ProtectedRoute from './components/auth/ProtectedRoute';
 
 // Pages
@@ -25,6 +25,7 @@ import PassengerSupport from './pages/passenger/Support';
 import PassengerFAQ from './pages/passenger/FAQ';
 import ContactSupport from './pages/passenger/ContactSupport';
 import ReportAccident from './pages/passenger/ReportAccident';
+import PassengerTickets from './pages/passenger/Tickets';
 
 import AddCard from './pages/passenger/AddCard';
 import Wallet from './pages/passenger/Wallet';
@@ -44,8 +45,11 @@ import AdminLayout from './components/admin/AdminLayout';
 
 import Terms from './pages/Terms';
 
+const PUBLIC_ROUTES = new Set(['/', '/auth/login-email', '/auth/otp', '/terms']);
+const AUTH_ENTRY_ROUTES = new Set(['/', '/auth/login-email', '/auth/otp']);
+
 function AuthProvider({ children }: { children: React.ReactNode }) {
-  const { user, profile, setUser, setLoading, loading, initialized } = useAuthStore();
+  const { user, profile, profileError, setUser, setLoading, loading, initialized } = useAuthStore();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -56,7 +60,7 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser(session.user);
       } else {
         setLoading(false);
-        if (!['/', '/auth/login-email', '/auth/otp', '/terms'].includes(location.pathname)) {
+        if (!PUBLIC_ROUTES.has(window.location.pathname)) {
           navigate('/');
         }
       }
@@ -68,7 +72,7 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser(session.user);
       } else {
         setUser(null);
-        if (!['/', '/auth/login-email', '/auth/otp', '/terms'].includes(location.pathname)) {
+        if (!PUBLIC_ROUTES.has(window.location.pathname)) {
           navigate('/');
         }
       }
@@ -78,9 +82,13 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const isAuthPage = ['/', '/auth/login-email', '/auth/otp'].includes(location.pathname);
+    const isAuthPage = AUTH_ENTRY_ROUTES.has(location.pathname);
 
     if (initialized && user && isAuthPage) {
+      if (profileError && !profile) {
+        return;
+      }
+
       if (!profile) {
         navigate('/auth/complete-profile');
         return;
@@ -91,11 +99,9 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      // Universal Landing Rule: Everyone goes to Passenger Home by default
-      // Specialized dashboards (Admin, Driver) are accessed via Menu
-      navigate('/home');
+      navigate(getDefaultRouteForRole(profile.role));
     }
-  }, [user, profile, initialized, location.pathname]);
+  }, [user, profile, profileError, initialized, location.pathname, navigate]);
 
   if (loading && !initialized) {
     return (
@@ -177,12 +183,14 @@ export default function App() {
               <Route path="/passenger/faq" element={<ProtectedRoute allowedRoles={['PASSENGER', 'SUPER_ADMIN']}><PassengerFAQ /></ProtectedRoute>} />
               <Route path="/passenger/contact" element={<ProtectedRoute allowedRoles={['PASSENGER', 'SUPER_ADMIN']}><ContactSupport /></ProtectedRoute>} />
               <Route path="/passenger/report-accident" element={<ProtectedRoute allowedRoles={['PASSENGER', 'SUPER_ADMIN']}><ReportAccident /></ProtectedRoute>} />
+              <Route path="/passenger/tickets" element={<ProtectedRoute allowedRoles={['PASSENGER', 'SUPER_ADMIN']}><PassengerTickets /></ProtectedRoute>} />
 
               <Route path="/passenger/payment/add-card" element={<ProtectedRoute allowedRoles={['PASSENGER', 'SUPER_ADMIN']}><AddCard /></ProtectedRoute>} />
               <Route path="/passenger/wallet" element={<ProtectedRoute allowedRoles={['PASSENGER', 'SUPER_ADMIN']}><Wallet /></ProtectedRoute>} />
               <Route path="/passenger/promotions" element={<ProtectedRoute allowedRoles={['PASSENGER', 'SUPER_ADMIN']}><PassengerPromotions /></ProtectedRoute>} />
 
               <Route path="/terms" element={<Terms />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </AuthProvider>
         </BrowserRouter>

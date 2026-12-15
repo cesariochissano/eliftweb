@@ -1,20 +1,23 @@
 import { useState } from 'react';
-
 import { useNavigate } from 'react-router-dom';
-import { User, Car, Truck } from 'lucide-react';
+import { User, Car, Truck, AlertCircle } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
 import { supabase } from '../../lib/supabase';
+import { getDefaultRouteForRole, useAuthStore } from '../../stores/useAuthStore';
 
 export default function RoleSelection() {
     const navigate = useNavigate();
+    const { fetchProfile } = useAuthStore();
     const [isLoading, setIsLoading] = useState(false);
     const [selectedRole, setSelectedRole] = useState<'PASSENGER' | 'DRIVER' | 'FLEET_MANAGER' | null>(null);
+    const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
     const handleContinue = async () => {
         if (!selectedRole) return;
 
         setIsLoading(true);
+        setErrorMessage(null);
         try {
             const { data: { user } } = await supabase.auth.getUser();
             if (!user) throw new Error('Utilizador não autenticado');
@@ -26,16 +29,11 @@ export default function RoleSelection() {
 
             if (error) throw error;
 
-            if (selectedRole === 'PASSENGER') {
-                navigate('/home');
-            } else if (selectedRole === 'DRIVER') {
-                navigate('/driver/dashboard');
-            } else {
-                navigate('/fleet/dashboard');
-            }
+            await fetchProfile(user.id);
+            navigate(getDefaultRouteForRole(selectedRole));
         } catch (error: any) {
             console.error('Error saving role:', error);
-            alert('Erro ao guardar a função: ' + error.message);
+            setErrorMessage(error?.message ? `Erro ao guardar a função: ${error.message}` : 'Não foi possível guardar a função.');
         } finally {
             setIsLoading(false);
         }
@@ -43,7 +41,11 @@ export default function RoleSelection() {
 
     const RoleCard = ({ id, icon: Icon, title, desc }: any) => (
         <button
-            onClick={() => setSelectedRole(id)}
+            type="button"
+            onClick={() => {
+                setSelectedRole(id);
+                setErrorMessage(null);
+            }}
             className={cn(
                 "flex flex-col items-center justify-center p-6 rounded-3xl border-2 transition-all w-full aspect-square",
                 selectedRole === id
@@ -72,7 +74,7 @@ export default function RoleSelection() {
                     Escolha o seu perfil principal. Pode adicionar outros mais tarde.
                 </p>
 
-                <div className="grid grid-cols-2 gap-4 mb-8">
+                <div className="grid grid-cols-2 gap-4 mb-6">
                     <div className="col-span-2">
                         <RoleCard
                             id="PASSENGER"
@@ -94,6 +96,13 @@ export default function RoleSelection() {
                         desc="Gerir veículos e motoristas"
                     />
                 </div>
+
+                {errorMessage && (
+                    <div role="alert" className="flex items-start gap-2 p-3.5 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-sm font-medium mb-4">
+                        <AlertCircle size={18} className="shrink-0 mt-0.5" />
+                        <span>{errorMessage}</span>
+                    </div>
+                )}
 
                 <Button
                     size="lg"

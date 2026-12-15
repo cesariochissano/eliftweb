@@ -1,14 +1,18 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { User, Camera, Loader2, ArrowRight } from 'lucide-react';
+import { User, Camera, Loader2, ArrowRight, AlertCircle } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { supabase } from '../../lib/supabase';
+import { useAuthStore } from '../../stores/useAuthStore';
 
 export default function CompleteProfile() {
     const navigate = useNavigate();
+    const { fetchProfile } = useAuthStore();
     const [loading, setLoading] = useState(false);
+    const [uploadingAvatar, setUploadingAvatar] = useState(false);
     const [fetching, setFetching] = useState(true);
+    const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
     const [firstName, setFirstName] = useState('');
     const [lastName, setLastName] = useState('');
@@ -20,68 +24,115 @@ export default function CompleteProfile() {
         const fetchUserData = async () => {
             const { data: { user } } = await supabase.auth.getUser();
             if (!user) {
-                navigate('/');
+                navigate('/', { replace: true });
                 return;
             }
 
-            // Pre-fill from social meta if available
+            const existingProfile = await useAuthStore.getState().fetchProfile(user.id);
+            if (existingProfile) {
+                if (existingProfile.first_name) setFirstName(existingProfile.first_name);
+                if (existingProfile.last_name) setLastName(existingProfile.last_name);
+                if (existingProfile.phone) setPhone(existingProfile.phone.replace(/^\+?258/, ''));
+                if (existingProfile.email) setEmail(existingProfile.email);
+                if (existingProfile.avatar_url) setAvatarUrl(existingProfile.avatar_url);
+            }
+
             const metadata = user.user_metadata;
-            if (metadata) {
-                if (metadata.full_name && !firstName) {
+            if (metadata && !existingProfile?.first_name) {
+                if (metadata.full_name) {
                     const names = metadata.full_name.split(' ');
                     setFirstName(names[0] || '');
                     setLastName(names.slice(1).join(' ') || '');
-                } else if (metadata.name && !firstName) {
+                } else if (metadata.name) {
                     setFirstName(metadata.name);
-                }
-
-                if (metadata.avatar_url && !avatarUrl) {
-                    setAvatarUrl(metadata.avatar_url);
-                }
-
-                if (user.email && !email) {
-                    setEmail(user.email);
                 }
             }
 
-            // Check if phone available from sms login
-            if (user.phone && !phone) {
-                setPhone(user.phone.replace('+258', ''));
+            if (metadata?.avatar_url && !existingProfile?.avatar_url) {
+                setAvatarUrl((prev) => prev || metadata.avatar_url);
+            }
+            if (user.email && !existingProfile?.email) {
+                setEmail((prev) => prev || user.email || '');
+            }
+            if (user.phone && !existingProfile?.phone) {
+                setPhone((prev) => prev || user.phone?.replace(/^\+?258/, '') || '');
             }
 
             setFetching(false);
         };
 
-        fetchUserData();
+        void fetchUserData();
     }, [navigate]);
+
+    const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+
+        setUploadingAvatar(true);
+        setErrorMessage(null);
+        try {
+            const { data: { user } } = await supabase.auth.getUser();
+            if (!user) throw new Error('Sessão expirada.');
+
+            const fileExt = file.name.split('.').pop() || 'jpg';
+            const fileName = `${user.id}-${Date.now()}.${fileExt}`;
+            const { error: uploadError } = await supabase.storage
+                .from('avatars')
+                .upload(fileName, file, { upsert: true });
+
+            if (uploadError) throw uploadError;
+
+            const { data: { publicUrl } } = supabase.storage
+                .from('avatars')
+                .getPublicUrl(fileName);
+
+            setAvatarUrl(`${publicUrl}?t=${Date.now()}`);
+        } catch (err: any) {
+            console.error('Avatar upload failed:', err);
+            setErrorMessage('Não foi possível carregar a foto agora. Pode concluir o perfil e adicionar mais tarde.');
+        } finally {
+            setUploadingAvatar(false);
+        }
+    };
 
     const handleSave = async (e: React.FormEvent) => {
         e.preventDefault();
-        setLoading(true);
+        setErrorMessage(null);
 
+        const cleanFirst = firstName.trim();
+        const cleanLast = lastName.trim();
+        const phoneDigits = phone.replace(/\D/g, '');
+
+        if (!cleanFirst || !cleanLast) {
+            setErrorMessage('Preencha o seu nome e apelido.');
+            return;
+        }
+        if (phoneDigits.length < 8) {
+            setErrorMessage('Insira um número de telefone válido com pelo menos 8 dígitos.');
+            return;
+        }
+
+        setLoading(true);
         try {
             const { data: { user } } = await supabase.auth.getUser();
             if (!user) throw new Error('Utilizador não encontrado');
 
-            // Upsert profile
             const { error } = await supabase.from('profiles').upsert({
                 id: user.id,
-                first_name: firstName,
-                last_name: lastName,
-                phone: `+258${phone.replace(/\s/g, '')}`,
-                email: email,
-                avatar_url: avatarUrl
+                first_name: cleanFirst,
+                last_name: cleanLast,
+                phone: `+258${phoneDigits}`,
+                email: email.trim() || null,
+                avatar_url: avatarUrl || null
             });
 
-            if (error) {
-                console.warn('Database save failed, but checking if we can proceed:', error);
-                throw error;
-            }
+            if (error) throw error;
 
+            await fetchProfile(user.id);
             navigate('/auth/role');
         } catch (err: any) {
             console.error('Error saving profile:', err);
-            alert(err.message || 'Erro ao guardar perfil');
+            setErrorMessage(err?.message || 'Erro ao guardar perfil. Tente novamente.');
         } finally {
             setLoading(false);
         }
@@ -108,23 +159,31 @@ export default function CompleteProfile() {
                 </div>
 
                 <form onSubmit={handleSave} className="space-y-6 flex-1 flex flex-col">
-                    {/* Avatar Upload Placeholder */}
+                    {/* Avatar Upload */}
                     <div className="flex justify-center mb-4">
                         <div className="relative">
                             <div className="w-24 h-24 rounded-full bg-gray-100 flex items-center justify-center overflow-hidden border-2 border-gray-50">
                                 {avatarUrl ? (
-                                    <img src={avatarUrl} alt="Preview" className="w-full h-full object-cover" />
+                                    <img src={avatarUrl} alt="Pré-visualização do perfil" className="w-full h-full object-cover" />
                                 ) : (
                                     <User size={40} className="text-gray-400" />
                                 )}
                             </div>
-                            <button
-                                type="button"
-                                className="absolute bottom-0 right-0 w-8 h-8 bg-black rounded-full flex items-center justify-center text-white border-2 border-white"
-                                aria-label="Alterar foto"
+                            <label
+                                htmlFor="complete-profile-avatar"
+                                className="absolute bottom-0 right-0 w-8 h-8 bg-black rounded-full flex items-center justify-center text-white border-2 border-white cursor-pointer"
+                                aria-label="Carregar foto de perfil"
                             >
-                                <Camera size={14} />
-                            </button>
+                                {uploadingAvatar ? <Loader2 size={14} className="animate-spin" /> : <Camera size={14} />}
+                            </label>
+                            <input
+                                id="complete-profile-avatar"
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={handleAvatarChange}
+                                disabled={uploadingAvatar}
+                            />
                         </div>
                     </div>
 
@@ -169,16 +228,23 @@ export default function CompleteProfile() {
                     <div className="space-y-2">
                         <label className="text-sm font-bold text-text-main ml-1">E-mail (Opcional)</label>
                         <Input
-                            placeholder="joao@exemplo.com"
+                            placeholder="seu@email.com"
                             type="email"
                             value={email}
                             onChange={(e) => setEmail(e.target.value)}
                         />
                     </div>
 
+                    {errorMessage && (
+                        <div role="alert" className="flex items-start gap-2 p-3.5 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-sm font-medium">
+                            <AlertCircle size={18} className="shrink-0 mt-0.5" />
+                            <span>{errorMessage}</span>
+                        </div>
+                    )}
+
                     <div className="flex-1" />
 
-                    <Button type="submit" size="lg" className="w-full group mb-4" disabled={loading}>
+                    <Button type="submit" size="lg" className="w-full group mb-4" disabled={loading || uploadingAvatar}>
                         {loading ? <Loader2 className="animate-spin" size={20} /> : (
                             <>
                                 Concluir Perfil

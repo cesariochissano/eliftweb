@@ -6,6 +6,7 @@ import { TripService } from '../services/trip.service';
 import { isTerminalTripStatus } from '../services/trip-realtime';
 import { parseTripDistance, parseTripDuration, validateTripRequest } from '../services/trip-request.validation';
 import { createOrRecoverActiveTrip } from '../services/trip-request.resilience';
+import { GeoService } from '../services/geo.service';
 import type { TripStatus, TripDetails, Message, PromoCode, SavedPlace } from '../types/trip';
 
 interface TripState {
@@ -54,6 +55,10 @@ interface TripState {
     // Saved Places Actions
     fetchSavedPlaces: () => Promise<void>;
     savePlace: (place: Omit<SavedPlace, 'id'>) => Promise<void>;
+    deleteSavedPlace: (id: string) => Promise<void>;
+
+    // Feedback
+    submitDriverRating: (tripId: string, rating: number, comment?: string) => Promise<void>;
 
     // Realtime
     subscribeToTrips: () => void;
@@ -120,6 +125,36 @@ export const useTripStore = create<TripState>()(
                 set(state => ({ savedPlaces: [...state.savedPlaces.filter(p => p.address !== place.address), data] }));
                 // Re-fetch to be safe/clean
                 get().fetchSavedPlaces();
+            },
+
+            deleteSavedPlace: async (id) => {
+                const { data: { user } } = await supabase.auth.getUser();
+                if (!user) return;
+
+                const { error } = await supabase
+                    .from('saved_places')
+                    .delete()
+                    .eq('id', id)
+                    .eq('user_id', user.id);
+
+                if (error) {
+                    console.error('Error deleting saved place:', error);
+                    return;
+                }
+
+                set((state) => ({
+                    savedPlaces: state.savedPlaces.filter((place) => place.id !== id)
+                }));
+            },
+
+            submitDriverRating: async (tripId, rating, comment) => {
+                const clampedRating = Math.max(1, Math.min(5, Math.round(rating)));
+                const trip = get().tripDetails;
+                await get().logEvent(tripId, 'PASSENGER_RATING', {
+                    rating: clampedRating,
+                    comment: comment?.trim() || null,
+                    driver_id: trip?.driverId || null
+                });
             },
 
             setUserRole: async (role) => {
@@ -211,16 +246,8 @@ export const useTripStore = create<TripState>()(
                         throw new Error('A distância ou duração da viagem é inválida. Seleccione novamente o destino.');
                     }
 
-                    let finalPrice = details.price;
                     const promo = get().activePromo;
-
-                    if (promo) {
-                        if (promo.type === 'PERCENT') {
-                            finalPrice = details.price * (1 - promo.value / 100);
-                        } else {
-                            finalPrice = Math.max(0, details.price - promo.value);
-                        }
-                    }
+                    const finalPrice = EliftIntelligence.applyPromoDiscount(details.price, promo);
 
                     // Prepare payload for Service
                     const tripPayload = {
@@ -438,19 +465,24 @@ export const useTripStore = create<TripState>()(
 
             addStop: async (tripId, address, lat, lng) => {
                 const trip = get().tripDetails;
-                if (!trip) return;
+                if (!trip || !GeoService.isValidCoordinates(lat, lng)) return;
 
-                // Simulação de impacto de rota (Uber-level)
-                // Em produção, isso viria de uma API de mapas comparando rotas
-                const simulatedDeltaDist = 0.5 + Math.random() * 2.5; // 0.5km a 3km
-                const simulatedDeltaTime = 2 + Math.floor(Math.random() * 8); // 2min a 10min
+                const refLat = trip.destLat ?? trip.originLat;
+                const refLng = trip.destLng ?? trip.originLng;
+                const deltaDistKm = (refLat !== undefined && refLng !== undefined)
+                    ? Math.max(0.3, Number((GeoService.calculateHaversineKm(refLat, refLng, lat, lng) * 1.15).toFixed(1)))
+                    : 1.0;
+                const deltaTimeMin = Math.max(2, Math.round(deltaDistKm * 3));
+
+                const origDist = parseTripDistance(trip.distance) ?? 0;
+                const origDur = parseTripDuration(trip.duration) ?? 0;
 
                 const impact = EliftIntelligence.calculateStopImpact({
                     serviceType: trip.serviceId,
-                    originalDistanceKm: parseFloat(trip.distance.replace(' km', '')),
-                    newDistanceKm: parseFloat(trip.distance.replace(' km', '')) + simulatedDeltaDist,
-                    originalDurationMin: parseInt(trip.duration.replace(' min', '')),
-                    newDurationMin: parseInt(trip.duration.replace(' min', '')) + simulatedDeltaTime,
+                    originalDistanceKm: origDist,
+                    newDistanceKm: origDist + deltaDistKm,
+                    originalDurationMin: origDur,
+                    newDurationMin: origDur + deltaTimeMin,
                 });
 
                 const newStops = [...(trip.stops || []), {
@@ -619,9 +651,24 @@ export const useTripStore = create<TripState>()(
 
                             if (!newTrip && payload.eventType !== 'DELETE') return;
 
-                            // Ignore late terminal events so they cannot restore a finished trip after reset.
+                            // Ignore late terminal events when IDLE, but keep completed/cancelled passenger trips
+                            // visible briefly so TripActiveView can show the receipt, rating, or cancellation notice.
                             if (newTrip && isTerminalTripStatus(newTrip.status)) {
-                                if (state.tripDetails?.id === newTrip.id) get().resetTrip();
+                                if (state.status === 'IDLE' || !state.tripDetails) {
+                                    return;
+                                }
+                                if (state.tripDetails.id === newTrip.id) {
+                                    if (role === 'PASSENGER') {
+                                        set({
+                                            status: newTrip.status,
+                                            tripDetails: get().mapTripToDetails(newTrip),
+                                            tripVersion: dbVersion,
+                                            cancellationReason: newTrip.cancellation_reason || null
+                                        });
+                                    } else {
+                                        get().resetTrip();
+                                    }
+                                }
                                 return;
                             }
 

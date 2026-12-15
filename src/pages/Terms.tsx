@@ -103,7 +103,7 @@ export default function Terms() {
                 <p>8.2. A Plataforma é fornecida “<strong>como está</strong>” e “<strong>conforme disponível</strong>”.</p>
 
                 <h2 className="text-lg font-bold mb-2 mt-6">9. PRIVACIDADE E DADOS</h2>
-                <p>9.1. O tratamento de dados pessoais é regulado pela **Política de Privacidade da eLift**.</p>
+                <p>9.1. O tratamento de dados pessoais é regulado pela <strong>Política de Privacidade da eLift</strong>.</p>
                 <p>9.2. Ao utilizar o Aplicativo, o Utilizador concorda com a recolha e uso dos seus dados conforme essa política.</p>
 
                 <h2 className="text-lg font-bold mb-2 mt-6">10. MODIFICAÇÕES DOS TERMOS</h2>

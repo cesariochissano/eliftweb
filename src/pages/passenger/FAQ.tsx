@@ -7,14 +7,14 @@ const FAQ_DATA = [
         category: 'Conta',
         items: [
             { question: 'Como desbloquear a minha conta?', answer: 'Para desbloquear a sua conta, entre em contacto com o suporte ou redefina a sua palavra-passe.' },
-            { question: 'Como trocar o número de telefone?', answer: 'Pode alterar o seu número de telefone nas definições do perfil.' },
+            { question: 'Como trocar o número de telefone?', answer: 'Por razões de segurança, o número de telemóvel está bloqueado para edição direta. Contacte o suporte na secção Ajuda para solicitar a atualização.' },
             { question: 'Informações de Privacidade', answer: 'Levamos a sua privacidade a sério. Consulte os nossos termos de serviço para mais detalhes.' }
         ]
     },
     {
         category: 'Pagamento e preços',
         items: [
-            { question: 'Métodos de pagamento aceites', answer: 'Aceitamos dinheiro, cartões de crédito/débito e M-Pesa.' },
+            { question: 'Métodos de pagamento aceites', answer: 'Atualmente aceitamos pagamento em Dinheiro diretamente no fim da viagem. Pagamentos digitais (Carteira eLift, M-Pesa e cartões) serão ativados em breve.' },
             { question: 'Estimativa de preços', answer: 'O preço é estimado com base na distância e tempo da viagem.' },
             { question: 'Taxa de cancelamento', answer: 'Pode ser cobrada uma taxa se cancelar após o motorista já se ter deslocado.' }
         ]

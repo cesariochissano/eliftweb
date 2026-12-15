@@ -20,7 +20,13 @@ export const BalanceCard = ({ balance, currency = "MT", onTopUpClick, isLoading 
             <div className="absolute bottom-0 left-0 w-48 h-48 bg-emerald-600 rounded-full blur-[80px] opacity-10 translate-y-1/3 -translate-x-1/3 pointer-events-none" />
 
             {/* Pattern Overlay */}
-            <div className="absolute inset-0 opacity-10 bg-[url('https://www.transparenttextures.com/patterns/carbon-fibre.png')] mix-blend-overlay pointer-events-none" />
+            <div
+                className="absolute inset-0 opacity-15 pointer-events-none"
+                style={{
+                    backgroundImage: 'radial-gradient(rgba(255,255,255,0.28) 1px, transparent 1px)',
+                    backgroundSize: '12px 12px'
+                }}
+            />
 
             {/* Top Row: Label + Visibility Toggle */}
             <div className="relative z-10 flex items-center justify-between">

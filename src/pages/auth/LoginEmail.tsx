@@ -1,42 +1,69 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Mail, ArrowRight, Loader2, ArrowLeft, Lock } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { supabase } from '../../lib/supabase';
 
+type EmailAuthMode = 'login' | 'signup' | 'reset';
+
 export default function LoginEmail() {
     const navigate = useNavigate();
+    const [mode, setMode] = useState<EmailAuthMode>('login');
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [isLoading, setIsLoading] = useState(false);
     const [message, setMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null);
 
-    const handleEmailLogin = async (e: React.FormEvent) => {
+    const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!email || !password) return;
+        const trimmedEmail = email.trim();
+        if (!trimmedEmail) return;
+        if (mode !== 'reset' && !password) return;
 
         setIsLoading(true);
         setMessage(null);
 
         try {
-            const { error } = await supabase.auth.signInWithPassword({
-                email,
-                password
-            });
-
-            if (error) throw error;
-
-            // Redirect is handled by AuthProvider typically, or we can force it
-            // The user mentioned "Poderão iniciar secção...". Default Auth listener in App.tsx should handle redirect.
-            // But let's verify if we need to do anything here. 
-            // Usually signInWithPassword auto-updates session.
-
+            if (mode === 'login') {
+                const { error } = await supabase.auth.signInWithPassword({
+                    email: trimmedEmail,
+                    password
+                });
+                if (error) throw error;
+            } else if (mode === 'signup') {
+                if (password.length < 6) {
+                    throw new Error('A palavra-passe deve ter pelo menos 6 caracteres.');
+                }
+                const { data, error } = await supabase.auth.signUp({
+                    email: trimmedEmail,
+                    password,
+                    options: {
+                        emailRedirectTo: `${window.location.origin}/`
+                    }
+                });
+                if (error) throw error;
+                if (!data.session) {
+                    setMessage({
+                        type: 'success',
+                        text: 'Conta criada! Verifique a sua caixa de entrada para confirmar o e-mail antes de entrar.'
+                    });
+                }
+            } else {
+                const { error } = await supabase.auth.resetPasswordForEmail(trimmedEmail, {
+                    redirectTo: `${window.location.origin}/auth/login-email`
+                });
+                if (error) throw error;
+                setMessage({
+                    type: 'success',
+                    text: 'Enviámos instruções de recuperação para o seu e-mail.'
+                });
+            }
         } catch (error: any) {
-            console.error('Error login:', error);
+            console.error('Error email auth:', error);
             setMessage({
                 type: 'error',
-                text: error.message || 'Erro ao entrar. Verifique suas credenciais.'
+                text: error?.message || 'Erro ao autenticar. Verifique os dados e tente novamente.'
             });
         } finally {
             setIsLoading(false);
@@ -45,6 +72,7 @@ export default function LoginEmail() {
 
     const handleGoogleLogin = async () => {
         setIsLoading(true);
+        setMessage(null);
         try {
             const { error } = await supabase.auth.signInWithOAuth({
                 provider: 'google',
@@ -55,10 +83,17 @@ export default function LoginEmail() {
             if (error) throw error;
         } catch (error: any) {
             console.error('Error Google login:', error);
-            alert(error.message || 'Erro ao entrar com Google');
-        } finally {
+            setMessage({
+                type: 'error',
+                text: error?.message || 'Erro ao entrar com Google.'
+            });
             setIsLoading(false);
         }
+    };
+
+    const switchMode = (nextMode: EmailAuthMode) => {
+        setMode(nextMode);
+        setMessage(null);
     };
 
     return (
@@ -66,6 +101,7 @@ export default function LoginEmail() {
             <div className="max-w-md mx-auto w-full flex-1 flex flex-col">
                 <header className="mb-8">
                     <button
+                        type="button"
                         onClick={() => navigate(-1)}
                         className="p-2 -ml-2 text-text-main hover:bg-gray-100 rounded-full transition-colors"
                         aria-label="Voltar"
@@ -75,15 +111,19 @@ export default function LoginEmail() {
                 </header>
 
                 <div className="flex-1 flex flex-col justify-center">
-                    <div className="mb-8">
+                    <div className="mb-6">
                         <span className="inline-block px-3 py-1 bg-primary/10 text-primary rounded-full text-xs font-bold mb-4">
                             Acesso por E-mail
                         </span>
                         <h1 className="text-3xl font-extrabold text-text-main mb-2">
-                            Bem-vindo de volta
+                            {mode === 'signup' ? 'Criar conta' : mode === 'reset' ? 'Recuperar acesso' : 'Bem-vindo de volta'}
                         </h1>
                         <p className="text-text-muted text-sm">
-                            Escolha como deseja aceder à sua conta eLift.
+                            {mode === 'signup'
+                                ? 'Registe-se com o seu e-mail para começar a viajar.'
+                                : mode === 'reset'
+                                    ? 'Indique o seu e-mail para receber o link de redefinição.'
+                                    : 'Escolha como deseja aceder à sua conta eLift.'}
                         </p>
                     </div>
 
@@ -117,16 +157,33 @@ export default function LoginEmail() {
                             Continuar com Google
                         </Button>
 
-                        <div className="relative my-6">
+                        <div className="relative my-4">
                             <div className="absolute inset-0 flex items-center">
                                 <span className="w-full border-t border-gray-100"></span>
                             </div>
                             <div className="relative flex justify-center text-xs uppercase">
-                                <span className="bg-white px-4 text-text-muted font-medium">Ou use um Link Mágico</span>
+                                <span className="bg-white px-4 text-text-muted font-medium">Ou com e-mail e palavra-passe</span>
                             </div>
                         </div>
 
-                        <form onSubmit={handleEmailLogin} className="flex flex-col gap-4">
+                        <div className="flex rounded-2xl bg-gray-100 p-1 text-xs font-bold">
+                            <button
+                                type="button"
+                                onClick={() => switchMode('login')}
+                                className={`flex-1 py-2.5 rounded-xl transition-colors ${mode === 'login' ? 'bg-white text-text-main shadow-sm' : 'text-gray-500'}`}
+                            >
+                                Entrar
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => switchMode('signup')}
+                                className={`flex-1 py-2.5 rounded-xl transition-colors ${mode === 'signup' ? 'bg-white text-text-main shadow-sm' : 'text-gray-500'}`}
+                            >
+                                Criar conta
+                            </button>
+                        </div>
+
+                        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
                             <Input
                                 type="email"
                                 placeholder="seu@email.com"
@@ -137,26 +194,45 @@ export default function LoginEmail() {
                                 icon={<Mail className="text-gray-400" size={20} />}
                             />
 
-                            <Input
-                                type="password"
-                                placeholder="Palavra-passe"
-                                value={password}
-                                onChange={(e) => setPassword(e.target.value)}
-                                className="h-14 text-lg"
-                                required
-                                icon={<Lock className="text-gray-400" size={20} />}
-                            />
+                            {mode !== 'reset' && (
+                                <Input
+                                    type="password"
+                                    placeholder={mode === 'signup' ? 'Crie uma palavra-passe (mín. 6)' : 'Palavra-passe'}
+                                    value={password}
+                                    onChange={(e) => setPassword(e.target.value)}
+                                    className="h-14 text-lg"
+                                    required
+                                    icon={<Lock className="text-gray-400" size={20} />}
+                                />
+                            )}
+
+                            {mode === 'login' && (
+                                <div className="flex justify-end -mt-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => switchMode('reset')}
+                                        className="text-xs font-semibold text-gray-500 hover:text-primary"
+                                    >
+                                        Esqueceu a palavra-passe?
+                                    </button>
+                                </div>
+                            )}
 
                             {message && (
-                                <div className={`p-4 rounded-xl text-sm font-medium ${message.type === 'success' ? 'bg-green-50 text-green-600' : 'bg-red-50 text-red-600'}`}>
+                                <div role="alert" className={`p-4 rounded-xl text-sm font-medium ${message.type === 'success' ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-600'}`}>
                                     {message.text}
                                 </div>
                             )}
 
-                            <Button type="submit" size="lg" className="h-14 group" disabled={!email || !password || isLoading}>
+                            <Button
+                                type="submit"
+                                size="lg"
+                                className="h-14 group"
+                                disabled={!email.trim() || (mode !== 'reset' && !password) || isLoading}
+                            >
                                 {isLoading ? <Loader2 className="animate-spin" size={20} /> : (
                                     <>
-                                        Entrar
+                                        {mode === 'signup' ? 'Criar Conta' : mode === 'reset' ? 'Enviar Link de Recuperação' : 'Entrar'}
                                         <ArrowRight className="ml-2 group-hover:translate-x-1 transition-transform" size={20} />
                                     </>
                                 )}
@@ -166,14 +242,16 @@ export default function LoginEmail() {
                         <button
                             type="button"
                             onClick={() => navigate('/')}
-                            className="mt-4 text-sm font-bold text-primary hover:underline"
+                            className="mt-2 text-sm font-bold text-primary hover:underline"
                         >
                             Voltar para Telefone
                         </button>
                     </div>
                 </div>
                 <p className="text-center text-xs text-text-muted mt-8">
-                    Ao continuar, concorda com os nossos <a href="#" className="underline">Termos de Serviço</a> e <a href="#" className="underline">Política de Privacidade</a>.
+                    Ao continuar, concorda com os nossos{' '}
+                    <Link to="/terms" className="underline hover:text-text-main">Termos de Serviço</Link> e{' '}
+                    <Link to="/terms" className="underline hover:text-text-main">Política de Privacidade</Link>.
                 </p>
             </div>
         </div>
