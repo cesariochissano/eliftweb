@@ -1,75 +1,32 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { MapContainer, TileLayer, Marker, useMap, Polyline } from 'react-leaflet';
-import 'leaflet/dist/leaflet.css';
-import L from 'leaflet';
+import * as maplibregl from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
 import { LocateFixed } from 'lucide-react';
-
-import icon from 'leaflet/dist/images/marker-icon.png';
-import iconShadow from 'leaflet/dist/images/marker-shadow.png';
 
 import VehicleMarker from './VehicleMarker';
 import type { VehicleServiceType } from './VehicleMarker';
+import {
+    buildDestinationPinElement,
+    buildEtaPillElement,
+    buildMapPickPinElement,
+    buildPickupPinElement,
+    buildUserPinElement,
+} from './map-icons';
+import {
+    buildRasterFallbackStyle,
+    findFirstSymbolLayerId,
+    getRoutePaintSpec,
+    isWebGLSupported,
+    loadEliftMapStyle,
+    type MapLibreLayerLike,
+    type RouteVisualMode,
+} from '../../services/map-style.service';
 import {
     computeNavigationProgress,
     fetchTurnByTurnRoute,
     type NavigationProgress,
     type TurnByTurnRoute,
 } from '../../services/navigation-routing.service';
-import { getMapTileConfig, markMapboxQuotaLimited } from '../../services/mapbox.service';
-
-// Tile provider resolved dynamically per Map component instance (Mapbox Streets optional + OSM fallback)
-
-const DefaultIcon = L.icon({
-    iconUrl: icon,
-    shadowUrl: iconShadow,
-    iconSize: [25, 41],
-    iconAnchor: [12, 41],
-});
-L.Marker.prototype.options.icon = DefaultIcon;
-
-const userIcon = L.divIcon({
-    className: 'bg-transparent',
-    html: `<div style="position:relative;width:24px;height:24px;display:flex;align-items:center;justify-content:center;">
-        <div style="width:18px;height:18px;border-radius:9999px;background:#10d772;border:3.5px solid #ffffff;box-shadow:0 3px 10px rgba(16,27,13,0.28);"></div>
-    </div>`,
-    iconSize: [24, 24],
-    iconAnchor: [12, 12],
-});
-
-const requestingRadarIcon = L.divIcon({
-    className: 'bg-transparent',
-    html: `<div style="position:relative;width:44px;height:44px;display:flex;align-items:center;justify-content:center;">
-        <div class="elift-radar-halo"></div>
-        <div class="elift-radar-halo" style="animation-delay:0.95s;"></div>
-        <div style="position:relative;z-index:2;width:20px;height:20px;border-radius:9999px;background:#10d772;border:4px solid #ffffff;box-shadow:0 4px 14px rgba(16,215,114,0.45);"></div>
-    </div>`,
-    iconSize: [44, 44],
-    iconAnchor: [22, 22],
-});
-
-const pickupPinIcon = L.divIcon({
-    className: 'bg-transparent',
-    html: `<div style="display:flex;flex-direction:column;align-items:center;">
-        <div style="width:24px;height:24px;border-radius:9999px;background:#101b0d;border:3px solid #ffffff;box-shadow:0 4px 12px rgba(16,27,13,0.3);display:flex;align-items:center;justify-content:center;">
-            <div style="width:9px;height:9px;border-radius:9999px;background:#10d772;"></div>
-        </div>
-        <div style="width:2.5px;height:8px;background:#101b0d;border-radius:9999px;margin-top:-1px;"></div>
-    </div>`,
-    iconSize: [24, 32],
-    iconAnchor: [12, 31],
-});
-
-const destinationPinIcon = L.divIcon({
-    className: 'bg-transparent',
-    html: `<div style="display:flex;flex-direction:column;align-items:center;">
-        <div style="width:24px;height:24px;border-radius:7px;background:#101b0d;border:3px solid #ffffff;box-shadow:0 4px 12px rgba(16,27,13,0.3);display:flex;align-items:center;justify-content:center;">
-            <div style="width:8px;height:8px;border-radius:2px;background:#ffffff;"></div>
-        </div>
-        <div style="width:2.5px;height:8px;background:#101b0d;border-radius:9999px;margin-top:-1px;"></div>
-    </div>`,
-    iconSize: [24, 32],
-    iconAnchor: [12, 31],
-});
 
 export interface MapDriverCoord {
     id: string;
@@ -100,233 +57,150 @@ interface MapProps {
     previewMode?: boolean;
 }
 
-type RouteVisualMode = 'trip' | 'offer' | 'pickup' | 'arrived';
-
 interface RouteData {
     key: string;
-    coords: [number, number][];
-    bounds: L.LatLngBounds;
+    coordsLngLat: [number, number][];
+    bounds: maplibregl.LngLatBounds;
     durationMinutes: number | null;
     turnByTurn?: TurnByTurnRoute;
 }
 
-function buildEtaPillIcon(minutes: number): L.DivIcon {
-    return L.divIcon({
-        className: 'bg-transparent',
-        html: `<div style="
-            background:#ffffff;
-            color:#101b0d;
-            border:1px solid rgba(16,27,13,0.12);
-            border-radius:9999px;
-            padding:4px 10px;
-            font-size:11px;
-            font-weight:800;
-            white-space:nowrap;
-            box-shadow:0 4px 14px rgba(16,27,13,0.16);
-            display:inline-flex;
-            align-items:center;
-            gap:5px;
-        ">
-            <span style="width:6px;height:6px;border-radius:9999px;background:#10d772;display:inline-block;"></span>
-            <span>${minutes} min</span>
-        </div>`,
-        iconSize: [72, 26],
-        iconAnchor: [36, 13],
-    });
+const DEFAULT_MAPUTO_CENTER: [number, number] = [32.5732, -25.9692]; // [lng, lat]
+const ROUTE_SOURCE_ID = 'elift-route-source';
+const ROUTE_SHADOW_LAYER_ID = 'elift-route-shadow';
+const ROUTE_CASING_LAYER_ID = 'elift-route-casing';
+const ROUTE_CORE_LAYER_ID = 'elift-route-core';
+const ROUTE_OFFER_LAYER_ID = 'elift-route-offer';
+
+const OFFER_DASH_SEQUENCE: number[][] = [
+    [0, 3, 2],
+    [0.5, 3, 1.5],
+    [1, 3, 1],
+    [1.5, 3, 0.5],
+    [2, 3, 0],
+    [0, 0.5, 2, 2.5],
+    [0, 1, 2, 2],
+    [0, 1.5, 2, 1.5],
+];
+
+function isValidCoordPair(loc?: { lat: number; lng: number } | null): loc is { lat: number; lng: number } {
+    return Boolean(
+        loc
+        && typeof loc.lat === 'number'
+        && typeof loc.lng === 'number'
+        && Number.isFinite(loc.lat)
+        && Number.isFinite(loc.lng)
+        && (loc.lat !== 0 || loc.lng !== 0)
+    );
 }
 
-function MapController({
-    routeStart,
-    routeEnd,
-    routeKey,
-    routeMode,
-    waypoints,
-    focusPoint,
-    driverLocation,
-    followDriver = false,
-    wantTurnByTurn = false,
-    onTurnByTurnProgress,
-    routeData,
-    tripStatus,
-    onMapClick,
-    onRouteLoaded,
-    currentBounds,
-    bottomPadding = 60,
-    recenterSignal,
-}: {
-    routeStart?: { lat: number; lng: number } | null;
-    routeEnd?: { lat: number; lng: number } | null;
-    routeKey: string | null;
-    routeMode: RouteVisualMode;
-    waypoints?: Array<{ lat: number; lng: number }>;
-    focusPoint?: { lat: number; lng: number } | null;
-    driverLocation?: { lat: number; lng: number } | null;
-    followDriver?: boolean;
-    wantTurnByTurn?: boolean;
-    onTurnByTurnProgress?: (progress: NavigationProgress | null) => void;
-    routeData: RouteData | null;
-    tripStatus?: string;
-    onMapClick?: (lat: number, lng: number) => void;
-    onRouteLoaded: (route: RouteData | null) => void;
-    currentBounds: L.LatLngBounds | null;
-    bottomPadding?: number;
-    recenterSignal: number;
-}) {
-    const map = useMap();
-    const lastCameraKeyRef = useRef<string>('');
-    const lastRerouteMsRef = useRef<number>(0);
-    const [rerouteNonce, setRerouteNonce] = useState(0);
+function buildLngLatBounds(coordsLngLat: [number, number][]): maplibregl.LngLatBounds {
+    const bounds = new maplibregl.LngLatBounds();
+    for (const coord of coordsLngLat) {
+        bounds.extend(coord);
+    }
+    return bounds;
+}
 
-    useEffect(() => {
-        if (!routeStart || !routeEnd || !routeKey) {
-            onTurnByTurnProgress?.(null);
-            if (tripStatus === 'ARRIVED' && focusPoint) {
-                const key = `arrived:${focusPoint.lat.toFixed(4)},${focusPoint.lng.toFixed(4)}`;
-                if (lastCameraKeyRef.current !== key) {
-                    lastCameraKeyRef.current = key;
-                    map.flyTo([focusPoint.lat, focusPoint.lng], 18, { animate: true, duration: 0.9 });
-                }
-                return;
-            }
-            if (focusPoint) {
-                const zoomTarget = tripStatus === 'REQUESTING' ? 15.5 : 16;
-                const key = `focus:${tripStatus || 'IDLE'}:${focusPoint.lat.toFixed(4)},${focusPoint.lng.toFixed(4)}`;
-                if (lastCameraKeyRef.current !== key) {
-                    lastCameraKeyRef.current = key;
-                    map.flyTo([focusPoint.lat, focusPoint.lng], zoomTarget, { animate: true, duration: 0.8 });
-                }
-            }
-            return;
-        }
+function ensureRouteLayers(map: maplibregl.Map): void {
+    const style = map.getStyle();
+    if (!style) return;
 
-        const controller = new AbortController();
-        const targetLabel = routeMode === 'pickup' ? 'recolha' : 'destino';
-        const fetchRoute = async () => {
-            try {
-                if (wantTurnByTurn) {
-                    const tbt = await fetchTurnByTurnRoute({
-                        start: routeStart,
-                        end: routeEnd,
-                        waypoints,
-                        targetLabel,
-                        signal: controller.signal,
-                    });
-                    const bounds = L.latLngBounds(tbt.coords);
-                    const durationMinutes = Math.max(1, Math.round(tbt.totalDurationSeconds / 60));
-                    onRouteLoaded({ key: routeKey, coords: tbt.coords, bounds, durationMinutes, turnByTurn: tbt });
-                    onTurnByTurnProgress?.(computeNavigationProgress(tbt, driverLocation || routeStart, targetLabel));
+    if (!map.getSource(ROUTE_SOURCE_ID)) {
+        map.addSource(ROUTE_SOURCE_ID, {
+            type: 'geojson',
+            lineMetrics: true,
+            data: {
+                type: 'FeatureCollection',
+                features: [],
+            },
+        });
+    }
 
-                    if (lastCameraKeyRef.current !== routeKey) {
-                        lastCameraKeyRef.current = routeKey;
-                        if (followDriver && driverLocation) {
-                            map.flyTo([driverLocation.lat, driverLocation.lng], 17, { animate: true, duration: 0.8 });
-                        } else {
-                            map.fitBounds(bounds, {
-                                paddingTopLeft: [48, 56],
-                                paddingBottomRight: [48, bottomPadding],
-                                animate: true,
-                                duration: 0.9,
-                            });
-                        }
-                    }
-                    return;
-                }
+    const beforeId = findFirstSymbolLayerId((style.layers || []) as MapLibreLayerLike[]);
+    const spec = getRoutePaintSpec('trip');
 
-                const response = await fetch(
-                    `https://router.project-osrm.org/route/v1/driving/${routeStart.lng},${routeStart.lat};${routeEnd.lng},${routeEnd.lat}?overview=full&geometries=geojson`,
-                    { signal: controller.signal }
-                );
-                const data = await response.json();
-                if (data.routes && data.routes[0]) {
-                    const coords = data.routes[0].geometry.coordinates.map((c: [number, number]) => [c[1], c[0]] as [number, number]);
-                    const rawSec = Number(data.routes[0].duration);
-                    const durationMinutes = Number.isFinite(rawSec) && rawSec > 0 ? Math.max(1, Math.round(rawSec / 60)) : null;
-                    const bounds = L.latLngBounds(coords);
-                    onRouteLoaded({ key: routeKey, coords, bounds, durationMinutes });
+    if (!map.getLayer(ROUTE_SHADOW_LAYER_ID)) {
+        map.addLayer(
+            {
+                id: ROUTE_SHADOW_LAYER_ID,
+                type: 'line',
+                source: ROUTE_SOURCE_ID,
+                layout: {
+                    'line-join': 'round',
+                    'line-cap': 'round',
+                    visibility: 'none',
+                },
+                paint: {
+                    'line-color': spec.shadowColor,
+                    'line-width': spec.shadowWidth,
+                    'line-blur': 2.5,
+                },
+            },
+            beforeId
+        );
+    }
 
-                    if (lastCameraKeyRef.current !== routeKey) {
-                        lastCameraKeyRef.current = routeKey;
-                        map.fitBounds(bounds, {
-                            paddingTopLeft: [48, 56],
-                            paddingBottomRight: [48, bottomPadding],
-                            animate: true,
-                            duration: 0.9,
-                        });
-                    }
-                }
-            } catch (error: unknown) {
-                if (!(error instanceof Error && error.name === 'AbortError')) {
-                    const fallbackCoords: [number, number][] = [
-                        [routeStart.lat, routeStart.lng],
-                        [routeEnd.lat, routeEnd.lng],
-                    ];
-                    const bounds = L.latLngBounds(fallbackCoords);
-                    onRouteLoaded({ key: routeKey, coords: fallbackCoords, bounds, durationMinutes: null });
-                }
-            }
-        };
+    if (!map.getLayer(ROUTE_CASING_LAYER_ID)) {
+        map.addLayer(
+            {
+                id: ROUTE_CASING_LAYER_ID,
+                type: 'line',
+                source: ROUTE_SOURCE_ID,
+                layout: {
+                    'line-join': 'round',
+                    'line-cap': 'round',
+                    visibility: 'none',
+                },
+                paint: {
+                    'line-color': spec.casingColor,
+                    'line-width': spec.casingWidth,
+                },
+            },
+            beforeId
+        );
+    }
 
-        void fetchRoute();
-        return () => controller.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [routeKey, wantTurnByTurn, rerouteNonce]);
+    if (!map.getLayer(ROUTE_CORE_LAYER_ID)) {
+        map.addLayer(
+            {
+                id: ROUTE_CORE_LAYER_ID,
+                type: 'line',
+                source: ROUTE_SOURCE_ID,
+                layout: {
+                    'line-join': 'round',
+                    'line-cap': 'round',
+                    visibility: 'none',
+                },
+                paint: {
+                    'line-width': spec.coreWidth,
+                    'line-gradient': spec.coreGradient as maplibregl.ExpressionSpecification,
+                },
+            },
+            beforeId
+        );
+    }
 
-    // Lightweight local step-progress update + off-route auto-recalculation when driver moves
-    useEffect(() => {
-        if (!wantTurnByTurn || !routeData?.turnByTurn || routeData.key !== routeKey || !driverLocation) return;
-        const targetLabel = routeMode === 'pickup' ? 'recolha' : 'destino';
-        const progress = computeNavigationProgress(routeData.turnByTurn, driverLocation, targetLabel);
-        onTurnByTurnProgress?.(progress);
-
-        if (followDriver) {
-            map.panTo([driverLocation.lat, driverLocation.lng], { animate: true, duration: 0.5 });
-        }
-
-        if (progress.isOffRoute && Date.now() - lastRerouteMsRef.current > 10_000) {
-            lastRerouteMsRef.current = Date.now();
-            setRerouteNonce((n) => n + 1);
-        }
-    }, [driverLocation, wantTurnByTurn, routeData, routeKey, routeMode, followDriver, map, onTurnByTurnProgress]);
-
-    useEffect(() => {
-        if (currentBounds && !followDriver) {
-            map.fitBounds(currentBounds, {
-                paddingTopLeft: [48, 56],
-                paddingBottomRight: [48, bottomPadding],
-                animate: true,
-                duration: 0.7,
-            });
-        }
-    }, [bottomPadding, currentBounds, followDriver, map]);
-
-    useEffect(() => {
-        if (recenterSignal === 0) return;
-        if (followDriver && driverLocation) {
-            map.flyTo([driverLocation.lat, driverLocation.lng], 17, { animate: true, duration: 0.6 });
-        } else if (currentBounds) {
-            map.fitBounds(currentBounds, {
-                paddingTopLeft: [48, 56],
-                paddingBottomRight: [48, bottomPadding],
-                animate: true,
-                duration: 0.6,
-            });
-        } else if (focusPoint) {
-            map.flyTo([focusPoint.lat, focusPoint.lng], 16, { animate: true, duration: 0.6 });
-        }
-    }, [recenterSignal, currentBounds, focusPoint, driverLocation, followDriver, bottomPadding, map]);
-
-    useEffect(() => {
-        if (!onMapClick) return;
-        const handleClick = (e: L.LeafletMouseEvent) => {
-            onMapClick(e.latlng.lat, e.latlng.lng);
-        };
-        map.on('click', handleClick);
-        return () => {
-            map.off('click', handleClick);
-        };
-    }, [map, onMapClick]);
-
-    return null;
+    if (!map.getLayer(ROUTE_OFFER_LAYER_ID)) {
+        map.addLayer(
+            {
+                id: ROUTE_OFFER_LAYER_ID,
+                type: 'line',
+                source: ROUTE_SOURCE_ID,
+                layout: {
+                    'line-join': 'round',
+                    'line-cap': 'round',
+                    visibility: 'none',
+                },
+                paint: {
+                    'line-color': '#10d772',
+                    'line-width': 4.5,
+                    'line-dasharray': [2, 2],
+                },
+            },
+            beforeId
+        );
+    }
 }
 
 export default function Map({
@@ -346,57 +220,80 @@ export default function Map({
     followDriver = false,
     onTurnByTurnProgress,
     tripStatus,
-    bottomPadding,
+    bottomPadding = 60,
     previewMode = false,
 }: MapProps) {
+    const containerRef = useRef<HTMLDivElement | null>(null);
+    const mapRef = useRef<maplibregl.Map | null>(null);
+    const [mapInstance, setMapInstance] = useState<maplibregl.Map | null>(null);
+    const [styleRevision, setStyleRevision] = useState(0);
+    const [webglUnavailable, setWebglUnavailable] = useState(false);
+
     const [routeData, setRouteData] = useState<RouteData | null>(null);
     const [recenterSignal, setRecenterSignal] = useState(0);
+    const [is3dEnabled, setIs3dEnabled] = useState(true);
+    const [rerouteNonce, setRerouteNonce] = useState(0);
+
+    const lastCameraKeyRef = useRef<string>('');
+    const lastRerouteMsRef = useRef<number>(0);
+    const fallbackAppliedRef = useRef<boolean>(false);
+    const tileErrorsRef = useRef<number>(0);
+
+    // Marker refs managed imperatively over MapLibre instance
+    const userMarkerRef = useRef<maplibregl.Marker | null>(null);
+    const pickupMarkerRef = useRef<maplibregl.Marker | null>(null);
+    const destMarkerRef = useRef<maplibregl.Marker | null>(null);
+    const pickMarkerRef = useRef<maplibregl.Marker | null>(null);
+    const etaMarkerRef = useRef<maplibregl.Marker | null>(null);
 
     const isRequesting = tripStatus === 'REQUESTING';
     const isAccepted = tripStatus === 'ACCEPTED';
     const isArrived = tripStatus === 'ARRIVED';
     const isTripInProgress = tripStatus === 'IN_PROGRESS';
 
-    const effectiveDriverPos: [number, number] | null =
-        driverLocation && Number.isFinite(driverLocation.lat) && Number.isFinite(driverLocation.lng)
-            ? [driverLocation.lat, driverLocation.lng]
-            : null;
+    const effectiveDriverPos: [number, number] | null = isValidCoordPair(driverLocation)
+        ? [driverLocation.lat, driverLocation.lng]
+        : null;
 
     const routeConfig = useMemo<{
         start: { lat: number; lng: number } | null;
         end: { lat: number; lng: number } | null;
         mode: RouteVisualMode;
     }>(() => {
-        if (isRequesting && offeredDriver && (pickupLocation || userLocation)) {
+        if (isRequesting && offeredDriver && (isValidCoordPair(pickupLocation) || isValidCoordPair(userLocation))) {
             return {
                 start: { lat: offeredDriver.lat, lng: offeredDriver.lng },
-                end: pickupLocation || userLocation || null,
+                end: (isValidCoordPair(pickupLocation) ? pickupLocation : userLocation) ?? null,
                 mode: 'offer',
             };
         }
         if (isRequesting) {
             return { start: null, end: null, mode: 'offer' };
         }
-        if (isAccepted && driverLocation && (pickupLocation || userLocation)) {
+        if (isAccepted && isValidCoordPair(driverLocation) && (isValidCoordPair(pickupLocation) || isValidCoordPair(userLocation))) {
             return {
                 start: driverLocation,
-                end: pickupLocation || userLocation || null,
+                end: (isValidCoordPair(pickupLocation) ? pickupLocation : userLocation) ?? null,
                 mode: 'pickup',
             };
         }
         if (isArrived) {
             return { start: null, end: null, mode: 'arrived' };
         }
-        if (isTripInProgress && destinationLocation) {
+        if (isTripInProgress && isValidCoordPair(destinationLocation)) {
             return {
-                start: driverLocation || pickupLocation || userLocation || null,
+                start: (isValidCoordPair(driverLocation)
+                    ? driverLocation
+                    : isValidCoordPair(pickupLocation)
+                        ? pickupLocation
+                        : userLocation) ?? null,
                 end: destinationLocation,
                 mode: 'trip',
             };
         }
-        if (destinationLocation && (pickupLocation || userLocation)) {
+        if (isValidCoordPair(destinationLocation) && (isValidCoordPair(pickupLocation) || isValidCoordPair(userLocation))) {
             return {
-                start: pickupLocation || userLocation || null,
+                start: (isValidCoordPair(pickupLocation) ? pickupLocation : userLocation) ?? null,
                 end: destinationLocation,
                 mode: 'trip',
             };
@@ -416,7 +313,6 @@ export default function Map({
 
     const activeRouteKey = useMemo(() => {
         if (!routeConfig.start || !routeConfig.end) return null;
-        // When following turn-by-turn, avoid invalidating routeKey on small GPS drift (rerouting handles >75m deviation).
         const startKey = onTurnByTurnProgress
             ? `${routeConfig.start.lat.toFixed(2)},${routeConfig.start.lng.toFixed(2)}`
             : `${routeConfig.start.lat.toFixed(4)},${routeConfig.start.lng.toFixed(4)}`;
@@ -426,32 +322,553 @@ export default function Map({
         return `${routeConfig.mode}:${startKey}->${routeConfig.end.lat.toFixed(4)},${routeConfig.end.lng.toFixed(4)}${stopsKey}`;
     }, [routeConfig.start, routeConfig.end, routeConfig.mode, onTurnByTurnProgress, waypoints]);
 
-    const displayedRoute = activeRouteKey && routeData?.key === activeRouteKey ? routeData.coords : [];
-    const currentBounds = activeRouteKey && routeData?.key === activeRouteKey ? routeData.bounds : null;
-    const focusPoint = pickingLocation || pickupLocation || userLocation || driverLocation || null;
+    const activeRoute = activeRouteKey && routeData?.key === activeRouteKey ? routeData : null;
+    const displayedCoordsLngLat = useMemo(
+        () => activeRoute?.coordsLngLat ?? [],
+        [activeRoute]
+    );
+    const currentBounds = activeRoute?.bounds ?? null;
+
+    const focusPoint = useMemo(() => {
+        if (isValidCoordPair(pickingLocation)) return pickingLocation;
+        if (isValidCoordPair(pickupLocation)) return pickupLocation;
+        if (isValidCoordPair(userLocation)) return userLocation;
+        if (isValidCoordPair(driverLocation)) return driverLocation;
+        return null;
+    }, [pickingLocation, pickupLocation, userLocation, driverLocation]);
 
     const routeEtaMinutes =
         routeConfig.mode === 'offer'
-            ? candidateEtaMinutes ?? (activeRouteKey && routeData?.key === activeRouteKey ? routeData.durationMinutes : null)
-            : tripEtaMinutes ?? (activeRouteKey && routeData?.key === activeRouteKey ? routeData.durationMinutes : null);
+            ? candidateEtaMinutes ?? activeRoute?.durationMinutes ?? null
+            : tripEtaMinutes ?? activeRoute?.durationMinutes ?? null;
 
-    const routeMidpoint: [number, number] | null =
-        displayedRoute.length >= 2 && routeEtaMinutes
-            ? displayedRoute[Math.floor(displayedRoute.length / 2)]
+    const routeMidpointLngLat: [number, number] | null =
+        displayedCoordsLngLat.length >= 2 && routeEtaMinutes
+            ? displayedCoordsLngLat[Math.floor(displayedCoordsLngLat.length / 2)]
             : null;
 
-    const midpointIcon = useMemo(
-        () => (routeEtaMinutes ? buildEtaPillIcon(routeEtaMinutes) : null),
-        [routeEtaMinutes]
-    );
+    // 1. Initialize MapLibre GL JS 3D Map instance
+    useEffect(() => {
+        const container = containerRef.current;
+        if (!container) return;
 
-    const [mapboxFallbackActive, setMapboxFallbackActive] = useState(false);
-    const mapboxErrorCountRef = useRef(0);
+        if (!isWebGLSupported()) {
+            setWebglUnavailable(true);
+            return;
+        }
 
-    const tileConfig = useMemo(
-        () => getMapTileConfig(mapboxFallbackActive ? { mapboxToken: '' } : undefined),
-        [mapboxFallbackActive]
-    );
+        let isMounted = true;
+        let map: maplibregl.Map | null = null;
+        let resizeObserver: ResizeObserver | null = null;
+
+        const init = async () => {
+            const style = await loadEliftMapStyle();
+            if (!isMounted || !containerRef.current) return;
+
+            const startCenter: [number, number] = isValidCoordPair(userLocation)
+                ? [userLocation.lng, userLocation.lat]
+                : isValidCoordPair(pickupLocation)
+                    ? [pickupLocation.lng, pickupLocation.lat]
+                    : DEFAULT_MAPUTO_CENTER;
+
+            try {
+                map = new maplibregl.Map({
+                    container: containerRef.current,
+                    style: style as unknown as maplibregl.StyleSpecification,
+                    center: startCenter,
+                    zoom: previewMode ? 15.8 : 16,
+                    pitch: previewMode ? 28 : 30,
+                    bearing: 0,
+                    interactive: !previewMode,
+                    attributionControl: previewMode ? false : { compact: true },
+                    canvasContextAttributes: { antialias: true },
+                });
+            } catch {
+                if (isMounted) setWebglUnavailable(true);
+                return;
+            }
+
+            mapRef.current = map;
+
+            const handleStyleReady = () => {
+                if (!map || !isMounted) return;
+                ensureRouteLayers(map);
+                setMapInstance(map);
+                setStyleRevision((r) => r + 1);
+            };
+
+            map.on('load', handleStyleReady);
+            map.on('style.load', handleStyleReady);
+
+            map.on('error', (event) => {
+                if (!map || !isMounted || fallbackAppliedRef.current) return;
+                const sourceId = (event as unknown as { sourceId?: string }).sourceId;
+                if (sourceId === ROUTE_SOURCE_ID) return;
+                tileErrorsRef.current += 1;
+                if (tileErrorsRef.current >= 4) {
+                    fallbackAppliedRef.current = true;
+                    map.setStyle(buildRasterFallbackStyle() as unknown as maplibregl.StyleSpecification);
+                }
+            });
+
+            if (typeof ResizeObserver !== 'undefined') {
+                resizeObserver = new ResizeObserver(() => {
+                    map?.resize();
+                });
+                resizeObserver.observe(container);
+            }
+        };
+
+        void init();
+
+        return () => {
+            isMounted = false;
+            resizeObserver?.disconnect();
+            userMarkerRef.current?.remove();
+            pickupMarkerRef.current?.remove();
+            destMarkerRef.current?.remove();
+            pickMarkerRef.current?.remove();
+            etaMarkerRef.current?.remove();
+            map?.remove();
+            mapRef.current = null;
+            setMapInstance(null);
+        };
+        // Only recreate WebGL canvas when previewMode toggles or component mounts
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [previewMode]);
+
+    // 2. Map Click Handler (for map-pick pin placement)
+    useEffect(() => {
+        if (!mapInstance || !onMapClick) return;
+        const handleClick = (e: maplibregl.MapMouseEvent) => {
+            onMapClick(e.lngLat.lat, e.lngLat.lng);
+        };
+        mapInstance.on('click', handleClick);
+        return () => {
+            mapInstance.off('click', handleClick);
+        };
+    }, [mapInstance, onMapClick]);
+
+    // 3. Fetch OSRM / Turn-by-Turn route geometry
+    useEffect(() => {
+        if (!routeConfig.start || !routeConfig.end || !activeRouteKey) {
+            onTurnByTurnProgress?.(null);
+            return;
+        }
+
+        const controller = new AbortController();
+        const start = routeConfig.start;
+        const end = routeConfig.end;
+        const targetLabel = routeConfig.mode === 'pickup' ? 'recolha' : 'destino';
+
+        const fetchRoute = async () => {
+            try {
+                if (onTurnByTurnProgress) {
+                    const tbt = await fetchTurnByTurnRoute({
+                        start,
+                        end,
+                        waypoints,
+                        targetLabel,
+                        signal: controller.signal,
+                    });
+                    const coordsLngLat = tbt.coords.map(([lat, lng]) => [lng, lat] as [number, number]);
+                    const bounds = buildLngLatBounds(coordsLngLat);
+                    const durationMinutes = Math.max(1, Math.round(tbt.totalDurationSeconds / 60));
+                    setRouteData({ key: activeRouteKey, coordsLngLat, bounds, durationMinutes, turnByTurn: tbt });
+                    onTurnByTurnProgress(computeNavigationProgress(tbt, driverLocation || start, targetLabel));
+                    return;
+                }
+
+                const response = await fetch(
+                    `https://router.project-osrm.org/route/v1/driving/${start.lng},${start.lat};${end.lng},${end.lat}?overview=full&geometries=geojson`,
+                    { signal: controller.signal }
+                );
+                const data = await response.json();
+                if (data.routes && data.routes[0]) {
+                    const coordsLngLat = data.routes[0].geometry.coordinates as [number, number][];
+                    const rawSec = Number(data.routes[0].duration);
+                    const durationMinutes = Number.isFinite(rawSec) && rawSec > 0 ? Math.max(1, Math.round(rawSec / 60)) : null;
+                    const bounds = buildLngLatBounds(coordsLngLat);
+                    setRouteData({ key: activeRouteKey, coordsLngLat, bounds, durationMinutes });
+                }
+            } catch (error: unknown) {
+                if (!(error instanceof Error && error.name === 'AbortError')) {
+                    const fallbackLngLat: [number, number][] = [
+                        [start.lng, start.lat],
+                        [end.lng, end.lat],
+                    ];
+                    const bounds = buildLngLatBounds(fallbackLngLat);
+                    setRouteData({ key: activeRouteKey, coordsLngLat: fallbackLngLat, bounds, durationMinutes: null });
+                }
+            }
+        };
+
+        void fetchRoute();
+        return () => controller.abort();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeRouteKey, Boolean(onTurnByTurnProgress), rerouteNonce]);
+
+    // 4. Sync Route GeoJSON and eLift Green Styling on MapLibre
+    useEffect(() => {
+        if (!mapInstance) return;
+        ensureRouteLayers(mapInstance);
+
+        const source = mapInstance.getSource(ROUTE_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+        if (!source) return;
+
+        if (displayedCoordsLngLat.length < 2) {
+            source.setData({ type: 'FeatureCollection', features: [] });
+            for (const layerId of [ROUTE_SHADOW_LAYER_ID, ROUTE_CASING_LAYER_ID, ROUTE_CORE_LAYER_ID, ROUTE_OFFER_LAYER_ID]) {
+                if (mapInstance.getLayer(layerId)) {
+                    mapInstance.setLayoutProperty(layerId, 'visibility', 'none');
+                }
+            }
+            return;
+        }
+
+        source.setData({
+            type: 'FeatureCollection',
+            features: [
+                {
+                    type: 'Feature',
+                    properties: {},
+                    geometry: {
+                        type: 'LineString',
+                        coordinates: displayedCoordsLngLat,
+                    },
+                },
+            ],
+        });
+
+        const spec = getRoutePaintSpec(routeConfig.mode);
+        const isOffer = routeConfig.mode === 'offer';
+
+        if (mapInstance.getLayer(ROUTE_SHADOW_LAYER_ID)) {
+            mapInstance.setPaintProperty(ROUTE_SHADOW_LAYER_ID, 'line-color', spec.shadowColor);
+            mapInstance.setPaintProperty(ROUTE_SHADOW_LAYER_ID, 'line-width', spec.shadowWidth);
+            mapInstance.setLayoutProperty(ROUTE_SHADOW_LAYER_ID, 'visibility', 'visible');
+        }
+        if (mapInstance.getLayer(ROUTE_CASING_LAYER_ID)) {
+            mapInstance.setPaintProperty(ROUTE_CASING_LAYER_ID, 'line-color', spec.casingColor);
+            mapInstance.setPaintProperty(ROUTE_CASING_LAYER_ID, 'line-width', spec.casingWidth);
+            mapInstance.setLayoutProperty(ROUTE_CASING_LAYER_ID, 'visibility', isOffer ? 'none' : 'visible');
+        }
+        if (mapInstance.getLayer(ROUTE_CORE_LAYER_ID)) {
+            mapInstance.setPaintProperty(ROUTE_CORE_LAYER_ID, 'line-width', spec.coreWidth);
+            mapInstance.setPaintProperty(
+                ROUTE_CORE_LAYER_ID,
+                'line-gradient',
+                spec.coreGradient as maplibregl.ExpressionSpecification
+            );
+            mapInstance.setLayoutProperty(ROUTE_CORE_LAYER_ID, 'visibility', isOffer ? 'none' : 'visible');
+        }
+        if (mapInstance.getLayer(ROUTE_OFFER_LAYER_ID)) {
+            mapInstance.setLayoutProperty(ROUTE_OFFER_LAYER_ID, 'visibility', isOffer ? 'visible' : 'none');
+        }
+    }, [mapInstance, styleRevision, displayedCoordsLngLat, routeConfig.mode]);
+
+    // Animated dash flow on 'offer' candidate route
+    useEffect(() => {
+        if (!mapInstance || routeConfig.mode !== 'offer' || displayedCoordsLngLat.length < 2) return;
+        let stepIdx = 0;
+        const timerId = window.setInterval(() => {
+            if (!mapInstance.getLayer(ROUTE_OFFER_LAYER_ID)) return;
+            stepIdx = (stepIdx + 1) % OFFER_DASH_SEQUENCE.length;
+            mapInstance.setPaintProperty(ROUTE_OFFER_LAYER_ID, 'line-dasharray', OFFER_DASH_SEQUENCE[stepIdx]);
+        }, 120);
+        return () => window.clearInterval(timerId);
+    }, [mapInstance, routeConfig.mode, displayedCoordsLngLat.length]);
+
+    // 5. Turn-by-Turn progress + 3D driver-follow camera + off-route recalculation
+    useEffect(() => {
+        if (!onTurnByTurnProgress || !activeRoute?.turnByTurn || !isValidCoordPair(driverLocation)) return;
+        const targetLabel = routeConfig.mode === 'pickup' ? 'recolha' : 'destino';
+        const progress = computeNavigationProgress(activeRoute.turnByTurn, driverLocation, targetLabel);
+        onTurnByTurnProgress(progress);
+
+        if (mapInstance && followDriver) {
+            mapInstance.easeTo({
+                center: [driverLocation.lng, driverLocation.lat],
+                zoom: 17.3,
+                pitch: is3dEnabled ? 54 : 0,
+                bearing: driverBearing,
+                duration: 600,
+                essential: true,
+            });
+        }
+
+        if (progress.isOffRoute && Date.now() - lastRerouteMsRef.current > 10_000) {
+            lastRerouteMsRef.current = Date.now();
+            setRerouteNonce((n) => n + 1);
+        }
+    }, [
+        mapInstance,
+        driverLocation,
+        driverBearing,
+        activeRoute,
+        routeConfig.mode,
+        followDriver,
+        is3dEnabled,
+        onTurnByTurnProgress,
+    ]);
+
+    // 6. Smart 3D Camera Framing (Home passenger centering + Route bounds + 2D/3D pitch)
+    useEffect(() => {
+        if (!mapInstance) return;
+
+        if (currentBounds && activeRouteKey) {
+            if (followDriver && isValidCoordPair(driverLocation)) {
+                const key = `nav:${activeRouteKey}:${is3dEnabled}`;
+                if (lastCameraKeyRef.current !== key) {
+                    lastCameraKeyRef.current = key;
+                    mapInstance.easeTo({
+                        center: [driverLocation.lng, driverLocation.lat],
+                        zoom: 17.3,
+                        pitch: is3dEnabled ? 54 : 0,
+                        bearing: driverBearing,
+                        duration: 750,
+                    });
+                }
+                return;
+            }
+
+            mapInstance.fitBounds(currentBounds, {
+                padding: { top: 68, right: 44, bottom: Math.max(60, bottomPadding), left: 44 },
+                pitch: is3dEnabled ? 30 : 0,
+                bearing: 0,
+                maxZoom: 16.8,
+                duration: 750,
+            });
+            lastCameraKeyRef.current = `bounds:${activeRouteKey}`;
+            return;
+        }
+
+        if (focusPoint) {
+            const zoomTarget = previewMode ? 15.8 : isRequesting ? 15.5 : isArrived ? 17.6 : 16.2;
+            const pitchTarget = is3dEnabled ? 28 : 0;
+            const key = `focus:${previewMode ? 'home' : tripStatus || 'IDLE'}:${focusPoint.lat.toFixed(4)},${focusPoint.lng.toFixed(4)}:${is3dEnabled}`;
+            if (lastCameraKeyRef.current !== key) {
+                const isFirstHomeSnap = previewMode && lastCameraKeyRef.current === '';
+                lastCameraKeyRef.current = key;
+                if (isFirstHomeSnap) {
+                    mapInstance.jumpTo({
+                        center: [focusPoint.lng, focusPoint.lat],
+                        zoom: zoomTarget,
+                        pitch: pitchTarget,
+                        bearing: 0,
+                    });
+                } else {
+                    mapInstance.easeTo({
+                        center: [focusPoint.lng, focusPoint.lat],
+                        zoom: zoomTarget,
+                        pitch: pitchTarget,
+                        bearing: 0,
+                        duration: 750,
+                    });
+                }
+            }
+        }
+    }, [
+        mapInstance,
+        styleRevision,
+        currentBounds,
+        activeRouteKey,
+        focusPoint,
+        bottomPadding,
+        previewMode,
+        tripStatus,
+        isRequesting,
+        isArrived,
+        followDriver,
+        driverLocation,
+        driverBearing,
+        is3dEnabled,
+    ]);
+
+    // Sync pitch instantly when toggling 3D/2D button manually
+    useEffect(() => {
+        if (!mapInstance || previewMode) return;
+        const targetPitch = is3dEnabled ? (followDriver ? 54 : 30) : 0;
+        mapInstance.easeTo({
+            pitch: targetPitch,
+            bearing: is3dEnabled && followDriver ? driverBearing : 0,
+            duration: 450,
+        });
+        // Triggered intentionally only when user toggles 3D/2D
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [is3dEnabled]);
+
+    // Recenter button effect
+    useEffect(() => {
+        if (!mapInstance || recenterSignal === 0) return;
+        if (followDriver && isValidCoordPair(driverLocation)) {
+            mapInstance.easeTo({
+                center: [driverLocation.lng, driverLocation.lat],
+                zoom: 17.3,
+                pitch: is3dEnabled ? 54 : 0,
+                bearing: driverBearing,
+                duration: 600,
+            });
+        } else if (currentBounds) {
+            mapInstance.fitBounds(currentBounds, {
+                padding: { top: 68, right: 44, bottom: Math.max(60, bottomPadding), left: 44 },
+                pitch: is3dEnabled ? 30 : 0,
+                bearing: 0,
+                maxZoom: 16.8,
+                duration: 600,
+            });
+        } else if (focusPoint) {
+            mapInstance.easeTo({
+                center: [focusPoint.lng, focusPoint.lat],
+                zoom: 16.2,
+                pitch: is3dEnabled ? 28 : 0,
+                bearing: 0,
+                duration: 600,
+            });
+        }
+    }, [
+        mapInstance,
+        recenterSignal,
+        currentBounds,
+        focusPoint,
+        driverLocation,
+        driverBearing,
+        followDriver,
+        bottomPadding,
+        is3dEnabled,
+    ]);
+
+    // 7. User Position / Radar Halo Marker (Always clear on Home + Search + Requesting)
+    useEffect(() => {
+        userMarkerRef.current?.remove();
+        userMarkerRef.current = null;
+        if (!mapInstance) return;
+
+        const targetCoord = isRequesting
+            ? (isValidCoordPair(pickupLocation) ? pickupLocation : userLocation)
+            : userLocation;
+
+        if (!isValidCoordPair(targetCoord)) return;
+
+        const el = buildUserPinElement({ isRequesting });
+        el.style.zIndex = '4';
+        userMarkerRef.current = new maplibregl.Marker({
+            element: el,
+            anchor: 'center',
+            rotationAlignment: 'viewport',
+            pitchAlignment: 'viewport',
+        })
+            .setLngLat([targetCoord.lng, targetCoord.lat])
+            .addTo(mapInstance);
+
+        return () => {
+            userMarkerRef.current?.remove();
+            userMarkerRef.current = null;
+        };
+    }, [mapInstance, isRequesting, pickupLocation, userLocation]);
+
+    // 8. Pickup Pin (non-square Halo Target)
+    useEffect(() => {
+        pickupMarkerRef.current?.remove();
+        pickupMarkerRef.current = null;
+        if (!mapInstance || !isValidCoordPair(pickupLocation) || isTripInProgress || isRequesting) return;
+
+        const el = buildPickupPinElement(isAccepted ? 'Recolha' : undefined);
+        el.style.zIndex = '4';
+        pickupMarkerRef.current = new maplibregl.Marker({
+            element: el,
+            anchor: 'bottom',
+            offset: [0, 3],
+            rotationAlignment: 'viewport',
+            pitchAlignment: 'viewport',
+        })
+            .setLngLat([pickupLocation.lng, pickupLocation.lat])
+            .addTo(mapInstance);
+
+        return () => {
+            pickupMarkerRef.current?.remove();
+            pickupMarkerRef.current = null;
+        };
+    }, [mapInstance, pickupLocation, isTripInProgress, isRequesting, isAccepted]);
+
+    // 9. Destination Pin (Teardrop Flag Pin, zero squares)
+    useEffect(() => {
+        destMarkerRef.current?.remove();
+        destMarkerRef.current = null;
+        if (!mapInstance || !isValidCoordPair(destinationLocation) || isRequesting) return;
+
+        const el = buildDestinationPinElement();
+        el.style.zIndex = '4';
+        destMarkerRef.current = new maplibregl.Marker({
+            element: el,
+            anchor: 'bottom',
+            offset: [0, 4],
+            rotationAlignment: 'viewport',
+            pitchAlignment: 'viewport',
+        })
+            .setLngLat([destinationLocation.lng, destinationLocation.lat])
+            .addTo(mapInstance);
+
+        return () => {
+            destMarkerRef.current?.remove();
+            destMarkerRef.current = null;
+        };
+    }, [mapInstance, destinationLocation, isRequesting]);
+
+    // 10. Map Pick Pin
+    useEffect(() => {
+        pickMarkerRef.current?.remove();
+        pickMarkerRef.current = null;
+        if (!mapInstance || !isValidCoordPair(pickingLocation)) return;
+
+        const el = buildMapPickPinElement();
+        el.style.zIndex = '6';
+        pickMarkerRef.current = new maplibregl.Marker({
+            element: el,
+            anchor: 'bottom',
+            offset: [0, 4],
+            rotationAlignment: 'viewport',
+            pitchAlignment: 'viewport',
+        })
+            .setLngLat([pickingLocation.lng, pickingLocation.lat])
+            .addTo(mapInstance);
+
+        return () => {
+            pickMarkerRef.current?.remove();
+            pickMarkerRef.current = null;
+        };
+    }, [mapInstance, pickingLocation]);
+
+    // 11. Route Midpoint ETA Pill
+    useEffect(() => {
+        etaMarkerRef.current?.remove();
+        etaMarkerRef.current = null;
+        if (
+            !mapInstance
+            || !routeMidpointLngLat
+            || !routeEtaMinutes
+            || routeConfig.mode === 'offer'
+            || routeConfig.mode === 'pickup'
+        ) {
+            return;
+        }
+
+        const el = buildEtaPillElement(routeEtaMinutes);
+        el.style.zIndex = '5';
+        etaMarkerRef.current = new maplibregl.Marker({
+            element: el,
+            anchor: 'center',
+            rotationAlignment: 'viewport',
+            pitchAlignment: 'viewport',
+        })
+            .setLngLat(routeMidpointLngLat)
+            .addTo(mapInstance);
+
+        return () => {
+            etaMarkerRef.current?.remove();
+            etaMarkerRef.current = null;
+        };
+    }, [mapInstance, routeMidpointLngLat, routeEtaMinutes, routeConfig.mode]);
 
     const showIdleSurroundingVehicles = !isAccepted && !isArrived && !isTripInProgress;
     const idleDriversFiltered = (otherDrivers ?? []).filter(
@@ -461,163 +878,88 @@ export default function Map({
             && d.id !== offeredDriver?.id
     );
 
+    if (webglUnavailable) {
+        return (
+            <div className="w-full h-full flex items-center justify-center bg-[#f4f6f3] text-center p-6">
+                <div className="max-w-xs space-y-2">
+                    <p className="text-sm font-extrabold text-[#101b0d]">Mapa WebGL indisponível</p>
+                    <p className="text-xs text-gray-500">
+                        Active a aceleração de hardware no navegador para visualizar o mapa 3D do eLift.
+                    </p>
+                </div>
+            </div>
+        );
+    }
+
     return (
-        <div className={`w-full h-full relative z-0 ${tileConfig.isCustomTiles ? 'elift-map-custom' : 'elift-map-osm'}`}>
-            <MapContainer
-                center={userLocation ? [userLocation.lat, userLocation.lng] : [-25.9692, 32.5732]}
-                zoom={previewMode ? 15 : 16}
-                style={{ height: '100%', width: '100%' }}
-                zoomControl={false}
-                scrollWheelZoom={!previewMode}
-                dragging={!previewMode}
-                doubleClickZoom={!previewMode}
-                touchZoom={!previewMode}
-                attributionControl={!previewMode}
-                className="z-0"
-            >
-                <TileLayer
-                    key={tileConfig.url}
-                    url={tileConfig.url}
-                    attribution={tileConfig.attribution}
-                    eventHandlers={{
-                        tileerror: () => {
-                            if (!tileConfig.isMapbox || mapboxFallbackActive) return;
-                            mapboxErrorCountRef.current += 1;
-                            if (mapboxErrorCountRef.current >= 3) {
-                                markMapboxQuotaLimited();
-                                setMapboxFallbackActive(true);
-                            }
-                        },
-                    }}
+        <div className="w-full h-full relative z-0 bg-[#f4f6f3]">
+            <div ref={containerRef} className="w-full h-full" />
+
+            {/* Candidate Driver in REQUESTING */}
+            {isRequesting && offeredDriver && Number.isFinite(offeredDriver.lat) && Number.isFinite(offeredDriver.lng) && (
+                <VehicleMarker
+                    key={`offered-${offeredDriver.id}`}
+                    map={mapInstance}
+                    position={[offeredDriver.lat, offeredDriver.lng]}
+                    bearing={offeredDriver.bearing ?? 0}
+                    type={offeredDriver.serviceType ?? driverServiceType}
+                    visualState="candidate"
+                    showThinkingDots
+                    etaText={routeEtaMinutes ? `${routeEtaMinutes} min` : null}
                 />
+            )}
 
-                <MapController
-                    routeStart={routeConfig.start}
-                    routeEnd={routeConfig.end}
-                    routeKey={activeRouteKey}
-                    routeMode={routeConfig.mode}
-                    waypoints={waypoints}
-                    focusPoint={focusPoint}
-                    driverLocation={driverLocation}
-                    followDriver={followDriver}
-                    wantTurnByTurn={Boolean(onTurnByTurnProgress)}
-                    onTurnByTurnProgress={onTurnByTurnProgress}
-                    routeData={routeData}
-                    tripStatus={tripStatus}
-                    onMapClick={onMapClick}
-                    onRouteLoaded={setRouteData}
-                    currentBounds={currentBounds}
-                    bottomPadding={bottomPadding}
-                    recenterSignal={recenterSignal}
+            {/* Assigned / Driver Navigation Cursor or Active Vehicle */}
+            {effectiveDriverPos && (
+                <VehicleMarker
+                    map={mapInstance}
+                    position={effectiveDriverPos}
+                    bearing={driverBearing}
+                    type={driverServiceType}
+                    visualState="active"
+                    isNavigationCursor={followDriver}
+                    etaText={isAccepted && tripEtaMinutes ? `${tripEtaMinutes} min` : null}
                 />
+            )}
 
-                {/* Route Styling by State */}
-                {displayedRoute.length > 0 && routeConfig.mode === 'offer' && (
-                    <Polyline
-                        positions={displayedRoute}
-                        color="#10d772"
-                        weight={4.5}
-                        opacity={0.95}
-                        dashArray="9 9"
-                        className="elift-route-offer"
-                    />
-                )}
+            {/* Surrounding Idle Drivers (Pearl White Top-Down Sprites) */}
+            {showIdleSurroundingVehicles && idleDriversFiltered.map((driver) => (
+                <VehicleMarker
+                    key={driver.id}
+                    map={mapInstance}
+                    position={[driver.lat, driver.lng]}
+                    bearing={driver.bearing ?? 0}
+                    type={driver.serviceType ?? 'drive'}
+                    visualState="idle"
+                />
+            ))}
 
-                {displayedRoute.length > 0 && routeConfig.mode === 'pickup' && (
-                    <>
-                        <Polyline positions={displayedRoute} color="#101b0d" weight={8} opacity={0.18} />
-                        <Polyline positions={displayedRoute} color="#10d772" weight={5} opacity={0.95} />
-                    </>
-                )}
-
-                {displayedRoute.length > 0 && routeConfig.mode === 'trip' && (
-                    <>
-                        <Polyline positions={displayedRoute} color="#10d772" weight={9} opacity={0.22} />
-                        <Polyline positions={displayedRoute} color="#101b0d" weight={4.5} opacity={0.92} />
-                    </>
-                )}
-
-                {/* Route Midpoint ETA Floating Pill (Screen 2 / In Progress) */}
-                {routeMidpoint && midpointIcon && routeConfig.mode !== 'offer' && routeConfig.mode !== 'pickup' && (
-                    <Marker position={routeMidpoint} icon={midpointIcon} interactive={false} zIndexOffset={300} />
-                )}
-
-                {/* Passenger Live Dot / Radar Halo */}
-                {isRequesting && (pickupLocation || userLocation) ? (
-                    <Marker
-                        position={[
-                            (pickupLocation || userLocation)!.lat,
-                            (pickupLocation || userLocation)!.lng,
-                        ]}
-                        icon={requestingRadarIcon}
-                        zIndexOffset={180}
-                    />
-                ) : userLocation ? (
-                    <Marker position={[userLocation.lat, userLocation.lng]} icon={userIcon} zIndexOffset={160} />
-                ) : null}
-
-                {/* Geometric Pickup Pin */}
-                {pickupLocation && pickupLocation.lat && pickupLocation.lng && !isTripInProgress && !isRequesting && (
-                    <Marker position={[pickupLocation.lat, pickupLocation.lng]} icon={pickupPinIcon} zIndexOffset={190} />
-                )}
-
-                {/* Geometric Destination Pin */}
-                {destinationLocation && destinationLocation.lat && destinationLocation.lng && !isRequesting && (
-                    <Marker position={[destinationLocation.lat, destinationLocation.lng]} icon={destinationPinIcon} zIndexOffset={195} />
-                )}
-
-                {/* Map Picker Active Pin */}
-                {pickingLocation && Number.isFinite(pickingLocation.lat) && Number.isFinite(pickingLocation.lng) && (
-                    <Marker position={[pickingLocation.lat, pickingLocation.lng]} icon={pickupPinIcon} zIndexOffset={220} />
-                )}
-
-                {/* Candidate Driver in REQUESTING (eLift Green + • • • pill) */}
-                {isRequesting && offeredDriver && Number.isFinite(offeredDriver.lat) && Number.isFinite(offeredDriver.lng) && (
-                    <VehicleMarker
-                        key={`offered-${offeredDriver.id}`}
-                        position={[offeredDriver.lat, offeredDriver.lng]}
-                        bearing={offeredDriver.bearing ?? 0}
-                        type={offeredDriver.serviceType ?? driverServiceType}
-                        visualState="candidate"
-                        showThinkingDots
-                        etaText={routeEtaMinutes ? `${routeEtaMinutes} min` : null}
-                    />
-                )}
-
-                {/* Assigned Driver during ACCEPTED / ARRIVED / IN_PROGRESS (eLift Green) */}
-                {effectiveDriverPos && (
-                    <VehicleMarker
-                        position={effectiveDriverPos}
-                        bearing={driverBearing}
-                        type={driverServiceType}
-                        visualState="active"
-                        etaText={isAccepted && tripEtaMinutes ? `${tripEtaMinutes} min` : null}
-                    />
-                )}
-
-                {/* Surrounding Idle Drivers (Pearl White) */}
-                {showIdleSurroundingVehicles && idleDriversFiltered.map((driver) => (
-                    <VehicleMarker
-                        key={driver.id}
-                        position={[driver.lat, driver.lng]}
-                        bearing={driver.bearing ?? 0}
-                        type={driver.serviceType ?? 'drive'}
-                        visualState="idle"
-                    />
-                ))}
-            </MapContainer>
-
-            {/* Minimal White Circular GPS Recenter Button (replaces Leaflet blue +/- controls) */}
+            {/* Minimal Floating Map Controls */}
             {!previewMode && (
-                <button
-                    type="button"
-                    onClick={() => setRecenterSignal((n) => n + 1)}
-                    aria-label="Centrar mapa na localização"
-                    title="Centrar GPS"
-                    className="absolute top-[68px] right-3 z-[410] w-10 h-10 rounded-full bg-white/95 backdrop-blur-sm border border-gray-200/80 shadow-md flex items-center justify-center text-[#101b0d] hover:border-[#10d772] active:scale-95 transition-all"
-                >
-                    <LocateFixed size={18} />
-                </button>
+                <div className="absolute top-[68px] right-3 z-[410] flex flex-col gap-2">
+                    <button
+                        type="button"
+                        onClick={() => setRecenterSignal((n) => n + 1)}
+                        aria-label="Centrar mapa na localização"
+                        title="Centrar GPS"
+                        className="w-10 h-10 rounded-full bg-white/95 backdrop-blur-sm border border-gray-200/80 shadow-md flex items-center justify-center text-[#101b0d] hover:border-[#10d772] active:scale-95 transition-all"
+                    >
+                        <LocateFixed size={18} />
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setIs3dEnabled((v) => !v)}
+                        aria-label={is3dEnabled ? 'Alternar para vista 2D' : 'Alternar para vista 3D'}
+                        title={is3dEnabled ? 'Vista 2D' : 'Vista 3D'}
+                        className={`w-10 h-10 rounded-full backdrop-blur-sm border shadow-md flex items-center justify-center text-[11px] font-black tracking-tight active:scale-95 transition-all ${
+                            is3dEnabled
+                                ? 'bg-[#101b0d] text-[#10d772] border-[#101b0d]'
+                                : 'bg-white/95 text-[#101b0d] border-gray-200/80 hover:border-[#10d772]'
+                        }`}
+                    >
+                        {is3dEnabled ? '3D' : '2D'}
+                    </button>
+                </div>
             )}
         </div>
     );

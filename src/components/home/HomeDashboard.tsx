@@ -323,10 +323,16 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                                     />
                                 </MapErrorBoundary>
 
-                                {/* Non-blocking pill: Está aqui */}
-                                <div className="pointer-events-none absolute top-3 left-3 z-[400] inline-flex items-center gap-1.5 bg-white/95 backdrop-blur-sm px-2.5 py-1 rounded-full shadow-sm border border-gray-200/70">
-                                    <span className="w-2 h-2 rounded-full bg-[#10d772]" />
-                                    <span className="text-[11px] font-bold text-[#101b0d]">Está aqui</span>
+                                {/* Non-blocking pill: Está aqui + posição actual */}
+                                <div className="pointer-events-none absolute top-3 left-3 z-[400] max-w-[72%] inline-flex items-center gap-1.5 bg-white/95 backdrop-blur-sm px-2.5 py-1 rounded-full shadow-sm border border-gray-200/70">
+                                    <span className={`w-2 h-2 rounded-full shrink-0 ${userCoords ? 'bg-[#10d772]' : 'bg-amber-400 animate-pulse'}`} />
+                                    <span className="text-[11px] font-bold text-[#101b0d] truncate">
+                                        {userCoords
+                                            ? `Está aqui${shortLocationLabel && shortLocationLabel !== 'Maputo' ? ` · ${shortLocationLabel}` : ''}`
+                                            : geolocationError
+                                                ? 'Active o GPS'
+                                                : 'A localizar...'}
+                                    </span>
                                 </div>
 
                                 {/* Interactive overlay trigger to pick on map */}
