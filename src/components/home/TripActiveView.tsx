@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
     Car,
     CheckCircle2,
@@ -29,6 +29,7 @@ interface TripActiveViewProps {
     offeredDriverName?: string | null;
     noDriversExhausted?: boolean;
     onRetryDispatch?: () => void;
+    onRequestSheetExpand?: (expanded: boolean) => void;
 }
 
 interface AssignmentVehicleJoin {
@@ -66,6 +67,7 @@ export function TripActiveView({
     offeredDriverName = null,
     noDriversExhausted = false,
     onRetryDispatch,
+    onRequestSheetExpand,
 }: TripActiveViewProps) {
     const navigate = useNavigate();
     const {
@@ -81,6 +83,7 @@ export function TripActiveView({
 
     const [showCancelOptions, setShowCancelOptions] = useState(false);
     const [cancelError, setCancelError] = useState<string | null>(null);
+    const cancelSectionRef = useRef<HTMLDivElement | null>(null);
     const [driverProfile, setDriverProfile] = useState<{
         driverId: string;
         name: string;
@@ -145,6 +148,20 @@ export function TripActiveView({
         ? driverProfile
         : null;
 
+    useEffect(() => {
+        if (!showCancelOptions && !cancelError) return;
+        const scrollTimer = window.setTimeout(() => {
+            cancelSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }, 180);
+        return () => window.clearTimeout(scrollTimer);
+    }, [showCancelOptions, cancelError]);
+
+    const toggleCancelOptions = () => {
+        const next = !showCancelOptions;
+        setShowCancelOptions(next);
+        onRequestSheetExpand?.(next);
+    };
+
     const handleShareTrip = async () => {
         if (!tripDetails) return;
         const shareData = {
@@ -172,11 +189,14 @@ export function TripActiveView({
             const cancelled = await cancelTrip(tripDetails.id, reason);
             if (!cancelled) {
                 setCancelError('Não foi possível cancelar a viagem. Verifique a ligação e tente novamente.');
+                onRequestSheetExpand?.(true);
                 return;
             }
+            onRequestSheetExpand?.(false);
             if (useTripStore.getState().status === 'IDLE') onTripEnded();
         } catch {
             setCancelError('Não foi possível cancelar a viagem. Verifique a ligação e tente novamente.');
+            onRequestSheetExpand?.(true);
         }
     };
 
@@ -549,10 +569,18 @@ export function TripActiveView({
 
             {/* CANCEL OPTIONS PICKER */}
             {showCancelOptions && (
-                <div className="mb-3 bg-red-50/70 border border-red-100 rounded-2xl p-3 space-y-2">
+                <div ref={cancelSectionRef} className="mb-3 bg-red-50/70 border border-red-100 rounded-2xl p-3 space-y-2">
                     <div className="flex items-center justify-between">
                         <p className="text-xs font-bold text-red-700">Motivo do cancelamento:</p>
-                        <button type="button" onClick={() => setShowCancelOptions(false)} className="text-gray-400 hover:text-gray-700">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setShowCancelOptions(false);
+                                onRequestSheetExpand?.(false);
+                            }}
+                            aria-label="Fechar motivos de cancelamento"
+                            className="text-gray-400 hover:text-gray-700"
+                        >
                             <X size={16} />
                         </button>
                     </div>
@@ -599,7 +627,7 @@ export function TripActiveView({
                 <button
                     type="button"
                     disabled={isActionLoading}
-                    onClick={() => setShowCancelOptions(!showCancelOptions)}
+                    onClick={toggleCancelOptions}
                     className="flex-1 h-11 bg-red-50/70 hover:bg-red-50 text-red-600 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 active:scale-95 transition-all disabled:opacity-60"
                 >
                     <X size={15} />

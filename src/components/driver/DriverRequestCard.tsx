@@ -43,6 +43,15 @@ export function DriverRequestCard({
     const [timeLeft, setTimeLeft] = useState<number>(() => computeRemainingSeconds(offerExpiresAt));
     const [snapIndex, setSnapIndex] = useState(0);
     const onRejectRef = useRef(onReject);
+    const errorRef = useRef<HTMLParagraphElement | null>(null);
+
+    useEffect(() => {
+        if (!errorMessage) return;
+        const timer = window.setTimeout(() => {
+            errorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }, 180);
+        return () => window.clearTimeout(timer);
+    }, [errorMessage]);
 
     useEffect(() => {
         onRejectRef.current = onReject;
@@ -150,7 +159,7 @@ export function DriverRequestCard({
                 </div>
 
                 {errorMessage && (
-                    <p role="alert" className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2.5">
+                    <p ref={errorRef} role="alert" className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2.5">
                         {errorMessage}
                     </p>
                 )}
@@ -187,7 +196,7 @@ export function DriverRequestCard({
     return (
         <UnifiedBottomSheet
             snapPoints={[360, 0.82]}
-            currentIndex={snapIndex}
+            currentIndex={errorMessage ? 1 : snapIndex}
             onSnapChange={setSnapIndex}
             className="z-[1100] md:max-w-[540px] md:mx-auto"
         >

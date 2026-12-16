@@ -6,8 +6,8 @@ export default function AddCard() {
     const navigate = useNavigate();
 
     return (
-        <main className="min-h-screen bg-white font-sans">
-            <header className="sticky top-0 flex items-center justify-between bg-white px-4 py-4 shadow-sm">
+        <main className="min-h-dvh bg-white font-sans pb-screen-safe">
+            <header className="sticky top-0 flex items-center justify-between bg-white px-4 pt-header-safe pb-3.5 shadow-sm z-10">
                 <button
                     onClick={() => navigate(-1)}
                     aria-label="Voltar"

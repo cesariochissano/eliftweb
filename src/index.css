@@ -26,6 +26,18 @@
     padding-bottom: env(safe-area-inset-bottom, 20px);
   }
 
+  .pt-header-safe {
+    padding-top: max(16px, env(safe-area-inset-top));
+  }
+
+  .pb-screen-safe {
+    padding-bottom: max(20px, env(safe-area-inset-bottom));
+  }
+
+  .pb-nav-safe {
+    padding-bottom: calc(92px + env(safe-area-inset-bottom, 16px));
+  }
+
   .min-h-safe {
     min-height: calc(100vh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
   }
@@ -71,7 +83,8 @@
   }
 
   body {
-    @apply bg-white text-text-main font-sans antialiased overflow-x-hidden;
+    @apply bg-[#f7f8f6] text-text-main font-sans antialiased;
+    overflow-x: clip;
     /* Mobile viewport fix */
     min-height: 100dvh;
     /* Prevent pull-to-refresh on mobile if not desired contextually, 

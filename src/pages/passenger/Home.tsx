@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertCircle, ArrowLeft, Shield, X } from 'lucide-react';
@@ -734,6 +734,10 @@ export default function HomePassenger() {
         }
     };
 
+    const handleRequestSheetExpand = useCallback((expanded: boolean) => {
+        setSheetSnapIndex(expanded ? 1 : 0);
+    }, []);
+
     if (!isHomeReady) return <HomeSkeleton />;
 
     const displayName = profile?.first_name || 'Passageiro';
@@ -931,6 +935,7 @@ export default function HomePassenger() {
                 setMapPickPreview(null);
                 setSheetSnapIndex(0);
             }}
+            onRequestSheetExpand={handleRequestSheetExpand}
         />
     );
 
@@ -1017,6 +1022,7 @@ export default function HomePassenger() {
                                         offeredDriverName={activeOfferedDriverName}
                                         noDriversExhausted={noDriversExhausted}
                                         onRetryDispatch={() => void handleRetryDispatch()}
+                                        onRequestSheetExpand={handleRequestSheetExpand}
                                     />
                                 </div>
                             )}
@@ -1116,9 +1122,9 @@ export default function HomePassenger() {
                                 mapPickTarget ? [195] :
                                     currentSheetState === 'SEARCH' ? [0.92] :
                                         currentSheetState === 'SELECT' ? [0.60, 0.88] :
-                                            status === 'REQUESTING' ? [280, 360] :
-                                                status === 'ACCEPTED' || status === 'ARRIVED' ? [310, 0.72] :
-                                                    status === 'IN_PROGRESS' ? [235, 0.68] :
+                                            status === 'REQUESTING' ? [280, 460] :
+                                                status === 'ACCEPTED' || status === 'ARRIVED' ? [310, 0.76] :
+                                                    status === 'IN_PROGRESS' ? [235, 0.72] :
                                                         status === 'COMPLETED' ? [0.80, 0.92] :
                                                             status === 'CANCELLED' ? [290] : [0.55]
                             }
@@ -1139,6 +1145,7 @@ export default function HomePassenger() {
                                     offeredDriverName={activeOfferedDriverName}
                                     noDriversExhausted={noDriversExhausted}
                                     onRetryDispatch={() => void handleRetryDispatch()}
+                                    onRequestSheetExpand={handleRequestSheetExpand}
                                 />
                             )}
                         </UnifiedBottomSheet>

@@ -15,6 +15,7 @@ import { motion } from 'framer-motion';
 import { Logo } from '../ui/logo';
 import { ServiceGrid } from './ServiceGrid';
 import { PassengerBottomNav } from '../navigation/PassengerBottomNav';
+import { PwaInstallPromptBanner } from '../pwa/PwaInstallPromptBanner';
 import Map from '../map/Map';
 import { MapErrorBoundary } from '../map/MapErrorBoundary';
 import { GeoService } from '../../services/geo.service';
@@ -149,6 +150,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                             <span className="truncate">{shortLocationLabel}</span>
                         </button>
                     </header>
+
+                    <PwaInstallPromptBanner />
 
                     {/* Headline + Search Input */}
                     <section className="space-y-2.5">

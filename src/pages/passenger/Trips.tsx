@@ -16,18 +16,48 @@ const STATUS_BADGE: Record<string, { label: string; className: string }> = {
     CANCELLED: { label: 'Cancelada', className: 'bg-red-100 text-red-700' }
 };
 
-function parseTripPrice(raw: any): number {
+interface TripHistoryDriverProfile {
+    id?: string;
+    first_name?: string | null;
+    last_name?: string | null;
+    avatar_url?: string | null;
+    rating?: number | null;
+}
+
+interface TripHistoryRow {
+    id: string;
+    created_at: string;
+    status: string;
+    price?: number | string | null;
+    payment_method?: string | null;
+    origin_address: string;
+    destination_address: string;
+    origin_lat?: number | null;
+    origin_lng?: number | null;
+    dest_lat?: number | null;
+    dest_lng?: number | null;
+    service_type?: string | null;
+    duration_min?: number | null;
+    distance_km?: number | null;
+    driver_id?: string | null;
+    driver?: {
+        id?: string;
+        profiles?: TripHistoryDriverProfile | null;
+    } | null;
+}
+
+function parseTripPrice(raw: unknown): number {
     const val = parseFloat((raw?.toString() || '0').replace(/[^0-9.]/g, ''));
     return Number.isFinite(val) ? val : 0;
 }
 
 export default function PassengerTrips() {
     const navigate = useNavigate();
-    const [trips, setTrips] = useState<any[]>([]);
+    const [trips, setTrips] = useState<TripHistoryRow[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
-    const [reportTrip, setReportTrip] = useState<any>(null);
-    const [viewTrip, setViewTrip] = useState<any>(null);
+    const [reportTrip, setReportTrip] = useState<TripHistoryRow | null>(null);
+    const [viewTrip, setViewTrip] = useState<TripHistoryRow | null>(null);
 
     const fetchTrips = useCallback(async () => {
         setLoading(true);
@@ -39,7 +69,7 @@ export default function PassengerTrips() {
                 return;
             }
 
-            let rows: any[] = [];
+            let rows: TripHistoryRow[] = [];
             const relResult = await supabase
                 .from('trips')
                 .select(`
@@ -72,17 +102,21 @@ export default function PassengerTrips() {
                         .from('profiles')
                         .select('id, first_name, last_name, avatar_url, rating')
                         .in('id', driverIds);
-                    const profileMap = new globalThis.Map((driverProfiles || []).map((p: any) => [p.id, p]));
+                    const profileMap = new globalThis.Map<string, TripHistoryDriverProfile>(
+                        ((driverProfiles || []) as TripHistoryDriverProfile[])
+                            .filter((p): p is TripHistoryDriverProfile & { id: string } => Boolean(p.id))
+                            .map((p) => [p.id, p])
+                    );
                     rows = rows.map((r) => ({
                         ...r,
                         driver: r.driver_id ? { id: r.driver_id, profiles: profileMap.get(r.driver_id) || null } : null
                     }));
                 }
             } else {
-                rows = relResult.data || [];
+                rows = (relResult.data || []) as TripHistoryRow[];
             }
 
-            const relevantTrips = rows.filter((trip: any) =>
+            const relevantTrips = rows.filter((trip) =>
                 trip.status !== 'CANCELLED' ||
                 (trip.status === 'CANCELLED' && trip.driver_id !== null)
             );
@@ -116,7 +150,7 @@ export default function PassengerTrips() {
         setReportTrip(null);
     };
 
-    const handleRepeat = (trip: any) => {
+    const handleRepeat = (trip: TripHistoryRow) => {
         navigate('/home', {
             state: {
                 repeatTrip: {
@@ -142,15 +176,15 @@ export default function PassengerTrips() {
     };
 
     return (
-        <div className="min-h-screen bg-gray-50 flex flex-col font-sans">
-            <header className="bg-white p-4 pt-safe shadow-sm flex items-center gap-4 sticky top-0 z-10">
+        <div className="min-h-dvh bg-gray-50 flex flex-col font-sans">
+            <header className="bg-white px-4 pb-3.5 pt-header-safe shadow-sm flex items-center gap-4 sticky top-0 z-10">
                 <Button variant="ghost" size="icon" onClick={() => navigate(-1)} aria-label="Voltar">
                     <ArrowLeft size={24} />
                 </Button>
                 <h1 className="text-xl font-bold">Minhas Viagens</h1>
             </header>
 
-            <main className="flex-1 p-4 pb-28 space-y-4 max-w-lg mx-auto w-full">
+            <main className="flex-1 p-4 pb-nav-safe space-y-4 max-w-lg mx-auto w-full">
                 {error && (
                     <div role="alert" className="bg-red-50 border border-red-200 text-red-700 rounded-2xl p-4 flex items-center justify-between gap-3 text-sm">
                         <span>{error}</span>
@@ -245,21 +279,21 @@ export default function PassengerTrips() {
             {/* View Details/Map Modal */}
             {viewTrip && (
                 <div className="fixed inset-0 z-50 flex flex-col bg-white animate-in slide-in-from-right duration-300">
-                    <header className="p-4 pt-safe shadow-sm flex items-center gap-4 z-10 bg-white">
+                    <header className="px-4 pb-3.5 pt-header-safe shadow-sm flex items-center gap-4 z-10 bg-white">
                         <Button variant="ghost" size="icon" onClick={() => setViewTrip(null)} aria-label="Fechar detalhes">
                             <ArrowLeft size={24} />
                         </Button>
                         <h1 className="text-xl font-bold">Detalhes da Viagem</h1>
                     </header>
 
-                    <div className="flex-1 flex flex-col overflow-y-auto">
+                    <div className="flex-1 flex flex-col overflow-y-auto pb-screen-safe">
                         <div className="h-[42vh] min-h-[220px] w-full relative">
                             {GeoService.isValidCoordinates(viewTrip.origin_lat, viewTrip.origin_lng)
                                 && GeoService.isValidCoordinates(viewTrip.dest_lat, viewTrip.dest_lng) ? (
                                 <Map
-                                    userLocation={{ lat: viewTrip.origin_lat, lng: viewTrip.origin_lng }}
-                                    pickupLocation={{ lat: viewTrip.origin_lat, lng: viewTrip.origin_lng }}
-                                    destinationLocation={{ lat: viewTrip.dest_lat, lng: viewTrip.dest_lng }}
+                                    userLocation={{ lat: Number(viewTrip.origin_lat), lng: Number(viewTrip.origin_lng) }}
+                                    pickupLocation={{ lat: Number(viewTrip.origin_lat), lng: Number(viewTrip.origin_lng) }}
+                                    destinationLocation={{ lat: Number(viewTrip.dest_lat), lng: Number(viewTrip.dest_lng) }}
                                     tripStatus="ACCEPTED"
                                 />
                             ) : (

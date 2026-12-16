@@ -149,7 +149,7 @@ export default function App() {
   }, [bootSplashDone]);
 
   return (
-    <div className="relative font-sans antialiased text-gray-900 overflow-x-hidden h-dvh w-full flex flex-col">
+    <div className="relative font-sans antialiased text-gray-900 bg-[#f7f8f6] overflow-x-clip min-h-dvh w-full flex flex-col">
       <AnimatePresence>
         {!bootSplashDone && <BrandSplashScreen />}
       </AnimatePresence>

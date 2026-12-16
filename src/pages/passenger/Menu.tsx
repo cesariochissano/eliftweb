@@ -47,21 +47,21 @@ export default function Menu() {
     }
 
     return (
-        <div className="min-h-screen bg-white flex flex-col font-sans pb-24">
-            {/* Header Section */}
-            <div className="bg-[#101b0d] pt-safe pb-10 px-6 flex flex-col items-center relative rounded-b-[2.5rem] shadow-sm">
+        <div className="min-h-dvh bg-white flex flex-col font-sans pb-nav-safe">
+            {/* Header Section (Pure eLift Black) */}
+            <div className="bg-black pt-header-safe pb-9 px-6 flex flex-col items-center relative rounded-b-[2.5rem] shadow-sm">
                 <button
                     type="button"
                     onClick={() => navigate(-1)}
                     aria-label="Voltar"
-                    className="absolute top-6 left-5 w-10 h-10 rounded-full bg-white/10 text-white flex items-center justify-center hover:bg-white/20 transition-colors"
+                    className="absolute top-[max(16px,env(safe-area-inset-top))] left-5 w-10 h-10 rounded-full bg-white/10 text-white flex items-center justify-center hover:bg-white/20 transition-colors"
                 >
                     <ArrowLeft size={20} />
                 </button>
 
                 {/* Avatar */}
                 <div className="relative mb-4 mt-8">
-                    <div className="w-28 h-28 rounded-full bg-gray-800 border-4 border-[#101b0d] overflow-hidden shadow-lg flex items-center justify-center ring-2 ring-primary/20">
+                    <div className="w-28 h-28 rounded-full bg-neutral-900 border-4 border-black overflow-hidden shadow-lg flex items-center justify-center ring-2 ring-white/15">
                         {profile?.avatar_url ? (
                             <img src={profile.avatar_url} alt={fullName} className="w-full h-full object-cover" />
                         ) : (
@@ -90,11 +90,11 @@ export default function Menu() {
             </div>
 
             {/* Menu List */}
-            <div className="flex-1 px-6 py-8">
+            <div className="flex-1 px-5 sm:px-6 pt-6 pb-4">
                 <div className="max-w-lg mx-auto mb-5">
                     <PwaInstallCard />
                 </div>
-                <div className="flex flex-col gap-3">
+                <div className="max-w-lg mx-auto flex flex-col gap-3">
                     {menuItems.map((item) => {
                         const Icon = item.icon;
                         return (
@@ -116,7 +116,7 @@ export default function Menu() {
             </div>
 
             {/* Sign Out */}
-            <div className="p-8 mt-auto max-w-lg mx-auto w-full">
+            <div className="px-6 pt-2 pb-4 mt-auto max-w-lg mx-auto w-full">
                 <button
                     type="button"
                     onClick={() => void handleSignOut()}

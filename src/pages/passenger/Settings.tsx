@@ -29,15 +29,15 @@ export default function PassengerSettings() {
     };
 
     return (
-        <div className="min-h-screen bg-gray-50 flex flex-col">
-            <header className="bg-white p-4 pt-safe shadow-sm flex items-center gap-4 sticky top-0 z-10">
+        <div className="min-h-dvh bg-gray-50 flex flex-col">
+            <header className="bg-white px-4 pb-3.5 pt-header-safe shadow-sm flex items-center gap-4 sticky top-0 z-10">
                 <Button variant="ghost" size="icon" onClick={() => navigate(-1)} aria-label="Voltar">
                     <ArrowLeft size={24} />
                 </Button>
                 <h1 className="text-xl font-bold">Definições</h1>
             </header>
 
-            <main className="flex-1 p-4 space-y-6 max-w-lg mx-auto w-full">
+            <main className="flex-1 p-4 pb-screen-safe space-y-6 max-w-lg mx-auto w-full">
                 {/* App Preferences */}
                 <section>
                     <h2 className="text-xs font-bold text-gray-500 mb-3 px-2 uppercase tracking-wider">Preferências da App</h2>

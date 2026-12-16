@@ -6,8 +6,8 @@ export default function Terms() {
     const navigate = useNavigate();
 
     return (
-        <div className="min-h-screen bg-gray-50 pb-safe">
-            <header className="bg-white sticky top-0 z-10 p-4 border-b border-gray-100 flex items-center gap-4 pt-safe">
+        <div className="min-h-dvh bg-gray-50 pb-screen-safe">
+            <header className="bg-white sticky top-0 z-10 px-4 pb-3.5 pt-header-safe border-b border-gray-100 flex items-center gap-4">
                 <Button variant="ghost" size="icon" onClick={() => navigate(-1)}>
                     <ArrowLeft size={24} />
                 </Button>

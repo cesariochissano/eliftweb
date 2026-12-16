@@ -15,7 +15,7 @@ const WalletPage = () => {
 
     const [isTopUpOpen, setIsTopUpOpen] = useState(false);
     const [userId, setUserId] = useState<string | null>(null);
-    const [savedCards, setSavedCards] = useState<any[]>([]);
+    const [savedCards, setSavedCards] = useState<{ id: string; type: string; number: string; expiry: string }[]>([]);
     const [defaultMethod, setDefaultMethod] = useState('CASH');
 
     useEffect(() => {
@@ -47,9 +47,9 @@ const WalletPage = () => {
     };
 
     return (
-        <div className="min-h-screen bg-gray-50 flex flex-col relative pb-24">
+        <div className="min-h-dvh bg-gray-50 flex flex-col relative">
             {/* Header */}
-            <div className="bg-white sticky top-0 z-20 px-4 pt-safe-top pb-4 shadow-sm">
+            <div className="bg-white sticky top-0 z-20 px-4 pt-header-safe pb-3.5 shadow-sm">
                 <div className="flex items-center gap-4 h-12">
                     <button
                         type="button"
@@ -64,7 +64,7 @@ const WalletPage = () => {
             </div>
 
             {/* Content */}
-            <div className="flex-1 px-4 py-6 overflow-y-auto">
+            <div className="flex-1 px-4 pt-5 pb-nav-safe overflow-y-auto">
                 <div className="max-w-md mx-auto space-y-8">
                     {error && (
                         <div role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800 flex items-start gap-2.5">

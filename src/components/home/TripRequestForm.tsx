@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
@@ -58,6 +58,7 @@ interface TripRequestFormProps {
     onStartMapPick?: (target: 'pickup' | 'destination') => void;
     onConfirmMapPick?: () => void;
     onCancelMapPick?: () => void;
+    onRequestSheetExpand?: (expanded: boolean) => void;
 }
 
 interface ServiceOption {
@@ -101,7 +102,8 @@ export function TripRequestForm({
     mapPickPreview = null,
     onStartMapPick,
     onConfirmMapPick,
-    onCancelMapPick
+    onCancelMapPick,
+    onRequestSheetExpand
 }: TripRequestFormProps) {
     const navigate = useNavigate();
     const {
@@ -137,6 +139,24 @@ export function TripRequestForm({
     } | null>(null);
     const [prices, setPrices] = useState<Record<string, { final: number; original: number }>>({});
     const [isCalculating, setIsCalculating] = useState(false);
+    const customFavoriteRef = useRef<HTMLDivElement | null>(null);
+    const fareDetailsRef = useRef<HTMLDivElement | null>(null);
+
+    useEffect(() => {
+        if (!showCustomFavoriteInput) return;
+        const timer = window.setTimeout(() => {
+            customFavoriteRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }, 180);
+        return () => window.clearTimeout(timer);
+    }, [showCustomFavoriteInput]);
+
+    useEffect(() => {
+        if (!showFareDetails) return;
+        const timer = window.setTimeout(() => {
+            fareDetailsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }, 180);
+        return () => window.clearTimeout(timer);
+    }, [showFareDetails]);
 
     useEffect(() => {
         setSelectedService(initialService);
@@ -774,7 +794,11 @@ export function TripRequestForm({
                                     <button
                                         type="button"
                                         disabled={savingLabel !== null}
-                                        onClick={() => setShowCustomFavoriteInput((v) => !v)}
+                                        onClick={() => {
+                                            const next = !showCustomFavoriteInput;
+                                            setShowCustomFavoriteInput(next);
+                                            onRequestSheetExpand?.(next);
+                                        }}
                                         className="text-[11px] font-bold text-gray-600 bg-gray-100 hover:bg-[#10d772]/15 hover:text-[#0a9e52] px-2.5 py-1 rounded-full flex items-center gap-1 transition-colors"
                                     >
                                         <Plus size={11} />
@@ -782,7 +806,7 @@ export function TripRequestForm({
                                     </button>
                                 </div>
                                 {showCustomFavoriteInput && (
-                                    <div className="flex items-center gap-2">
+                                    <div ref={customFavoriteRef} className="flex items-center gap-2">
                                         <input
                                             type="text"
                                             value={customFavoriteName}
@@ -875,14 +899,18 @@ export function TripRequestForm({
                             <div className="border-t border-gray-100 pt-2">
                                 <button
                                     type="button"
-                                    onClick={() => setShowFareDetails((prev) => !prev)}
+                                    onClick={() => {
+                                        const next = !showFareDetails;
+                                        setShowFareDetails(next);
+                                        onRequestSheetExpand?.(next);
+                                    }}
                                     className="w-full flex items-center justify-between py-1 text-xs font-bold text-gray-600 hover:text-[#101b0d]"
                                 >
                                     <span>Ver detalhes da tarifa</span>
                                     {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
                                 </button>
                                 {isExpanded && (
-                                    <div className="mt-1.5 rounded-xl bg-gray-50 p-2.5 text-xs text-gray-600 space-y-1.5">
+                                    <div ref={fareDetailsRef} className="mt-1.5 rounded-xl bg-gray-50 p-2.5 text-xs text-gray-600 space-y-1.5">
                                         <div className="flex justify-between">
                                             <span>Serviço seleccionado</span>
                                             <span className="font-bold text-[#101b0d]">{selectedServiceMeta?.title}</span>

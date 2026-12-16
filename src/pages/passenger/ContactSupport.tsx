@@ -69,9 +69,9 @@ export default function ContactSupport() {
 
             if (insertError) throw insertError;
             setSuccess(true);
-        } catch (err: any) {
+        } catch (err: unknown) {
             console.error('Failed to submit support ticket:', err);
-            setError(err?.message || 'Não foi possível enviar o pedido de suporte. Tente novamente.');
+            setError(err instanceof Error ? err.message : 'Não foi possível enviar o pedido de suporte. Tente novamente.');
         } finally {
             setLoading(false);
         }
@@ -79,7 +79,7 @@ export default function ContactSupport() {
 
     if (success) {
         return (
-            <div className="min-h-screen bg-white flex flex-col items-center justify-center p-6 text-center animate-in fade-in duration-300">
+            <div className="min-h-dvh bg-white flex flex-col items-center justify-center p-6 pb-screen-safe text-center animate-in fade-in duration-300">
                 <div className="w-20 h-20 bg-green-100 rounded-full flex items-center justify-center mb-6">
                     <Send size={32} className="text-[#3ae012]" />
                 </div>
@@ -100,8 +100,8 @@ export default function ContactSupport() {
     }
 
     return (
-        <div className="min-h-screen bg-white font-sans flex flex-col">
-            <div className="bg-white pt-safe pb-4 px-4 flex items-center justify-between sticky top-0 z-10 shadow-sm">
+        <div className="min-h-dvh bg-white font-sans flex flex-col">
+            <div className="bg-white pt-header-safe pb-3.5 px-4 flex items-center justify-between sticky top-0 z-10 shadow-sm">
                 <button type="button" onClick={() => navigate(-1)} aria-label="Voltar" className="w-10 h-10 rounded-full bg-gray-50 flex items-center justify-center hover:bg-gray-100 transition-colors">
                     <ChevronLeft size={24} className="text-black" />
                 </button>
@@ -159,7 +159,7 @@ export default function ContactSupport() {
                 </div>
             </div>
 
-            <div className="p-6 pb-safe bg-white border-t border-gray-50 max-w-lg mx-auto w-full">
+            <div className="p-5 sm:p-6 pb-screen-safe bg-white border-t border-gray-50 max-w-lg mx-auto w-full">
                 <Button
                     className="w-full h-14 rounded-2xl bg-[#3ae012] text-white hover:bg-[#2db50e] font-bold shadow-lg shadow-green-500/20 text-lg"
                     disabled={!message.trim() || loading}

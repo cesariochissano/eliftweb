@@ -106,8 +106,8 @@ export default function Promotions() {
     };
 
     return (
-        <div className="min-h-screen bg-white font-sans flex flex-col">
-            <div className="bg-white pt-safe pb-4 px-4 flex items-center justify-between sticky top-0 z-10">
+        <div className="min-h-dvh bg-white font-sans flex flex-col pb-screen-safe">
+            <div className="bg-white pt-header-safe pb-3.5 px-4 flex items-center justify-between sticky top-0 z-10">
                 <button
                     type="button"
                     onClick={() => navigate(-1)}

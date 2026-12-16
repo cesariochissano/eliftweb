@@ -8,9 +8,9 @@ export default function ReportAccident() {
     const tripId = (location.state as { tripId?: string } | null)?.tripId;
 
     return (
-        <div className="min-h-screen bg-white font-sans flex flex-col">
+        <div className="min-h-dvh bg-white font-sans flex flex-col">
             {/* Header */}
-            <div className="bg-white pt-safe pb-4 px-4 flex items-center justify-between sticky top-0 z-10">
+            <div className="bg-white pt-header-safe pb-3.5 px-4 flex items-center justify-between sticky top-0 z-10 shadow-sm">
                 <button onClick={() => navigate(-1)} className="w-10 h-10 rounded-full bg-gray-50 flex items-center justify-center hover:bg-gray-100 transition-colors">
                     <ChevronLeft size={24} className="text-black" />
                 </button>
@@ -19,7 +19,7 @@ export default function ReportAccident() {
             </div>
 
             {/* Content */}
-            <div className="flex-1 px-6 pt-6 flex flex-col items-center text-center">
+            <div className="flex-1 px-6 pt-6 pb-screen-safe flex flex-col items-center text-center">
                 <div className="w-24 h-24 bg-red-100 rounded-full flex items-center justify-center mb-6 animate-pulse">
                     <div className="w-16 h-16 bg-red-500 rounded-full flex items-center justify-center">
                         <Phone size={32} className="text-white" />

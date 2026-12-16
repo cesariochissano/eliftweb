@@ -4,14 +4,23 @@ import { ArrowLeft, User, Mail, Phone, Camera, Save, Users } from 'lucide-react'
 import { useNavigate } from 'react-router-dom';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
-import { useAuthStore } from '../../stores/useAuthStore';
+import { useAuthStore, type AuthProfile } from '../../stores/useAuthStore';
+
+interface EditableProfile extends AuthProfile {
+    id: string;
+    first_name?: string | null;
+    last_name?: string | null;
+    phone?: string | null;
+    email?: string | null;
+    avatar_url?: string | null;
+}
 
 export default function PassengerProfile() {
     const navigate = useNavigate();
     const { setProfile: setStoreProfile } = useAuthStore();
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
-    const [profile, setProfile] = useState<any>(null);
+    const [profile, setProfile] = useState<EditableProfile | null>(null);
     const [msg, setMsg] = useState<{ type: 'success' | 'error', text: string } | null>(null);
 
     useEffect(() => {
@@ -79,22 +88,22 @@ export default function PassengerProfile() {
 
     if (loading) {
         return (
-            <div className="h-screen flex items-center justify-center">
+            <div className="min-h-dvh flex items-center justify-center bg-white">
                 <div className="animate-spin w-8 h-8 border-4 border-primary border-t-transparent rounded-full" />
             </div>
         );
     }
 
     return (
-        <div className="min-h-screen bg-white flex flex-col">
-            <header className="bg-white p-4 pt-safe shadow-sm flex items-center gap-4 sticky top-0 z-10">
+        <div className="min-h-dvh bg-white flex flex-col">
+            <header className="bg-white px-4 pb-3.5 pt-header-safe shadow-sm flex items-center gap-4 sticky top-0 z-10">
                 <Button variant="ghost" size="icon" onClick={() => navigate(-1)} aria-label="Voltar">
                     <ArrowLeft size={24} />
                 </Button>
                 <h1 className="text-xl font-bold">Meu Perfil</h1>
             </header>
 
-            <main className="flex-1 p-6">
+            <main className="flex-1 p-5 sm:p-6 pb-screen-safe">
                 <div className="flex flex-col items-center mb-8">
                     <div className="relative group cursor-pointer">
                         <div className="w-24 h-24 bg-gray-100 rounded-full flex items-center justify-center overflow-hidden border-4 border-white shadow-lg">
@@ -144,7 +153,7 @@ export default function PassengerProfile() {
                                     setProfile(updated);
                                     setStoreProfile(updated);
                                     setMsg({ type: 'success', text: 'Foto atualizada!' });
-                                } catch (error: any) {
+                                } catch (error: unknown) {
                                     console.error(error);
                                     setMsg({ type: 'error', text: 'Erro ao carregar foto.' });
                                 } finally {
@@ -167,7 +176,7 @@ export default function PassengerProfile() {
                             <label className="block text-xs font-bold text-gray-500 mb-1 uppercase">Nome</label>
                             <Input
                                 value={profile?.first_name || ''}
-                                onChange={e => setProfile({ ...profile, first_name: e.target.value })}
+                                onChange={e => setProfile(profile ? { ...profile, first_name: e.target.value } : null)}
                                 className="bg-gray-50"
                             />
                         </div>
@@ -175,7 +184,7 @@ export default function PassengerProfile() {
                             <label className="block text-xs font-bold text-gray-500 mb-1 uppercase">Sobrenome</label>
                             <Input
                                 value={profile?.last_name || ''}
-                                onChange={e => setProfile({ ...profile, last_name: e.target.value })}
+                                onChange={e => setProfile(profile ? { ...profile, last_name: e.target.value } : null)}
                                 className="bg-gray-50"
                             />
                         </div>
@@ -200,7 +209,7 @@ export default function PassengerProfile() {
                             <Input
                                 type="email"
                                 value={profile?.email || ''}
-                                onChange={e => setProfile({ ...profile, email: e.target.value })}
+                                onChange={e => setProfile(profile ? { ...profile, email: e.target.value } : null)}
                                 className="bg-gray-50 pl-10"
                             />
                             <Mail size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />

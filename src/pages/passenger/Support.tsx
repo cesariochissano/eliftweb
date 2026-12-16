@@ -11,9 +11,9 @@ export default function Support() {
     ];
 
     return (
-        <div className="min-h-screen bg-white font-sans flex flex-col">
-            {/* Header - Black Background */}
-            <div className="bg-[#101b0d] pt-safe pb-6 px-4 flex items-center justify-between sticky top-0 z-10 shadow-md">
+        <div className="min-h-dvh bg-white font-sans flex flex-col">
+            {/* Header - Pure eLift Black */}
+            <div className="bg-black pt-header-safe pb-5 px-4 flex items-center justify-between sticky top-0 z-10 shadow-md">
                 <button onClick={() => navigate(-1)} className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center hover:bg-white/20 transition-colors">
                     <ChevronLeft size={24} className="text-white" />
                 </button>
@@ -22,7 +22,7 @@ export default function Support() {
             </div>
 
             {/* Content */}
-            <div className="flex-1 px-6 pt-6">
+            <div className="flex-1 px-5 sm:px-6 pt-6 pb-screen-safe">
                 <div className="flex flex-col gap-4">
                     {options.map((item, index) => (
                         <button

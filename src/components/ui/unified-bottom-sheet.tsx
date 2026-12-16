@@ -35,14 +35,22 @@ export function UnifiedBottomSheet({
     headerContent,
 }: UnifiedBottomSheetProps) {
     const [viewportHeight, setViewportHeight] = useState(() =>
-        typeof window !== 'undefined' ? window.innerHeight : 800
+        typeof window !== 'undefined'
+            ? Math.round(window.visualViewport?.height ?? window.innerHeight)
+            : 800
     );
     const [internalIndex, setInternalIndex] = useState(currentIndex);
 
     useEffect(() => {
-        const onResize = () => setViewportHeight(window.innerHeight);
+        const readViewportHeight = () =>
+            Math.round(window.visualViewport?.height ?? window.innerHeight);
+        const onResize = () => setViewportHeight(readViewportHeight());
         window.addEventListener('resize', onResize);
-        return () => window.removeEventListener('resize', onResize);
+        window.visualViewport?.addEventListener('resize', onResize);
+        return () => {
+            window.removeEventListener('resize', onResize);
+            window.visualViewport?.removeEventListener('resize', onResize);
+        };
     }, []);
 
     useEffect(() => {

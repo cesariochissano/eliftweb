@@ -28,6 +28,7 @@ import { MapErrorBoundary } from '../../components/map/MapErrorBoundary';
 import { DriverRequestCard } from '../../components/driver/DriverRequestCard';
 import { DriverNavigationMode } from '../../components/driver/DriverNavigationMode';
 import { DriverCompletionSummary } from '../../components/driver/DriverCompletionSummary';
+import { PwaInstallPromptBanner } from '../../components/pwa/PwaInstallPromptBanner';
 import { DriverEarningsPanel } from '../../components/driver/DriverEarningsPanel';
 import { DriverAccountPanel } from '../../components/driver/DriverAccountPanel';
 import { reconcileDriverRequestIds } from '../../services/driver-request-reconciliation';
@@ -776,8 +777,10 @@ export default function DriverDashboard() {
 
         if (!isOnline) {
             return (
-                <div className={isDesktop ? 'flex-1 overflow-y-auto p-5 space-y-4 bg-[#f7f8f6]' : 'fixed inset-x-0 bottom-[68px] z-30 px-4 pb-3 pointer-events-none flex justify-center'}>
+                <div className={isDesktop ? 'flex-1 overflow-y-auto p-5 space-y-4 bg-[#f7f8f6]' : 'fixed inset-x-0 bottom-[calc(74px+env(safe-area-inset-bottom,0px))] z-30 px-4 pb-2 pointer-events-none flex flex-col items-center gap-2.5'}>
+                    {!isDesktop && <PwaInstallPromptBanner className="pointer-events-auto w-full max-w-[520px]" />}
                     <div className="pointer-events-auto w-full max-w-[520px] bg-white rounded-3xl p-5 shadow-xl border border-gray-200/80 space-y-4">
+                        {isDesktop && <PwaInstallPromptBanner />}
                         <div className="flex items-start justify-between gap-3">
                             <div>
                                 <p className="text-[11px] font-extrabold uppercase tracking-wider text-gray-400">
@@ -878,7 +881,7 @@ export default function DriverDashboard() {
 
         // Online Idle Radar Mode
         return (
-            <div className={isDesktop ? 'flex-1 flex flex-col justify-between p-5 bg-[#f7f8f6]' : 'fixed bottom-24 left-0 right-0 px-4 flex flex-col items-center gap-2.5 pointer-events-none z-30'}>
+            <div className={isDesktop ? 'flex-1 flex flex-col justify-between p-5 bg-[#f7f8f6]' : 'fixed bottom-[calc(86px+env(safe-area-inset-bottom,0px))] left-0 right-0 px-4 flex flex-col items-center gap-2.5 pointer-events-none z-30'}>
                 {isDesktop && (
                     <div className="space-y-3">
                         <div className="bg-white rounded-3xl p-4 border border-gray-200/80 shadow-sm flex items-center justify-between gap-3">
@@ -1119,7 +1122,7 @@ export default function DriverDashboard() {
                             {activeTab === 'home' && renderHomePanel()}
 
                             {activeTab === 'earnings' && (
-                                <div className="fixed inset-0 bg-[#f7f8f6] z-40 overflow-y-auto pt-[max(68px,env(safe-area-inset-top))] pb-24 px-4">
+                                <div className="fixed inset-0 bg-[#f7f8f6] z-40 overflow-y-auto pt-[max(68px,calc(56px+env(safe-area-inset-top)))] pb-nav-safe px-4">
                                     <div className="max-w-lg mx-auto">
                                         <h1 className="text-2xl font-black text-[#101b0d] mb-4">Ganhos</h1>
                                         <DriverEarningsPanel />
@@ -1128,7 +1131,7 @@ export default function DriverDashboard() {
                             )}
 
                             {activeTab === 'account' && (
-                                <div className="fixed inset-0 bg-[#f7f8f6] z-40 overflow-y-auto pt-[max(68px,env(safe-area-inset-top))] pb-24 px-4">
+                                <div className="fixed inset-0 bg-[#f7f8f6] z-40 overflow-y-auto pt-[max(68px,calc(56px+env(safe-area-inset-top)))] pb-nav-safe px-4">
                                     <div className="max-w-lg mx-auto">
                                         <h1 className="text-2xl font-black text-[#101b0d] mb-4">Conta</h1>
                                         <DriverAccountPanel

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
     MessageSquare,
     Navigation,
@@ -84,12 +84,30 @@ export function DriverNavigationMode({
 }: DriverNavigationModeProps) {
     const [snapIndex, setSnapIndex] = useState(0);
     const [showCancelOptions, setShowCancelOptions] = useState(false);
+    const cancelSectionRef = useRef<HTMLDivElement | null>(null);
+    const errorRef = useRef<HTMLParagraphElement | null>(null);
     const [arrivedTimer, setArrivedTimer] = useState<{ tripId: string; seconds: number }>({
         tripId: trip.id,
         seconds: 0,
     });
     const isInProgress = status === 'IN_PROGRESS';
     const isArrived = status === 'ARRIVED';
+
+    useEffect(() => {
+        if (!showCancelOptions) return;
+        const timer = window.setTimeout(() => {
+            cancelSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }, 180);
+        return () => window.clearTimeout(timer);
+    }, [showCancelOptions]);
+
+    useEffect(() => {
+        if (!actionError) return;
+        const timer = window.setTimeout(() => {
+            errorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }, 180);
+        return () => window.clearTimeout(timer);
+    }, [actionError]);
 
     useEffect(() => {
         if (!isArrived) return;
@@ -257,18 +275,21 @@ export function DriverNavigationMode({
                 )}
 
                 {actionError && (
-                    <p role="alert" className="text-xs font-semibold text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                    <p ref={errorRef} role="alert" className="text-xs font-semibold text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
                         {actionError}
                     </p>
                 )}
 
                 {showCancelOptions ? (
-                    <div className="rounded-2xl bg-red-50/70 border border-red-200 p-3 space-y-2">
+                    <div ref={cancelSectionRef} className="rounded-2xl bg-red-50/70 border border-red-200 p-3 space-y-2">
                         <div className="flex items-center justify-between">
                             <span className="text-xs font-extrabold text-red-700">Motivo do cancelamento</span>
                             <button
                                 type="button"
-                                onClick={() => setShowCancelOptions(false)}
+                                onClick={() => {
+                                    setShowCancelOptions(false);
+                                    setSnapIndex(0);
+                                }}
                                 className="text-xs font-bold text-gray-500 hover:text-gray-800"
                             >
                                 Fechar
@@ -282,6 +303,7 @@ export function DriverNavigationMode({
                                     disabled={isActionLoading}
                                     onClick={() => {
                                         setShowCancelOptions(false);
+                                        setSnapIndex(0);
                                         onAction('cancel', reason);
                                     }}
                                     className="w-full text-left px-3 py-2 rounded-xl bg-white border border-red-200/70 text-xs font-bold text-red-700 hover:bg-red-100"
@@ -296,7 +318,10 @@ export function DriverNavigationMode({
                         <button
                             type="button"
                             disabled={isActionLoading}
-                            onClick={() => setShowCancelOptions(true)}
+                            onClick={() => {
+                                setShowCancelOptions(true);
+                                setSnapIndex(1);
+                            }}
                             className="h-10 rounded-xl bg-[#f7f8f6] hover:bg-red-50 text-red-600 font-bold text-xs flex items-center justify-center gap-1.5 border border-gray-200/80 disabled:opacity-60"
                         >
                             <AlertTriangle size={14} />
@@ -357,13 +382,13 @@ export function DriverNavigationMode({
 
     return (
         <>
-            <div className="fixed top-[max(64px,env(safe-area-inset-top))] left-3 right-14 z-[650] pointer-events-none flex justify-center">
+            <div className="fixed top-[max(68px,calc(56px+env(safe-area-inset-top)))] left-3 right-14 z-[650] pointer-events-none flex justify-center">
                 <div className="pointer-events-auto max-w-lg w-full">{topDirectionBanner}</div>
             </div>
 
             <UnifiedBottomSheet
-                snapPoints={[245, 380]}
-                currentIndex={snapIndex}
+                snapPoints={[245, 450]}
+                currentIndex={actionError ? 1 : snapIndex}
                 onSnapChange={setSnapIndex}
                 className="z-[1100] md:max-w-[540px] md:mx-auto"
             >

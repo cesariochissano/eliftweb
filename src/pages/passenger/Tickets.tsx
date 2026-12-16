@@ -122,8 +122,8 @@ export default function PassengerTickets() {
     };
 
     return (
-        <div className="min-h-screen bg-gray-50 flex flex-col font-sans">
-            <header className="bg-white p-4 pt-safe shadow-sm flex items-center justify-between sticky top-0 z-10">
+        <div className="min-h-dvh bg-gray-50 flex flex-col font-sans">
+            <header className="bg-white px-4 pb-3.5 pt-header-safe shadow-sm flex items-center justify-between sticky top-0 z-10">
                 <div className="flex items-center gap-3">
                     <Button variant="ghost" size="icon" onClick={() => navigate(-1)} aria-label="Voltar">
                         <ArrowLeft size={22} />
@@ -139,7 +139,7 @@ export default function PassengerTickets() {
                 </Button>
             </header>
 
-            <main className="flex-1 p-4 pb-safe max-w-2xl w-full mx-auto space-y-4">
+            <main className="flex-1 p-4 pb-screen-safe max-w-2xl w-full mx-auto space-y-4">
                 {error && (
                     <div role="alert" className="bg-red-50 border border-red-200 text-red-700 rounded-2xl p-4 flex items-center justify-between gap-3 text-sm">
                         <div className="flex items-center gap-2">

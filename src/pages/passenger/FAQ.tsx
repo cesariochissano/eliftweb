@@ -34,9 +34,9 @@ export default function FAQ() {
     };
 
     return (
-        <div className="min-h-screen bg-white font-sans flex flex-col">
+        <div className="min-h-dvh bg-white font-sans flex flex-col">
             {/* Header */}
-            <div className="bg-white pt-safe pb-4 px-4 flex items-center justify-between sticky top-0 z-10 shadow-sm">
+            <div className="bg-white pt-header-safe pb-3.5 px-4 flex items-center justify-between sticky top-0 z-10 shadow-sm">
                 <button onClick={() => navigate(-1)} className="w-10 h-10 rounded-full bg-gray-50 flex items-center justify-center hover:bg-gray-100 transition-colors">
                     <ChevronLeft size={24} className="text-black" />
                 </button>
@@ -45,7 +45,7 @@ export default function FAQ() {
             </div>
 
             {/* Content */}
-            <div className="flex-1 px-6 pt-6 pb-safe overflow-y-auto">
+            <div className="flex-1 px-5 sm:px-6 pt-6 pb-screen-safe overflow-y-auto">
                 {FAQ_DATA.map((cat, catIndex) => (
                     <div key={catIndex} className="mb-8">
                         <h2 className="text-xl font-bold text-[#101b0d] mb-4">{cat.category}</h2>
