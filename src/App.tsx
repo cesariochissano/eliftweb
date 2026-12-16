@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react';
-import { WifiOff, Loader2 } from 'lucide-react';
+import { WifiOff } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { BrowserRouter, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { supabase } from './lib/supabase';
 import { getDefaultRouteForRole, needsRoleSelection, useAuthStore, type AuthUser } from './stores/useAuthStore';
 import ProtectedRoute from './components/auth/ProtectedRoute';
 import PwaUpdateBanner from './components/pwa/PwaUpdateBanner';
+import BrandSplashScreen from './components/ui/BrandSplashScreen';
 
 // Pages
 import LoginPhone from './pages/auth/LoginPhone';
@@ -105,12 +106,7 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [user, profile, profileError, initialized, location.pathname, navigate]);
 
   if (loading && !initialized) {
-    return (
-      <div className="h-screen w-full flex flex-col items-center justify-center bg-gray-50">
-        <Loader2 className="animate-spin text-primary mb-4" size={40} />
-        <p className="text-gray-500 font-medium">Carregando eLift...</p>
-      </div>
-    );
+    return <BrandSplashScreen />;
   }
 
   return <>{children}</>;
@@ -118,6 +114,13 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
 
 export default function App() {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
+  const [bootSplashDone, setBootSplashDone] = useState<boolean>(() => {
+    try {
+      return window.sessionStorage.getItem('elift_boot_splash_done') === '1';
+    } catch {
+      return true;
+    }
+  });
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
@@ -132,8 +135,25 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (bootSplashDone) return;
+    const timer = window.setTimeout(() => {
+      try {
+        window.sessionStorage.setItem('elift_boot_splash_done', '1');
+      } catch {
+        // Ignore storage errors in private contexts.
+      }
+      setBootSplashDone(true);
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [bootSplashDone]);
+
   return (
     <div className="relative font-sans antialiased text-gray-900 overflow-x-hidden h-dvh w-full flex flex-col">
+      <AnimatePresence>
+        {!bootSplashDone && <BrandSplashScreen />}
+      </AnimatePresence>
+
       <AnimatePresence>
         {!isOnline && (
           <motion.div

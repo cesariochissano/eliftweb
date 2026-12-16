@@ -10,6 +10,7 @@ export default defineConfig({
       registerType: 'prompt',
       includeAssets: [
         'favicon.svg',
+        'brand/*.svg',
         'icons/*.png',
         'assets/pins/*.png',
         'assets/vehicles/*.png',
@@ -18,8 +19,8 @@ export default defineConfig({
         name: 'eLift | Mobilidade Inteligente',
         short_name: 'eLift',
         description: 'Mobilidade Urbana Inteligente em Moçambique. Peça Lift Drive, Txopela, Bike ou Carga.',
-        theme_color: '#10d772',
-        background_color: '#f7f8f6',
+        theme_color: '#000000',
+        background_color: '#000000',
         display: 'standalone',
         orientation: 'portrait',
         start_url: '/',

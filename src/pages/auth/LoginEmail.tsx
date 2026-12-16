@@ -4,6 +4,7 @@ import { Mail, ArrowRight, Loader2, ArrowLeft, Lock } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { supabase } from '../../lib/supabase';
+import { Logo } from '../../components/ui/logo';
 
 type EmailAuthMode = 'login' | 'signup' | 'reset';
 
@@ -59,11 +60,11 @@ export default function LoginEmail() {
                     text: 'Enviámos instruções de recuperação para o seu e-mail.'
                 });
             }
-        } catch (error: any) {
+        } catch (error: unknown) {
             console.error('Error email auth:', error);
             setMessage({
                 type: 'error',
-                text: error?.message || 'Erro ao autenticar. Verifique os dados e tente novamente.'
+                text: error instanceof Error ? error.message : 'Erro ao autenticar. Verifique os dados e tente novamente.'
             });
         } finally {
             setIsLoading(false);
@@ -81,11 +82,11 @@ export default function LoginEmail() {
                 }
             });
             if (error) throw error;
-        } catch (error: any) {
+        } catch (error: unknown) {
             console.error('Error Google login:', error);
             setMessage({
                 type: 'error',
-                text: error?.message || 'Erro ao entrar com Google.'
+                text: error instanceof Error ? error.message : 'Erro ao entrar com Google.'
             });
             setIsLoading(false);
         }
@@ -112,6 +113,7 @@ export default function LoginEmail() {
 
                 <div className="flex-1 flex flex-col justify-center">
                     <div className="mb-6">
+                        <Logo className="h-7 mb-5 block" />
                         <span className="inline-block px-3 py-1 bg-primary/10 text-primary rounded-full text-xs font-bold mb-4">
                             Acesso por E-mail
                         </span>

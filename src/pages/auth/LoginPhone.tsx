@@ -4,6 +4,7 @@ import { Phone, ArrowRight, Loader2, AlertCircle } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { supabase } from '../../lib/supabase';
+import { Logo } from '../../components/ui/logo';
 
 export default function LoginPhone() {
     const navigate = useNavigate();
@@ -32,9 +33,9 @@ export default function LoginPhone() {
             if (error) throw error;
 
             navigate('/auth/otp', { state: { phone: formattedPhone } });
-        } catch (error: any) {
+        } catch (error: unknown) {
             console.error('Error sending OTP:', error);
-            const raw = String(error?.message || '');
+            const raw = error instanceof Error ? error.message : String(error ?? '');
             if (/phone|sms|provider|unsupported/i.test(raw)) {
                 setErrorMessage('Envio de SMS indisponível de momento. Entre com E-mail ou Google abaixo.');
             } else {
@@ -56,9 +57,9 @@ export default function LoginPhone() {
                 }
             });
             if (error) throw error;
-        } catch (error: any) {
+        } catch (error: unknown) {
             console.error('Error Google login:', error);
-            setErrorMessage(error?.message || 'Erro ao entrar com Google.');
+            setErrorMessage(error instanceof Error ? error.message : 'Erro ao entrar com Google.');
             setIsLoading(false);
         }
     };
@@ -67,6 +68,7 @@ export default function LoginPhone() {
         <div className="min-h-screen bg-white flex flex-col relative px-6 py-8 pb-safe">
             <div className="flex-1 flex flex-col justify-center max-w-md mx-auto w-full">
                 <div className="mb-8">
+                    <Logo className="h-7 mb-5 block" />
                     <span className="inline-block px-3 py-1 bg-primary/10 text-primary rounded-full text-xs font-bold mb-4">
                         eLift Moçambique
                     </span>

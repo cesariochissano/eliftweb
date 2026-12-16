@@ -50,6 +50,7 @@
     --elift-muted: #6b7280;
     --elift-accent: #10d772;
     --elift-accent-strong: #0a9e52;
+    --elift-brand-green: #00fb71;
   }
 
   /* Futuro tema escuro (a activar e validar em fase dedicada) */
@@ -61,6 +62,7 @@
     --elift-muted: #9ca3af;
     --elift-accent: #10d772;
     --elift-accent-strong: #3ae012;
+    --elift-brand-green: #00fb71;
   }
 
   html {
