@@ -32,7 +32,7 @@ export const Logo: React.FC<LogoProps> = ({
                 viewBox="0 0 120 120"
                 fill="none"
                 xmlns="http://www.w3.org/2000/svg"
-                className={`inline-block shrink-0 select-none ${className}`}
+                className={`block shrink-0 select-none ${className}`}
                 aria-label="eLift"
                 role="img"
             >
@@ -56,7 +56,7 @@ export const Logo: React.FC<LogoProps> = ({
             viewBox="0 0 310.48 104.15"
             fill="none"
             xmlns="http://www.w3.org/2000/svg"
-            className={`inline-block w-auto shrink-0 select-none ${className}`}
+            className={`block w-auto shrink-0 select-none ${className}`}
             aria-label="eLift"
             role="img"
         >

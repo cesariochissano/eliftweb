@@ -173,8 +173,9 @@ export default function App() {
         <BrowserRouter>
           <AuthProvider>
             <Routes>
-              <Route path="/" element={<LoginPhone />} />
+              <Route path="/" element={<LoginEmail />} />
               <Route path="/auth/login-email" element={<LoginEmail />} />
+              <Route path="/auth/login-phone" element={<LoginPhone />} />
               <Route path="/auth/otp" element={<OTPVerify />} />
               <Route path="/auth/complete-profile" element={<CompleteProfile />} />
               <Route path="/auth/role" element={<RoleSelection />} />

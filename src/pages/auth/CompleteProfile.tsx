@@ -1,12 +1,15 @@
-import React, { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { User, Camera, Loader2, ArrowRight, AlertCircle } from 'lucide-react';
+import { AlertCircle, ArrowRight, Camera, Loader2, User } from 'lucide-react';
+import AuthPageShell from '../../components/auth/AuthPageShell';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { supabase } from '../../lib/supabase';
-import { useAuthStore, needsRoleSelection, getDefaultRouteForRole } from '../../stores/useAuthStore';
 import { formatSupabaseError } from '../../services/trip-dispatch-core';
+import { getDefaultRouteForRole, needsRoleSelection, useAuthStore } from '../../stores/useAuthStore';
+import { formatMozPhoneDisplay, isValidMozPhoneDigits, normalizeMozPhoneDigits } from './auth-helpers';
 
+/** Onboarding form collecting basic profile details and phone contact before role confirmation. */
 export default function CompleteProfile() {
     const navigate = useNavigate();
     const { fetchProfile } = useAuthStore();
@@ -23,7 +26,9 @@ export default function CompleteProfile() {
 
     useEffect(() => {
         const fetchUserData = async () => {
-            const { data: { user } } = await supabase.auth.getUser();
+            const {
+                data: { user },
+            } = await supabase.auth.getUser();
             if (!user) {
                 navigate('/', { replace: true });
                 return;
@@ -33,7 +38,7 @@ export default function CompleteProfile() {
             if (existingProfile) {
                 if (existingProfile.first_name) setFirstName(existingProfile.first_name);
                 if (existingProfile.last_name) setLastName(existingProfile.last_name);
-                if (existingProfile.phone) setPhone(existingProfile.phone.replace(/^\+?258/, ''));
+                if (existingProfile.phone) setPhone(formatMozPhoneDisplay(existingProfile.phone));
                 if (existingProfile.email) setEmail(existingProfile.email);
                 if (existingProfile.avatar_url) setAvatarUrl(existingProfile.avatar_url);
             }
@@ -41,22 +46,22 @@ export default function CompleteProfile() {
             const metadata = user.user_metadata;
             if (metadata && !existingProfile?.first_name) {
                 if (metadata.full_name) {
-                    const names = metadata.full_name.split(' ');
+                    const names = String(metadata.full_name).split(' ');
                     setFirstName(names[0] || '');
                     setLastName(names.slice(1).join(' ') || '');
                 } else if (metadata.name) {
-                    setFirstName(metadata.name);
+                    setFirstName(String(metadata.name));
                 }
             }
 
             if (metadata?.avatar_url && !existingProfile?.avatar_url) {
-                setAvatarUrl((prev) => prev || metadata.avatar_url);
+                setAvatarUrl((prev) => prev || String(metadata.avatar_url));
             }
             if (user.email && !existingProfile?.email) {
                 setEmail((prev) => prev || user.email || '');
             }
             if (user.phone && !existingProfile?.phone) {
-                setPhone((prev) => prev || user.phone?.replace(/^\+?258/, '') || '');
+                setPhone((prev) => prev || formatMozPhoneDisplay(user.phone || ''));
             }
 
             setFetching(false);
@@ -72,7 +77,9 @@ export default function CompleteProfile() {
         setUploadingAvatar(true);
         setErrorMessage(null);
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            const {
+                data: { user },
+            } = await supabase.auth.getUser();
             if (!user) throw new Error('Sessão expirada.');
 
             const fileExt = file.name.split('.').pop() || 'jpg';
@@ -83,14 +90,16 @@ export default function CompleteProfile() {
 
             if (uploadError) throw uploadError;
 
-            const { data: { publicUrl } } = supabase.storage
-                .from('avatars')
-                .getPublicUrl(fileName);
+            const {
+                data: { publicUrl },
+            } = supabase.storage.from('avatars').getPublicUrl(fileName);
 
             setAvatarUrl(`${publicUrl}?t=${Date.now()}`);
         } catch (err: unknown) {
             console.error('Avatar upload failed:', err);
-            setErrorMessage('Não foi possível carregar a foto agora. Pode concluir o perfil e adicionar mais tarde.');
+            setErrorMessage(
+                'Não foi possível carregar a foto agora. Pode concluir o perfil e adicionar mais tarde.'
+            );
         } finally {
             setUploadingAvatar(false);
         }
@@ -102,20 +111,24 @@ export default function CompleteProfile() {
 
         const cleanFirst = firstName.trim();
         const cleanLast = lastName.trim();
-        const phoneDigits = phone.replace(/\D/g, '');
+        const phoneDigits = normalizeMozPhoneDigits(phone);
 
         if (!cleanFirst || !cleanLast) {
             setErrorMessage('Preencha o seu nome e apelido.');
             return;
         }
-        if (phoneDigits.length < 8) {
-            setErrorMessage('Insira um número de telefone válido com pelo menos 8 dígitos.');
+        if (!isValidMozPhoneDigits(phoneDigits)) {
+            setErrorMessage(
+                'Introduza um número móvel válido em Moçambique (9 dígitos, ex: 84 123 4567).'
+            );
             return;
         }
 
         setLoading(true);
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            const {
+                data: { user },
+            } = await supabase.auth.getUser();
             if (!user) throw new Error('Utilizador não encontrado');
 
             const currentProfile = useAuthStore.getState().profile;
@@ -136,7 +149,12 @@ export default function CompleteProfile() {
                 ...(keepExistingRole ? { role_selected: true } : { role_selected: false }),
             });
 
-            if (error && (error.code === '42703' || error.code === 'PGRST204' || String(error.message).toLowerCase().includes('role_selected'))) {
+            if (
+                error &&
+                (error.code === '42703' ||
+                    error.code === 'PGRST204' ||
+                    String(error.message).toLowerCase().includes('role_selected'))
+            ) {
                 const retry = await supabase.from('profiles').upsert(basePayload);
                 error = retry.error;
             }
@@ -159,120 +177,155 @@ export default function CompleteProfile() {
 
     if (fetching) {
         return (
-            <div className="min-h-screen flex items-center justify-center">
-                <Loader2 className="animate-spin text-primary" size={40} />
-            </div>
+            <AuthPageShell showLogo>
+                <div className="flex-1 flex flex-col items-center justify-center py-12">
+                    <Loader2 className="animate-spin text-[#0a9e52]" size={36} />
+                </div>
+            </AuthPageShell>
         );
     }
 
     return (
-        <div className="min-h-screen bg-white flex flex-col px-6 py-8 pb-safe">
-            <div className="max-w-md mx-auto w-full flex-1 flex flex-col">
-                <div className="mb-8">
-                    <h1 className="text-3xl font-extrabold text-text-main mb-2">
-                        Complete o seu perfil
-                    </h1>
-                    <p className="text-text-muted text-sm">
-                        Conte-nos um pouco sobre si para começar a usar o eLift.
-                    </p>
-                </div>
+        <AuthPageShell showLogo>
+            <div className="mb-5">
+                <h1 className="text-[26px] sm:text-3xl font-extrabold tracking-tight text-[#101b0d] leading-tight mb-1.5">
+                    Complete o seu perfil
+                </h1>
+                <p className="text-sm text-[#6b7280] leading-relaxed">
+                    Indique o seu nome e contacto telefónico para viagens e chamadas na eLift.
+                </p>
+            </div>
 
-                <form onSubmit={handleSave} className="space-y-6 flex-1 flex flex-col">
-                    {/* Avatar Upload */}
-                    <div className="flex justify-center mb-4">
-                        <div className="relative">
-                            <div className="w-24 h-24 rounded-full bg-gray-100 flex items-center justify-center overflow-hidden border-2 border-gray-50">
-                                {avatarUrl ? (
-                                    <img src={avatarUrl} alt="Pré-visualização do perfil" className="w-full h-full object-cover" />
-                                ) : (
-                                    <User size={40} className="text-gray-400" />
-                                )}
-                            </div>
-                            <label
-                                htmlFor="complete-profile-avatar"
-                                className="absolute bottom-0 right-0 w-8 h-8 bg-black rounded-full flex items-center justify-center text-white border-2 border-white cursor-pointer"
-                                aria-label="Carregar foto de perfil"
-                            >
-                                {uploadingAvatar ? <Loader2 size={14} className="animate-spin" /> : <Camera size={14} />}
-                            </label>
-                            <input
-                                id="complete-profile-avatar"
-                                type="file"
-                                accept="image/*"
-                                className="hidden"
-                                onChange={handleAvatarChange}
-                                disabled={uploadingAvatar}
-                            />
+            <form onSubmit={handleSave} className="space-y-4 flex-1 flex flex-col">
+                <div className="flex justify-center pb-1">
+                    <div className="relative">
+                        <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-gray-100 flex items-center justify-center overflow-hidden border-2 border-gray-100">
+                            {avatarUrl ? (
+                                <img
+                                    src={avatarUrl}
+                                    alt="Pré-visualização do perfil"
+                                    className="w-full h-full object-cover"
+                                />
+                            ) : (
+                                <User size={34} className="text-gray-400" />
+                            )}
                         </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-4">
-                        <div className="space-y-2">
-                            <label className="text-sm font-bold text-text-main ml-1">Nome</label>
-                            <Input
-                                placeholder="João"
-                                value={firstName}
-                                onChange={(e) => setFirstName(e.target.value)}
-                                required
-                            />
-                        </div>
-                        <div className="space-y-2">
-                            <label className="text-sm font-bold text-text-main ml-1">Apelido</label>
-                            <Input
-                                placeholder="Silva"
-                                value={lastName}
-                                onChange={(e) => setLastName(e.target.value)}
-                                required
-                            />
-                        </div>
-                    </div>
-
-                    <div className="space-y-2">
-                        <label className="text-sm font-bold text-text-main ml-1">Telefone</label>
-                        <div className="flex gap-3">
-                            <div className="shrink-0 h-14 w-16 flex items-center justify-center rounded-2xl border border-gray-200 bg-gray-50 text-sm font-bold text-gray-600">
-                                +258
-                            </div>
-                            <Input
-                                placeholder="84 123 4567"
-                                type="tel"
-                                value={phone}
-                                onChange={(e) => setPhone(e.target.value)}
-                                required
-                                className="flex-1"
-                            />
-                        </div>
-                    </div>
-
-                    <div className="space-y-2">
-                        <label className="text-sm font-bold text-text-main ml-1">E-mail (Opcional)</label>
-                        <Input
-                            placeholder="seu@email.com"
-                            type="email"
-                            value={email}
-                            onChange={(e) => setEmail(e.target.value)}
+                        <label
+                            htmlFor="complete-profile-avatar"
+                            className="absolute bottom-0 right-0 w-8 h-8 bg-[#101b0d] rounded-full flex items-center justify-center text-white border-2 border-white cursor-pointer"
+                            aria-label="Carregar foto de perfil"
+                        >
+                            {uploadingAvatar ? (
+                                <Loader2 size={14} className="animate-spin" />
+                            ) : (
+                                <Camera size={14} />
+                            )}
+                        </label>
+                        <input
+                            id="complete-profile-avatar"
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={handleAvatarChange}
+                            disabled={uploadingAvatar}
                         />
                     </div>
+                </div>
 
-                    {errorMessage && (
-                        <div role="alert" className="flex items-start gap-2 p-3.5 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-sm font-medium">
-                            <AlertCircle size={18} className="shrink-0 mt-0.5" />
-                            <span>{errorMessage}</span>
+                <div className="grid grid-cols-1 xs:grid-cols-2 gap-3.5">
+                    <div className="space-y-1.5">
+                        <label htmlFor="profile-first-name" className="text-xs font-bold text-[#101b0d] ml-1 block">
+                            Nome
+                        </label>
+                        <Input
+                            id="profile-first-name"
+                            placeholder="João"
+                            value={firstName}
+                            onChange={(e) => setFirstName(e.target.value)}
+                            className="h-14 text-base"
+                            required
+                        />
+                    </div>
+                    <div className="space-y-1.5">
+                        <label htmlFor="profile-last-name" className="text-xs font-bold text-[#101b0d] ml-1 block">
+                            Apelido
+                        </label>
+                        <Input
+                            id="profile-last-name"
+                            placeholder="Silva"
+                            value={lastName}
+                            onChange={(e) => setLastName(e.target.value)}
+                            className="h-14 text-base"
+                            required
+                        />
+                    </div>
+                </div>
+
+                <div className="space-y-1.5">
+                    <label htmlFor="profile-phone" className="text-xs font-bold text-[#101b0d] ml-1 block">
+                        Telemóvel (para chamadas em viagem)
+                    </label>
+                    <div className="flex gap-2.5">
+                        <div className="shrink-0 h-14 px-3.5 flex items-center justify-center rounded-2xl border border-gray-200 bg-gray-50 text-sm font-bold text-[#101b0d]">
+                            +258
                         </div>
-                    )}
+                        <Input
+                            id="profile-phone"
+                            placeholder="84 123 4567"
+                            type="tel"
+                            inputMode="numeric"
+                            value={phone}
+                            onChange={(e) => setPhone(formatMozPhoneDisplay(e.target.value))}
+                            required
+                            className="flex-1 h-14 text-base"
+                        />
+                    </div>
+                </div>
 
-                    <div className="flex-1" />
+                <div className="space-y-1.5">
+                    <label htmlFor="profile-email" className="text-xs font-bold text-[#101b0d] ml-1 block">
+                        E-mail (Opcional)
+                    </label>
+                    <Input
+                        id="profile-email"
+                        placeholder="nome@exemplo.com"
+                        type="email"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        className="h-14 text-base"
+                    />
+                </div>
 
-                    <Button type="submit" size="lg" className="w-full group mb-4" disabled={loading || uploadingAvatar}>
-                        {loading ? <Loader2 className="animate-spin" size={20} /> : (
+                {errorMessage && (
+                    <div
+                        role="alert"
+                        className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-sm font-semibold"
+                    >
+                        <AlertCircle size={18} className="shrink-0 mt-0.5" />
+                        <span>{errorMessage}</span>
+                    </div>
+                )}
+
+                <div className="mt-auto pt-2">
+                    <Button
+                        type="submit"
+                        className="w-full h-14 rounded-2xl bg-[#101b0d] hover:bg-black text-white text-base font-extrabold shadow-sm group"
+                        disabled={loading || uploadingAvatar}
+                    >
+                        {loading ? (
+                            <Loader2 className="animate-spin" size={20} />
+                        ) : (
                             <>
-                                Concluir Perfil
-                                <ArrowRight className="ml-2 group-hover:translate-x-1 transition-transform" size={20} />
+                                Concluir perfil
+                                <ArrowRight
+                                    className="ml-2 group-hover:translate-x-1 transition-transform"
+                                    size={19}
+                                />
                             </>
                         )}
                     </Button>
-                </form>
-            </div>
-        </div>
+                </div>
+            </form>
+        </AuthPageShell>
     );
 }

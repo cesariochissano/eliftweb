@@ -1,16 +1,19 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
-import { ArrowLeft, Loader2, AlertCircle } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { AlertCircle, Loader2 } from 'lucide-react';
+import AuthPageShell from '../../components/auth/AuthPageShell';
 import { Button } from '../../components/ui/button';
 import { supabase } from '../../lib/supabase';
+import { formatAuthErrorMessage } from './auth-helpers';
 
 const OTP_LENGTH = 6;
 const RESEND_COOLDOWN_SEC = 30;
 
+/** Six-digit SMS verification screen used when Phone OTP is enabled. */
 export default function OTPVerify() {
     const navigate = useNavigate();
     const location = useLocation();
-    const phone = location.state?.phone;
+    const phone = (location.state as { phone?: string } | null)?.phone;
     const [otp, setOtp] = useState<string[]>(Array(OTP_LENGTH).fill(''));
     const [isLoading, setIsLoading] = useState(false);
     const [isResending, setIsResending] = useState(false);
@@ -19,10 +22,11 @@ export default function OTPVerify() {
     const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
 
     useEffect(() => {
-        inputRefs.current[0]?.focus();
         if (!phone) {
             navigate('/', { replace: true });
+            return;
         }
+        inputRefs.current[0]?.focus();
     }, [phone, navigate]);
 
     useEffect(() => {
@@ -38,12 +42,15 @@ export default function OTPVerify() {
         if (clean.length > 1) {
             const digits = clean.slice(0, OTP_LENGTH).split('');
             const nextOtp = Array(OTP_LENGTH).fill('');
-            digits.forEach((d, idx) => { nextOtp[idx] = d; });
+            digits.forEach((d, idx) => {
+                nextOtp[idx] = d;
+            });
             setOtp(nextOtp);
             setFeedback(null);
             inputRefs.current[Math.min(digits.length, OTP_LENGTH - 1)]?.focus();
             return;
         }
+
         const newOtp = [...otp];
         newOtp[index] = clean;
         setOtp(newOtp);
@@ -72,14 +79,13 @@ export default function OTPVerify() {
                 token,
                 type: 'sms',
             });
-
             if (error) throw error;
             navigate('/');
-        } catch (error: any) {
+        } catch (error: unknown) {
             console.error('Error verifying OTP:', error);
             setFeedback({
                 type: 'error',
-                text: error?.message || 'Código inválido ou expirado. Tente novamente.'
+                text: formatAuthErrorMessage(error, 'Código inválido ou expirado. Tente novamente.'),
             });
         } finally {
             setIsLoading(false);
@@ -95,10 +101,10 @@ export default function OTPVerify() {
             if (error) throw error;
             setCooldown(RESEND_COOLDOWN_SEC);
             setFeedback({ type: 'success', text: 'Novo código enviado para o seu telemóvel.' });
-        } catch (error: any) {
+        } catch (error: unknown) {
             setFeedback({
                 type: 'error',
-                text: error?.message || 'Não foi possível reenviar o código.'
+                text: formatAuthErrorMessage(error, 'Não foi possível reenviar o código.'),
             });
         } finally {
             setIsResending(false);
@@ -106,78 +112,75 @@ export default function OTPVerify() {
     };
 
     return (
-        <div className="min-h-screen bg-white flex flex-col relative px-6 py-8 pb-safe">
-            <div className="max-w-md mx-auto w-full flex-1 flex flex-col">
-                <header className="mb-8">
+        <AuthPageShell showLogo onBack={() => navigate(-1)} backLabel="Voltar">
+            <div className="mb-6">
+                <h1 className="text-[26px] sm:text-3xl font-extrabold tracking-tight text-[#101b0d] leading-tight mb-1.5">
+                    Verifique o código
+                </h1>
+                <p className="text-sm text-[#6b7280] leading-relaxed">
+                    Enviámos um código de {OTP_LENGTH} dígitos para{' '}
+                    <span className="font-bold text-[#101b0d]">{phone}</span>.
+                </p>
+            </div>
+
+            <div className="grid grid-cols-6 gap-2 sm:gap-2.5 mb-5">
+                {otp.map((digit, i) => (
+                    <input
+                        key={i}
+                        ref={(el) => {
+                            inputRefs.current[i] = el;
+                        }}
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete={i === 0 ? 'one-time-code' : 'off'}
+                        maxLength={OTP_LENGTH}
+                        value={digit}
+                        onChange={(e) => handleChange(i, e.target.value)}
+                        onKeyDown={(e) => handleKeyDown(i, e)}
+                        aria-label={`Dígito ${i + 1}`}
+                        className="h-14 rounded-2xl border-2 border-gray-200 text-center text-xl font-bold text-[#101b0d] focus:border-[#10d772] focus:ring-0 focus:outline-none transition-all placeholder:text-gray-300 bg-gray-50"
+                        placeholder="-"
+                    />
+                ))}
+            </div>
+
+            {feedback && (
+                <div
+                    role="alert"
+                    className={`flex items-start gap-2.5 p-3.5 rounded-2xl text-sm font-semibold border mb-5 ${
+                        feedback.type === 'success'
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                            : 'bg-red-50 border-red-200 text-red-700'
+                    }`}
+                >
+                    <AlertCircle size={18} className="shrink-0 mt-0.5" />
+                    <span>{feedback.text}</span>
+                </div>
+            )}
+
+            <p className="text-sm font-medium text-[#6b7280] mb-6">
+                Não recebeu?{' '}
+                {cooldown > 0 ? (
+                    <span className="text-gray-400">Reenviar em {cooldown}s</span>
+                ) : (
                     <button
                         type="button"
-                        onClick={() => navigate(-1)}
-                        className="p-2 -ml-2 text-text-main hover:bg-gray-100 rounded-full transition-colors"
-                        aria-label="Voltar"
+                        onClick={() => void handleResend()}
+                        disabled={isResending}
+                        className="text-[#0a9e52] font-bold hover:underline disabled:opacity-50"
                     >
-                        <ArrowLeft size={24} />
+                        {isResending ? 'A reenviar...' : 'Reenviar código'}
                     </button>
-                </header>
+                )}
+            </p>
 
-                <div className="flex-1">
-                    <h1 className="text-3xl font-extrabold text-text-main mb-2">
-                        Verifique o código
-                    </h1>
-                    <p className="text-text-muted text-sm mb-8">
-                        Enviámos um código de {OTP_LENGTH} dígitos para <span className="font-bold text-text-main">{phone}</span>
-                    </p>
-
-                    <div className="grid grid-cols-6 gap-2.5 mb-6 max-w-sm">
-                        {otp.map((digit, i) => (
-                            <input
-                                key={i}
-                                ref={(el) => { inputRefs.current[i] = el; }}
-                                type="text"
-                                inputMode="numeric"
-                                autoComplete={i === 0 ? 'one-time-code' : 'off'}
-                                maxLength={OTP_LENGTH}
-                                value={digit}
-                                onChange={(e) => handleChange(i, e.target.value)}
-                                onKeyDown={(e) => handleKeyDown(i, e)}
-                                className="h-14 rounded-2xl border-2 border-gray-100 text-center text-xl font-bold focus:border-primary focus:ring-0 focus:outline-none transition-all placeholder:text-gray-200 bg-gray-50"
-                                placeholder="-"
-                            />
-                        ))}
-                    </div>
-
-                    {feedback && (
-                        <div
-                            role="alert"
-                            className={`flex items-start gap-2 p-3.5 rounded-2xl text-sm font-medium mb-6 ${
-                                feedback.type === 'success' ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'
-                            }`}
-                        >
-                            <AlertCircle size={18} className="shrink-0 mt-0.5" />
-                            <span>{feedback.text}</span>
-                        </div>
-                    )}
-
-                    <p className="text-sm font-medium text-text-muted mb-8">
-                        Não recebeu?{' '}
-                        {cooldown > 0 ? (
-                            <span className="text-gray-400">Reenviar em {cooldown}s</span>
-                        ) : (
-                            <button
-                                type="button"
-                                onClick={() => void handleResend()}
-                                disabled={isResending}
-                                className="text-primary font-bold hover:underline disabled:opacity-50"
-                            >
-                                {isResending ? 'A reenviar...' : 'Reenviar código'}
-                            </button>
-                        )}
-                    </p>
-
-                    <Button onClick={handleVerify} size="lg" className="w-full" disabled={otp.some(d => !d) || isLoading}>
-                        {isLoading ? <Loader2 className="animate-spin" size={20} /> : 'Verificar'}
-                    </Button>
-                </div>
-            </div>
-        </div>
+            <Button
+                onClick={() => void handleVerify()}
+                className="w-full h-14 rounded-2xl bg-[#101b0d] hover:bg-black text-white text-base font-extrabold shadow-sm"
+                disabled={otp.some((d) => !d) || isLoading}
+            >
+                {isLoading ? <Loader2 className="animate-spin" size={20} /> : 'Verificar'}
+            </Button>
+        </AuthPageShell>
     );
 }
