@@ -4,10 +4,33 @@ import { supabase } from '../lib/supabase';
 import { EliftIntelligence } from '../lib/elift-intelligence';
 import { TripService } from '../services/trip.service';
 import { isTerminalTripStatus } from '../services/trip-realtime';
-import { parseTripDistance, parseTripDuration, validateTripRequest } from '../services/trip-request.validation';
+import { parseTripDistance, parseTripDuration, parseTripMoney, validateTripRequest } from '../services/trip-request.validation';
 import { createOrRecoverActiveTrip } from '../services/trip-request.resilience';
 import { GeoService } from '../services/geo.service';
+import { TripDispatchService, normalizeUuidList } from '../services/trip-dispatch.service';
 import type { TripStatus, TripDetails, Message, PromoCode, SavedPlace } from '../types/trip';
+
+interface OfflineQueueItem {
+    id: string;
+    action: 'completeTrip' | 'cancelTrip';
+    payload: {
+        tripId: string;
+        version: number;
+        driverId?: string;
+        reason?: string;
+    };
+}
+
+interface RealtimeTripPayload {
+    eventType: string;
+    new: Record<string, unknown> | null;
+    old: Record<string, unknown> | null;
+}
+
+interface RealtimeMessagePayload {
+    eventType: string;
+    new: Message | null;
+}
 
 interface TripState {
     status: TripStatus;
@@ -26,11 +49,12 @@ interface TripState {
     isWaitingActive: boolean; // Bloco 7.4
     waitingStartTime: number | null; // Bloco 7.4
     stopArrivalTime: number | null; // Bloco 7.5
-    offlineQueue: Array<{ action: string; payload: any; id: string }>; // New: Offline Queue
+    offlineQueue: OfflineQueueItem[]; // New: Offline Queue
 
     // Actions
     setUserRole: (role: 'PASSENGER' | 'DRIVER' | 'FLEET') => Promise<void>;
     requestTrip: (details: Omit<TripDetails, 'id'>) => Promise<void>;
+    updateOfferState: (offer: { offeredDriverId: string | null; offerExpiresAt: string | null; rejectedDriverIds: string[] }) => void;
     acceptTrip: (tripId: string) => Promise<void>;
     arriveAtPickup: (tripId: string) => Promise<void>;
     startTrip: (tripId: string) => Promise<void>;
@@ -50,7 +74,7 @@ interface TripState {
 
     // Resilience Actions
     rehydrateActiveTrip: () => Promise<void>;
-    logEvent: (tripId: string, eventType: string, payload?: any) => Promise<void>;
+    logEvent: (tripId: string, eventType: string, payload?: Record<string, unknown>) => Promise<void>;
 
     // Saved Places Actions
     fetchSavedPlaces: () => Promise<void>;
@@ -62,7 +86,7 @@ interface TripState {
 
     // Realtime
     subscribeToTrips: () => void;
-    mapTripToDetails: (trip: any) => TripDetails;
+    mapTripToDetails: (trip: Record<string, unknown>) => TripDetails;
 
     // Auth
     logout: () => Promise<void>;
@@ -97,10 +121,30 @@ export const useTripStore = create<TripState>()(
 
             setActivePromo: (promo) => set({ activePromo: promo }),
 
+            updateOfferState: (offer) =>
+                set((state) => ({
+                    tripDetails: state.tripDetails
+                        ? {
+                            ...state.tripDetails,
+                            offeredDriverId: offer.offeredDriverId,
+                            offerExpiresAt: offer.offerExpiresAt,
+                            rejectedDriverIds: offer.rejectedDriverIds,
+                        }
+                        : null,
+                })),
+
             fetchSavedPlaces: async () => {
                 const { data: { user } } = await supabase.auth.getUser();
                 if (!user) return;
-                const { data } = await supabase.from('saved_places').select('*').eq('user_id', user.id);
+                const { data, error } = await supabase
+                    .from('saved_places')
+                    .select('*')
+                    .eq('user_id', user.id)
+                    .order('created_at', { ascending: false });
+                if (error) {
+                    console.error('Error fetching saved places:', error);
+                    return;
+                }
                 if (data) set({ savedPlaces: data });
             },
 
@@ -108,23 +152,37 @@ export const useTripStore = create<TripState>()(
                 const { data: { user } } = await supabase.auth.getUser();
                 if (!user) return;
 
-                // Upsert logic based on name+user_id? Or just insert?
-                // For simplicity, if type is 'home' or 'work', we update existing.
                 if (place.type === 'home' || place.type === 'work') {
-                    // Delete existing of same type to avoid duplicates (simplest logic)
-                    await supabase.from('saved_places').delete().eq('user_id', user.id).eq('type', place.type);
+                    const { error: deleteErr } = await supabase
+                        .from('saved_places')
+                        .delete()
+                        .eq('user_id', user.id)
+                        .eq('type', place.type);
+                    if (deleteErr) throw deleteErr;
                 }
 
-                const { data, error } = await supabase.from('saved_places').insert({ ...place, user_id: user.id }).select().single();
+                const { data, error } = await supabase
+                    .from('saved_places')
+                    .insert({ ...place, user_id: user.id })
+                    .select()
+                    .single();
                 if (error) {
                     console.error('Error saving place:', error);
-                    return;
+                    throw error;
                 }
 
-                // Update local state
-                set(state => ({ savedPlaces: [...state.savedPlaces.filter(p => p.address !== place.address), data] }));
-                // Re-fetch to be safe/clean
-                get().fetchSavedPlaces();
+                set((state) => ({
+                    savedPlaces: [
+                        ...state.savedPlaces.filter((p) => {
+                            if (place.type === 'home' || place.type === 'work') {
+                                return p.type !== place.type;
+                            }
+                            return p.address !== place.address;
+                        }),
+                        data
+                    ]
+                }));
+                void get().fetchSavedPlaces();
             },
 
             deleteSavedPlace: async (id) => {
@@ -139,7 +197,7 @@ export const useTripStore = create<TripState>()(
 
                 if (error) {
                     console.error('Error deleting saved place:', error);
-                    return;
+                    throw error;
                 }
 
                 set((state) => ({
@@ -182,7 +240,7 @@ export const useTripStore = create<TripState>()(
                         actor: role,
                         payload
                     });
-                } catch (e) {
+                } catch {
                     console.warn('[Audit Log] Failed to save event (table likely missing):', eventType);
                 }
             },
@@ -277,23 +335,42 @@ export const useTripStore = create<TripState>()(
                     );
 
                     if (data) {
+                        const mappedDetails = get().mapTripToDetails(data);
                         set({
-                            status: data.status,
-                            tripDetails: get().mapTripToDetails(data),
-                            tripVersion: data.trip_version || 1,
+                            status: data.status as TripStatus,
+                            tripDetails: mappedDetails,
+                            tripVersion: (typeof data.trip_version === 'number' ? data.trip_version : 1),
                             activePromo: null
                         });
                         get().subscribeToTrips();
                         if (recovered) return;
 
-                        get().logEvent(data.id, 'REQUESTED', {
+                        if (
+                            typeof details.originLat === 'number'
+                            && typeof details.originLng === 'number'
+                        ) {
+                            const initialOffer = await TripDispatchService.assignInitialOffer(
+                                String(data.id),
+                                details.originLat,
+                                details.originLng,
+                                details.serviceId
+                            );
+                            if (initialOffer.supported && initialOffer.offeredDriverId) {
+                                get().updateOfferState({
+                                    offeredDriverId: initialOffer.offeredDriverId,
+                                    offerExpiresAt: initialOffer.offerExpiresAt,
+                                    rejectedDriverIds: initialOffer.rejectedDriverIds,
+                                });
+                            }
+                        }
+
+                        void get().logEvent(String(data.id), 'REQUESTED', {
                             serviceId: details.serviceId,
                             paymentMethod: details.paymentMethod || 'CASH'
                         });
-
                     }
 
-                } catch (err: any) {
+                } catch (err: unknown) {
                     console.error('Error requesting trip:', err);
                     throw err;
                 } finally {
@@ -378,7 +455,7 @@ export const useTripStore = create<TripState>()(
                     // OFFLINE CHECK
                     if (!navigator.onLine) {
                         // Queue Action
-                        const queueItem = { action: 'completeTrip', payload: { tripId, version: newVersion, driverId: trip.driverId }, id: crypto.randomUUID() };
+                        const queueItem: OfflineQueueItem = { action: 'completeTrip', payload: { tripId, version: newVersion, driverId: trip.driverId }, id: crypto.randomUUID() };
                         set((state) => ({
                             offlineQueue: [...state.offlineQueue, queueItem],
                             tripVersion: newVersion, // Optimistic update
@@ -407,7 +484,7 @@ export const useTripStore = create<TripState>()(
 
                     // OFFLINE CHECK
                     if (!navigator.onLine) {
-                        const queueItem = { action: 'cancelTrip', payload: { tripId, reason, version: newVersion }, id: crypto.randomUUID() };
+                        const queueItem: OfflineQueueItem = { action: 'cancelTrip', payload: { tripId, reason, version: newVersion }, id: crypto.randomUUID() };
                         set((state) => ({
                             offlineQueue: [...state.offlineQueue, queueItem],
                             tripVersion: newVersion,
@@ -449,7 +526,7 @@ export const useTripStore = create<TripState>()(
                             // Ideally Service should handle "Complete Trip + Transaction" atomically.
                             // Leaving as is for now: The offline queue mainly ensures the STATUS update reaches server.
                         } else if (item.action === 'cancelTrip') {
-                            await TripService.cancelTrip(item.payload.tripId, item.payload.reason, item.payload.version);
+                            await TripService.cancelTrip(item.payload.tripId, item.payload.reason || 'cancelled', item.payload.version);
                         }
                     } catch (e) {
                         console.error('[Sync] Failed item:', item, e);
@@ -627,7 +704,7 @@ export const useTripStore = create<TripState>()(
                     .on(
                         'postgres_changes',
                         { event: '*', schema: 'public', table: 'trips' },
-                        (payload: any) => {
+                        (payload: RealtimeTripPayload) => {
                             const state = get();
                             const role = state.userRole;
                             const userId = state.userId;
@@ -639,7 +716,7 @@ export const useTripStore = create<TripState>()(
 
                             const newTrip = payload.new;
                             const oldTrip = payload.old;
-                            const dbVersion = newTrip?.trip_version || 0;
+                            const dbVersion = typeof newTrip?.trip_version === 'number' ? newTrip.trip_version : 0;
 
                             // Deep Sync: Versioning logic
                             if (dbVersion < state.tripVersion && payload.eventType === 'UPDATE') {
@@ -651,45 +728,40 @@ export const useTripStore = create<TripState>()(
 
                             if (!newTrip && payload.eventType !== 'DELETE') return;
 
+                            const nextStatus = typeof newTrip?.status === 'string' ? (newTrip.status as TripStatus) : null;
+
                             // Ignore late terminal events when IDLE, but keep completed/cancelled passenger trips
                             // visible briefly so TripActiveView can show the receipt, rating, or cancellation notice.
-                            if (newTrip && isTerminalTripStatus(newTrip.status)) {
+                            if (newTrip && nextStatus && isTerminalTripStatus(nextStatus)) {
                                 if (state.status === 'IDLE' || !state.tripDetails) {
                                     return;
                                 }
                                 if (state.tripDetails.id === newTrip.id) {
-                                    if (role === 'PASSENGER') {
-                                        set({
-                                            status: newTrip.status,
-                                            tripDetails: get().mapTripToDetails(newTrip),
-                                            tripVersion: dbVersion,
-                                            cancellationReason: newTrip.cancellation_reason || null
-                                        });
-                                    } else {
-                                        get().resetTrip();
-                                    }
+                                    set({
+                                        status: nextStatus,
+                                        tripDetails: get().mapTripToDetails(newTrip),
+                                        tripVersion: dbVersion,
+                                        cancellationReason: typeof newTrip.cancellation_reason === 'string' ? newTrip.cancellation_reason : null
+                                    });
                                 }
                                 return;
                             }
 
                             // DRIVER LOGIC: See new 'REQUESTING' trips or trips assigned to them
-                            if (role === 'DRIVER' && newTrip) {
-                                // If it's a trip assigned to THIS driver
+                            if (role === 'DRIVER' && newTrip && nextStatus) {
                                 if (newTrip.driver_id === userId) {
-                                    set({ status: newTrip.status, tripDetails: get().mapTripToDetails(newTrip), tripVersion: dbVersion });
+                                    set({ status: nextStatus, tripDetails: get().mapTripToDetails(newTrip), tripVersion: dbVersion });
                                 }
-                                // If a trip was accepted by someone else, and we were looking at it
-                                else if (oldTrip && !newTrip?.driver_id && get().tripDetails?.id === oldTrip.id && newTrip?.status !== 'REQUESTING') {
+                                else if (oldTrip && !newTrip?.driver_id && get().tripDetails?.id === oldTrip.id && nextStatus !== 'REQUESTING') {
                                     set({ status: 'IDLE', tripDetails: null, tripVersion: 0 });
                                 }
                             }
                             // PASSENGER LOGIC: Only see updates for THEIR trip
-                            else if (role === 'PASSENGER' && newTrip) {
+                            else if (role === 'PASSENGER' && newTrip && nextStatus) {
                                 const currentTripId = state.tripDetails?.id;
 
                                 if (newTrip.id === currentTripId || newTrip.passenger_id === userId) {
-                                    console.log(`[Realtime Sync V2.1] Updating to ${newTrip.status} (v${dbVersion})`);
-                                    set({ status: newTrip.status, tripDetails: get().mapTripToDetails(newTrip), tripVersion: dbVersion });
+                                    set({ status: nextStatus, tripDetails: get().mapTripToDetails(newTrip), tripVersion: dbVersion });
                                 }
                             }
                         }
@@ -702,42 +774,40 @@ export const useTripStore = create<TripState>()(
                     .on(
                         'postgres_changes',
                         { event: '*', schema: 'public', table: 'messages' }, // Listen to all events (INSERT/UPDATE)
-                        async (payload: any) => {
+                        async (payload: RealtimeMessagePayload) => {
                             const currentTrip = get().tripDetails;
-                            if (!currentTrip || !payload.new || payload.new.trip_id !== currentTrip.id) return;
+                            const msg = payload.new;
+                            if (!currentTrip || !msg || msg.trip_id !== currentTrip.id) return;
 
                             const { data: { user } } = await supabase.auth.getUser();
                             if (!user) return;
 
                             if (payload.eventType === 'INSERT') {
-                                // 1. If I am the receiver, mark as DELIVERED in the database
-                                if (payload.new.sender_id !== user.id && payload.new.status === 'sent') {
+                                if (msg.sender_id !== user.id && msg.status === 'sent') {
                                     supabase.from('messages')
                                         .update({ status: 'delivered', delivered_at: new Date().toISOString() })
-                                        .eq('id', payload.new.id)
-                                        .then(); // Fire and forget
+                                        .eq('id', msg.id)
+                                        .then();
                                 }
 
-                                // 2. Avoid double-adding if it was the local user (handled by optimistic)
                                 set((state) => {
-                                    const exists = state.messages.some(m => m.id === payload.new.id);
+                                    const exists = state.messages.some(m => m.id === msg.id);
                                     if (exists) return state;
                                     const pendingIndex = state.messages.findIndex(m =>
                                         m.status === 'sending' &&
-                                        m.sender_id === payload.new.sender_id &&
-                                        m.content === payload.new.content
+                                        m.sender_id === msg.sender_id &&
+                                        m.content === msg.content
                                     );
                                     if (pendingIndex >= 0) {
                                         const messages = [...state.messages];
-                                        messages[pendingIndex] = payload.new;
+                                        messages[pendingIndex] = msg;
                                         return { messages };
                                     }
-                                    return { messages: [...state.messages, payload.new] };
+                                    return { messages: [...state.messages, msg] };
                                 });
                             } else if (payload.eventType === 'UPDATE') {
-                                // Handle 'delivered' and 'read' updates
                                 set((state) => ({
-                                    messages: state.messages.map(m => m.id === payload.new.id ? payload.new : m)
+                                    messages: state.messages.map(m => m.id === msg.id ? msg : m)
                                 }));
                             }
                         }
@@ -758,38 +828,41 @@ export const useTripStore = create<TripState>()(
                 }
             },
 
-            mapTripToDetails: (trip: Record<string, any>): TripDetails => {
+            mapTripToDetails: (trip: Record<string, unknown>): TripDetails => {
                 // Defensive parsing for price to avoid NaN
-                const rawPrice = trip.price?.toString() || '0';
-                const cleanPrice = parseFloat(rawPrice.replace(/[^0-9.]/g, '')) || 0;
+                const parsedPrice = parseTripMoney(trip.price);
+                const cleanPrice = Number.isFinite(parsedPrice) ? parsedPrice : 0;
 
                 // Defensive coordinates parsing
-                const parseCoord = (val: any) => {
-                    const parsed = parseFloat(val);
-                    return isNaN(parsed) ? undefined : parsed;
+                const parseCoord = (val: unknown) => {
+                    const parsed = parseFloat(String(val ?? ''));
+                    return Number.isNaN(parsed) ? undefined : parsed;
                 };
 
                 return {
-                    id: trip.id,
-                    serviceId: trip.service_type || 'drive',
-                    origin: trip.origin_address,
-                    destination: trip.destination_address,
+                    id: String(trip.id ?? ''),
+                    serviceId: typeof trip.service_type === 'string' ? trip.service_type : 'drive',
+                    origin: typeof trip.origin_address === 'string' ? trip.origin_address : '',
+                    destination: typeof trip.destination_address === 'string' ? trip.destination_address : '',
                     price: cleanPrice,
                     distance: `${trip.distance_km || 0} km`,
                     duration: `${trip.duration_min || 0} min`,
-                    passengerId: trip.passenger_id,
-                    driverId: trip.driver_id,
+                    passengerId: typeof trip.passenger_id === 'string' ? trip.passenger_id : undefined,
+                    driverId: typeof trip.driver_id === 'string' ? trip.driver_id : undefined,
+                    offeredDriverId: typeof trip.offered_driver_id === 'string' ? trip.offered_driver_id : null,
+                    offerExpiresAt: typeof trip.offer_expires_at === 'string' ? trip.offer_expires_at : null,
+                    rejectedDriverIds: normalizeUuidList(trip.rejected_driver_ids),
                     originLat: parseCoord(trip.origin_lat),
                     originLng: parseCoord(trip.origin_lng),
                     destLat: parseCoord(trip.dest_lat),
                     destLng: parseCoord(trip.dest_lng),
-                    waitingTimeMin: trip.waiting_time_minutes,
-                    waitingTimeCost: trip.waiting_time_cost,
-                    stops: trip.stops,
-                    securityPin: undefined, // Column missing in DB for now
-                    isCriticalZone: trip.is_critical_zone,
-                    basePrice: trip.base_price,
-                    routeAdjustmentCost: trip.route_adjustment_cost
+                    waitingTimeMin: typeof trip.waiting_time_minutes === 'number' ? trip.waiting_time_minutes : undefined,
+                    waitingTimeCost: typeof trip.waiting_time_cost === 'number' ? trip.waiting_time_cost : undefined,
+                    stops: Array.isArray(trip.stops) ? trip.stops : undefined,
+                    securityPin: undefined,
+                    isCriticalZone: typeof trip.is_critical_zone === 'boolean' ? trip.is_critical_zone : undefined,
+                    basePrice: typeof trip.base_price === 'number' ? trip.base_price : undefined,
+                    routeAdjustmentCost: typeof trip.route_adjustment_cost === 'number' ? trip.route_adjustment_cost : undefined
                 };
             },
 

@@ -1,46 +1,87 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { supabase } from '../lib/supabase';
-import type { Transaction } from '../types/wallet';
+import { GeoService } from '../services/geo.service';
+import { formatSupabaseError } from '../services/trip-dispatch-core';
+import { computeDriverMetricsFromTrips, type DriverMetrics } from '../services/driver-metrics';
 
-interface DriverMetrics {
-    tripsToday: number;
-    earningsToday: number;
-    rating: number;
-    acceptanceRate: number;
-}
+export type { DriverMetrics };
 
-interface IncomingRequest {
+export interface IncomingRequest {
     id: string;
     origin: string;
     destination: string;
     price: number;
     distance: string;
     duration: string;
-    [key: string]: any;
+    [key: string]: unknown;
+}
+
+export interface DriverVehicleInfo {
+    make: string | null;
+    model: string | null;
+    plate: string | null;
+    color: string | null;
+    year: number | null;
+    serviceType: string;
+    source: 'assignment' | 'driver' | 'none';
+}
+
+export interface DriverAccountInfo {
+    documentStatus: 'PENDING' | 'APPROVED' | 'REJECTED' | 'INCOMPLETE';
+    serviceType: string;
+    fleetId: string | null;
+    fleetName: string | null;
+    fleetType: 'INDIVIDUAL' | 'CORPORATE' | null;
+    vehicle: DriverVehicleInfo;
 }
 
 interface DriverState {
     isOnline: boolean;
     metrics: DriverMetrics;
+    accountInfo: DriverAccountInfo;
     isLocationTracking: boolean;
     incomingRequests: IncomingRequest[];
-    walletBalance: number;
+    walletBalance: number | null;
+    walletError: string | null;
+    statusError: string | null;
     fleetType: 'INDIVIDUAL' | 'CORPORATE';
 
-    // Actions
-    setOnlineStatus: (status: boolean) => Promise<void>;
+    setOnlineStatus: (status: boolean, coords?: { lat: number; lng: number } | null) => Promise<boolean>;
+    sendHeartbeat: (coords?: { lat: number; lng: number } | null) => Promise<void>;
     updateLocation: (lat: number, lng: number) => Promise<void>;
+    updateServiceType: (serviceType: string) => Promise<boolean>;
     fetchMetrics: () => Promise<void>;
-
-    // Request Actions
     addRequest: (req: IncomingRequest) => void;
     ignoreRequest: (reqId: string) => void;
-
-    // Financials
     fetchBalance: (userId: string) => Promise<void>;
     fetchFleetInfo: (userId: string) => Promise<void>;
-    toggleOnline: (status: boolean) => Promise<void>; // Alias for setOnlineStatus with checks
+    toggleOnline: (status: boolean, coords?: { lat: number; lng: number } | null) => Promise<boolean>;
+}
+
+const DEFAULT_ACCOUNT_INFO: DriverAccountInfo = {
+    documentStatus: 'INCOMPLETE',
+    serviceType: 'drive',
+    fleetId: null,
+    fleetName: null,
+    fleetType: null,
+    vehicle: {
+        make: null,
+        model: null,
+        plate: null,
+        color: null,
+        year: null,
+        serviceType: 'drive',
+        source: 'none',
+    },
+};
+
+function isMissingColumnError(error: unknown): boolean {
+    if (!error || typeof error !== 'object') return false;
+    const record = error as { code?: unknown; message?: unknown };
+    const code = typeof record.code === 'string' ? record.code : '';
+    const msg = typeof record.message === 'string' ? record.message.toLowerCase() : '';
+    return code === '42703' || code === 'PGRST204' || msg.includes('column');
 }
 
 export const useDriverStore = create<DriverState>()(
@@ -49,94 +90,285 @@ export const useDriverStore = create<DriverState>()(
             isOnline: false,
             isLocationTracking: false,
             incomingRequests: [],
-            walletBalance: 0,
+            walletBalance: null,
+            walletError: null,
+            statusError: null,
             fleetType: 'INDIVIDUAL',
+            accountInfo: DEFAULT_ACCOUNT_INFO,
             metrics: {
                 tripsToday: 0,
                 earningsToday: 0,
-                rating: 0,
-                acceptanceRate: 100
+                weekEarnings: 0,
+                totalTrips: 0,
+                rating: null,
+                acceptanceRate: null,
             },
 
-            setOnlineStatus: async (status: boolean) => {
+            setOnlineStatus: async (status: boolean, coords?: { lat: number; lng: number } | null) => {
+                set({ statusError: null });
                 try {
                     const { data: { user } } = await supabase.auth.getUser();
-                    if (!user) return;
+                    if (!user) {
+                        set({ statusError: 'Sessão expirada. Inicie sessão novamente.' });
+                        return false;
+                    }
+
+                    const nowIso = new Date().toISOString();
+                    const payload: Record<string, unknown> = {
+                        id: user.id,
+                        is_online: status,
+                        last_seen: nowIso,
+                    };
+
+                    if (coords && GeoService.isValidCoordinates(coords.lat, coords.lng)) {
+                        payload.lat = coords.lat;
+                        payload.lng = coords.lng;
+                    }
 
                     const { error } = await supabase
                         .from('drivers')
-                        .update({ is_online: status })
-                        .eq('id', user.id);
+                        .upsert(payload, { onConflict: 'id' });
 
-                    if (error) throw error;
+                    if (error) {
+                        // Retry with minimal payload if schema does not yet contain optional columns.
+                        if (isMissingColumnError(error)) {
+                            const minimalPayload: Record<string, unknown> = {
+                                id: user.id,
+                                is_online: status,
+                                ...(coords && GeoService.isValidCoordinates(coords.lat, coords.lng)
+                                    ? { lat: coords.lat, lng: coords.lng }
+                                    : {}),
+                            };
+                            const { error: retryErr } = await supabase
+                                .from('drivers')
+                                .upsert(minimalPayload, { onConflict: 'id' });
+                            if (retryErr) throw retryErr;
+                        } else {
+                            throw error;
+                        }
+                    }
 
                     set({
                         isOnline: status,
                         isLocationTracking: status,
-                        ...(status ? {} : { incomingRequests: [] })
+                        ...(status ? {} : { incomingRequests: [] }),
                     });
+                    return true;
                 } catch (err) {
+                    const readable = formatSupabaseError(err, 'Não foi possível actualizar o estado do turno.');
                     console.error('Failed to set online status:', err);
+                    set({ statusError: readable });
+                    return false;
                 }
             },
 
-            toggleOnline: async (status) => {
-                return get().setOnlineStatus(status);
+            toggleOnline: async (status, coords) => get().setOnlineStatus(status, coords),
+
+            sendHeartbeat: async (coords) => {
+                if (!get().isOnline) return;
+                try {
+                    const { data: { user } } = await supabase.auth.getUser();
+                    if (!user) return;
+
+                    const payload: Record<string, unknown> = {
+                        id: user.id,
+                        is_online: true,
+                        last_seen: new Date().toISOString(),
+                    };
+                    if (coords && GeoService.isValidCoordinates(coords.lat, coords.lng)) {
+                        payload.lat = coords.lat;
+                        payload.lng = coords.lng;
+                    }
+
+                    const { error } = await supabase
+                        .from('drivers')
+                        .upsert(payload, { onConflict: 'id' });
+
+                    if (error && !isMissingColumnError(error)) {
+                        console.warn('Driver heartbeat warning:', formatSupabaseError(error, 'heartbeat error'));
+                    }
+                } catch (err) {
+                    console.warn('Driver heartbeat error:', err);
+                }
             },
 
             updateLocation: async (lat, lng) => {
-                if (!get().isOnline) return;
+                if (!get().isOnline || !GeoService.isValidCoordinates(lat, lng)) return;
                 const { data: { user } } = await supabase.auth.getUser();
                 if (!user) return;
 
                 const { error } = await supabase
                     .from('drivers')
-                    .update({ lat, lng, last_seen: new Date().toISOString() })
-                    .eq('id', user.id);
+                    .upsert(
+                        {
+                            id: user.id,
+                            lat,
+                            lng,
+                            is_online: true,
+                            last_seen: new Date().toISOString(),
+                        },
+                        { onConflict: 'id' }
+                    );
 
                 if (error) console.error('Loc update failed', error);
+            },
+
+            updateServiceType: async (serviceType: string) => {
+                try {
+                    const { data: { user } } = await supabase.auth.getUser();
+                    if (!user) return false;
+                    const { error } = await supabase
+                        .from('drivers')
+                        .upsert({ id: user.id, service_type: serviceType }, { onConflict: 'id' });
+                    if (error) throw error;
+                    set((state) => ({
+                        accountInfo: {
+                            ...state.accountInfo,
+                            serviceType,
+                            vehicle: { ...state.accountInfo.vehicle, serviceType },
+                        },
+                    }));
+                    return true;
+                } catch (err) {
+                    console.error('Failed to update driver service type:', err);
+                    return false;
+                }
             },
 
             fetchMetrics: async () => {
                 const { data: { user } } = await supabase.auth.getUser();
                 if (!user) return;
 
-                const today = new Date();
-                today.setHours(0, 0, 0, 0);
-
                 try {
-                    // 1. Contar viagens concluídas hoje
-                    const { count: tripsToday } = await supabase
-                        .from('trips')
-                        .select('*', { count: 'exact', head: true })
-                        .eq('driver_id', user.id)
-                        .eq('status', 'COMPLETED')
-                        .gte('created_at', today.toISOString());
+                    const [
+                        tripsResult,
+                        driverResult,
+                        profileResult,
+                        rejectedOffersResult,
+                        assignmentResult,
+                    ] = await Promise.all([
+                        supabase
+                            .from('trips')
+                            .select('status, price, created_at')
+                            .eq('driver_id', user.id),
+                        supabase
+                            .from('drivers')
+                            .select('*')
+                            .eq('id', user.id)
+                            .maybeSingle(),
+                        supabase
+                            .from('profiles')
+                            .select('rating, fleet_id')
+                            .eq('id', user.id)
+                            .maybeSingle(),
+                        supabase
+                            .from('trips')
+                            .select('id', { count: 'exact', head: true })
+                            .contains('rejected_driver_ids', [user.id]),
+                        supabase
+                            .from('assignments')
+                            .select('vehicle_id, vehicles(plate, model, year, type)')
+                            .eq('driver_id', user.id)
+                            .eq('status', 'ACTIVE')
+                            .maybeSingle(),
+                    ]);
 
-                    // 2. Somar ganhos de hoje (Transações tipo CREDIT ligadas a viagens)
-                    const { data: earnings } = await supabase
-                        .from('transactions')
-                        .select('amount')
-                        .eq('driver_id', user.id)
-                        .eq('type', 'CREDIT')
-                        .gte('created_at', today.toISOString());
+                    const driverRow = (driverResult.data as Record<string, unknown> | null) ?? null;
+                    const profileRow = (profileResult.data as { rating?: number | null; fleet_id?: string | null } | null) ?? null;
+                    const trips = Array.isArray(tripsResult.data) ? tripsResult.data : [];
+                    const rejectedCount = !rejectedOffersResult.error && typeof rejectedOffersResult.count === 'number'
+                        ? rejectedOffersResult.count
+                        : 0;
 
-                    const earningsToday = earnings?.reduce((acc: number, tx: Pick<Transaction, 'amount'>) => acc + (tx.amount || 0), 0) || 0;
+                    const storedTotalTrips = typeof driverRow?.total_trips === 'number' ? driverRow.total_trips : null;
+                    const storedRating = typeof driverRow?.rating === 'number'
+                        ? driverRow.rating
+                        : (typeof profileRow?.rating === 'number' ? profileRow.rating : null);
 
-                    // 3. Obter rating médio (Simulado por enquanto ou da tabela de profiles/drivers se existir)
-                    const { data: profile } = await supabase
-                        .from('profiles')
-                        .select('rating')
-                        .eq('id', user.id)
-                        .single();
+                    const computedMetrics = computeDriverMetricsFromTrips({
+                        trips,
+                        storedTotalTrips,
+                        storedRating,
+                        rejectedCount,
+                    });
+
+                    const rawDocStatus = typeof driverRow?.document_status === 'string'
+                        ? driverRow.document_status.toUpperCase()
+                        : (driverRow?.license_url && driverRow?.id_card_url ? 'PENDING' : 'INCOMPLETE');
+                    const documentStatus: DriverAccountInfo['documentStatus'] =
+                        rawDocStatus === 'APPROVED' || rawDocStatus === 'PENDING' || rawDocStatus === 'REJECTED'
+                            ? rawDocStatus
+                            : 'INCOMPLETE';
+
+                    const assignmentVehicleRaw = (assignmentResult.data as { vehicles?: unknown } | null)?.vehicles;
+                    const assignmentVehicle = Array.isArray(assignmentVehicleRaw)
+                        ? (assignmentVehicleRaw[0] as { plate?: string; model?: string; year?: number; type?: string } | undefined)
+                        : (assignmentVehicleRaw as { plate?: string; model?: string; year?: number; type?: string } | null);
+
+                    const driverServiceType = typeof driverRow?.service_type === 'string' && driverRow.service_type
+                        ? driverRow.service_type
+                        : 'drive';
+
+                    let vehicle: DriverVehicleInfo = {
+                        make: null,
+                        model: null,
+                        plate: null,
+                        color: null,
+                        year: null,
+                        serviceType: driverServiceType,
+                        source: 'none',
+                    };
+
+                    if (assignmentVehicle && (assignmentVehicle.plate || assignmentVehicle.model)) {
+                        vehicle = {
+                            make: null,
+                            model: assignmentVehicle.model ?? null,
+                            plate: assignmentVehicle.plate ?? null,
+                            color: null,
+                            year: typeof assignmentVehicle.year === 'number' ? assignmentVehicle.year : null,
+                            serviceType: driverServiceType,
+                            source: 'assignment',
+                        };
+                    } else if (driverRow && (driverRow.vehicle_make || driverRow.vehicle_model || driverRow.vehicle_plate)) {
+                        vehicle = {
+                            make: typeof driverRow.vehicle_make === 'string' ? driverRow.vehicle_make : null,
+                            model: typeof driverRow.vehicle_model === 'string' ? driverRow.vehicle_model : null,
+                            plate: typeof driverRow.vehicle_plate === 'string' ? driverRow.vehicle_plate : null,
+                            color: typeof driverRow.vehicle_color === 'string' ? driverRow.vehicle_color : null,
+                            year: null,
+                            serviceType: driverServiceType,
+                            source: 'driver',
+                        };
+                    }
+
+                    const fleetId = (typeof driverRow?.fleet_id === 'string' ? driverRow.fleet_id : null)
+                        ?? profileRow?.fleet_id
+                        ?? null;
+                    let fleetName: string | null = null;
+                    let fleetType: 'INDIVIDUAL' | 'CORPORATE' | null = null;
+                    if (fleetId) {
+                        const { data: fleetData } = await supabase
+                            .from('fleets')
+                            .select('name, type')
+                            .eq('id', fleetId)
+                            .maybeSingle();
+                        if (fleetData) {
+                            fleetName = fleetData.name ?? null;
+                            fleetType = fleetData.type === 'CORPORATE' ? 'CORPORATE' : 'INDIVIDUAL';
+                        }
+                    }
 
                     set({
-                        metrics: {
-                            tripsToday: tripsToday || 0,
-                            earningsToday: earningsToday,
-                            rating: profile?.rating || 5.0,
-                            acceptanceRate: 98 // Manter fixo ou calcular se houver logs de rejeição
-                        }
+                        metrics: computedMetrics,
+                        fleetType: fleetType ?? 'INDIVIDUAL',
+                        accountInfo: {
+                            documentStatus,
+                            serviceType: driverServiceType,
+                            fleetId,
+                            fleetName,
+                            fleetType,
+                            vehicle,
+                        },
                     });
                 } catch (err) {
                     console.error('Error fetching driver metrics:', err);
@@ -145,17 +377,24 @@ export const useDriverStore = create<DriverState>()(
 
             fetchBalance: async (userId) => {
                 try {
-                    const { data: wallet } = await supabase
-                        .from('wallets')
+                    const { data: wallet, error } = await supabase
+                        .from('driver_wallets')
                         .select('balance')
-                        .eq('user_id', userId)
+                        .eq('driver_id', userId)
                         .maybeSingle();
 
-                    if (wallet) {
-                        set({ walletBalance: wallet.balance });
+                    if (error) {
+                        set({ walletError: formatSupabaseError(error, 'Erro ao consultar carteira.') });
+                        return;
                     }
+
+                    set({
+                        walletBalance: typeof wallet?.balance === 'number' ? wallet.balance : 0,
+                        walletError: null,
+                    });
                 } catch (err) {
-                    console.error('Error fetching wallet balance:', err);
+                    console.error('Error fetching driver wallet balance:', err);
+                    set({ walletError: 'Não foi possível consultar o saldo da carteira.' });
                 }
             },
 
@@ -163,12 +402,28 @@ export const useDriverStore = create<DriverState>()(
                 try {
                     const { data: driver } = await supabase
                         .from('drivers')
-                        .select('fleet_type')
+                        .select('fleet_id')
                         .eq('id', userId)
-                        .single();
+                        .maybeSingle();
 
-                    if (driver) {
-                        set({ fleetType: driver.fleet_type as any });
+                    if (!driver?.fleet_id) return;
+                    const { data: fleet } = await supabase
+                        .from('fleets')
+                        .select('name, type')
+                        .eq('id', driver.fleet_id)
+                        .maybeSingle();
+
+                    if (fleet) {
+                        const resolvedType = fleet.type === 'CORPORATE' ? 'CORPORATE' : 'INDIVIDUAL';
+                        set((state) => ({
+                            fleetType: resolvedType,
+                            accountInfo: {
+                                ...state.accountInfo,
+                                fleetId: driver.fleet_id,
+                                fleetName: fleet.name ?? null,
+                                fleetType: resolvedType,
+                            },
+                        }));
                     }
                 } catch (err) {
                     console.error('Error fetching fleet info:', err);
@@ -187,13 +442,18 @@ export const useDriverStore = create<DriverState>()(
             },
 
             ignoreRequest: (reqId) => {
-                set((state) => ({ incomingRequests: state.incomingRequests.filter(r => r.id !== reqId) }));
+                set((state) => ({ incomingRequests: state.incomingRequests.filter((r) => r.id !== reqId) }));
             },
-
         }),
         {
-            name: 'driver-storage',
-            storage: createJSONStorage(() => localStorage),
+            name: 'driver-session-storage',
+            storage: createJSONStorage(() =>
+                typeof window !== 'undefined' ? window.sessionStorage : ({
+                    getItem: () => null,
+                    setItem: () => undefined,
+                    removeItem: () => undefined,
+                } as unknown as Storage)
+            ),
             partialize: (state) => ({ isOnline: state.isOnline, metrics: state.metrics }),
         }
     )

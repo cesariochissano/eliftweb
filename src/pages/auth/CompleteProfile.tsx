@@ -4,7 +4,8 @@ import { User, Camera, Loader2, ArrowRight, AlertCircle } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { supabase } from '../../lib/supabase';
-import { useAuthStore } from '../../stores/useAuthStore';
+import { useAuthStore, needsRoleSelection, getDefaultRouteForRole } from '../../stores/useAuthStore';
+import { formatSupabaseError } from '../../services/trip-dispatch-core';
 
 export default function CompleteProfile() {
     const navigate = useNavigate();
@@ -87,7 +88,7 @@ export default function CompleteProfile() {
                 .getPublicUrl(fileName);
 
             setAvatarUrl(`${publicUrl}?t=${Date.now()}`);
-        } catch (err: any) {
+        } catch (err: unknown) {
             console.error('Avatar upload failed:', err);
             setErrorMessage('Não foi possível carregar a foto agora. Pode concluir o perfil e adicionar mais tarde.');
         } finally {
@@ -117,22 +118,40 @@ export default function CompleteProfile() {
             const { data: { user } } = await supabase.auth.getUser();
             if (!user) throw new Error('Utilizador não encontrado');
 
-            const { error } = await supabase.from('profiles').upsert({
+            const currentProfile = useAuthStore.getState().profile;
+            const keepExistingRole = currentProfile && !needsRoleSelection(currentProfile);
+
+            const basePayload = {
                 id: user.id,
                 first_name: cleanFirst,
                 last_name: cleanLast,
                 phone: `+258${phoneDigits}`,
                 email: email.trim() || null,
-                avatar_url: avatarUrl || null
+                avatar_url: avatarUrl || null,
+                ...(keepExistingRole ? {} : { role: null }),
+            };
+
+            let { error } = await supabase.from('profiles').upsert({
+                ...basePayload,
+                ...(keepExistingRole ? { role_selected: true } : { role_selected: false }),
             });
+
+            if (error && (error.code === '42703' || error.code === 'PGRST204' || String(error.message).toLowerCase().includes('role_selected'))) {
+                const retry = await supabase.from('profiles').upsert(basePayload);
+                error = retry.error;
+            }
 
             if (error) throw error;
 
-            await fetchProfile(user.id);
-            navigate('/auth/role');
-        } catch (err: any) {
+            const updatedProfile = await fetchProfile(user.id);
+            if (needsRoleSelection(updatedProfile)) {
+                navigate('/auth/role');
+            } else {
+                navigate(getDefaultRouteForRole(updatedProfile?.role));
+            }
+        } catch (err: unknown) {
             console.error('Error saving profile:', err);
-            setErrorMessage(err?.message || 'Erro ao guardar perfil. Tente novamente.');
+            setErrorMessage(formatSupabaseError(err, 'Erro ao guardar perfil. Tente novamente.'));
         } finally {
             setLoading(false);
         }

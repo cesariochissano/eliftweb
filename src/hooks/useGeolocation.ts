@@ -1,31 +1,52 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 
 export interface GeolocationState {
     latitude: number | null;
     longitude: number | null;
-    speed: number | null; // in m/s
+    speed: number | null;
     error: string | null;
     loading: boolean;
+    retry: () => void;
 }
 
-export const useGeolocation = (enableTracking = false) => {
-    const [state, setState] = useState<GeolocationState>({
-        latitude: null,
-        longitude: null,
-        speed: null,
-        error: null,
-        loading: true,
+const isGeolocationSupported = () => typeof navigator !== 'undefined' && 'geolocation' in navigator;
+
+export const useGeolocation = (enableTracking = false): GeolocationState => {
+    const [attempt, setAttempt] = useState(0);
+    const [state, setState] = useState<Omit<GeolocationState, 'retry'>>(() => {
+        if (!isGeolocationSupported()) {
+            return {
+                latitude: null,
+                longitude: null,
+                speed: null,
+                error: 'Geolocalização não suportada neste dispositivo',
+                loading: false,
+            };
+        }
+        return {
+            latitude: null,
+            longitude: null,
+            speed: null,
+            error: null,
+            loading: true,
+        };
     });
 
     const watchId = useRef<number | null>(null);
 
+    const retry = useCallback(() => {
+        if (!isGeolocationSupported()) return;
+        setState((prev) => ({ ...prev, error: null, loading: true }));
+        setAttempt((prev) => prev + 1);
+    }, []);
+
     useEffect(() => {
-        if (!navigator.geolocation) {
-            setState(s => ({ ...s, error: 'Geolocalização não suportada', loading: false }));
-            return;
-        }
+        if (!isGeolocationSupported()) return;
+
+        let active = true;
 
         const onSuccess = (position: GeolocationPosition) => {
+            if (!active) return;
             setState({
                 latitude: position.coords.latitude,
                 longitude: position.coords.longitude,
@@ -36,29 +57,36 @@ export const useGeolocation = (enableTracking = false) => {
         };
 
         const onError = (error: GeolocationPositionError) => {
-            setState(s => ({ ...s, error: error.message, loading: false }));
+            if (!active) return;
+            const message = error.code === error.PERMISSION_DENIED
+                ? 'Permissão de localização recusada'
+                : error.code === error.TIMEOUT
+                    ? 'Tempo esgotado ao obter localização'
+                    : error.message || 'Localização indisponível';
+            setState((prev) => ({ ...prev, error: message, loading: false }));
         };
 
         if (enableTracking) {
-            // Watch position
             watchId.current = navigator.geolocation.watchPosition(onSuccess, onError, {
                 enableHighAccuracy: true,
                 timeout: 10000,
-                maximumAge: 0,
+                maximumAge: 15000,
             });
         } else {
-            // Get current position once
             navigator.geolocation.getCurrentPosition(onSuccess, onError, {
                 enableHighAccuracy: true,
+                timeout: 10000,
             });
         }
 
         return () => {
+            active = false;
             if (watchId.current !== null) {
                 navigator.geolocation.clearWatch(watchId.current);
+                watchId.current = null;
             }
         };
-    }, [enableTracking]);
+    }, [enableTracking, attempt]);
 
-    return state;
+    return { ...state, retry };
 };

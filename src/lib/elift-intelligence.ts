@@ -252,7 +252,7 @@ export class EliftIntelligence {
 
     // --- 5. Matching Inteligente (Simulation) ---
     // Returns a score for a driver. Higher is better.
-    static scoreDriverForMatch(driver: any, pickupLat: number, pickupLng: number): number {
+    static scoreDriverForMatch(driver: { lat: number; lng: number; rating?: number | null }, pickupLat: number, pickupLng: number): number {
         let score = 100;
 
         // Proximity (The most important)
@@ -269,8 +269,67 @@ export class EliftIntelligence {
         return score;
     }
 
-    // --- 5. Análise de Performance & Assistente (Simulation) ---
-    static processAssistantMessage(message: string, context: { userRole: 'passenger' | 'driver' | 'fleet', tripStatus: string, userId?: string, stats?: any, tripDetails?: any }): { text: string; action?: string } {
+    static getDriverProactiveInsight(context: {
+        isOnline?: boolean;
+        tripsToday?: number;
+        earningsToday?: number;
+        documentStatus?: string;
+        openRequestsCount?: number;
+        rating?: number | null;
+        now?: Date;
+    }): { label: string; tone: 'accent' | 'warning' | 'neutral' } {
+        const now = context.now ?? new Date();
+        const hour = now.getHours();
+        const isRushHour = (hour >= 7 && hour <= 9) || (hour >= 16 && hour <= 18);
+        const isNight = hour >= 22 || hour <= 4;
+
+        if (context.documentStatus && context.documentStatus !== 'APPROVED') {
+            return {
+                label: 'IA eLift: Complete os documentos na aba Conta para validação completa',
+                tone: 'warning',
+            };
+        }
+        if ((context.openRequestsCount ?? 0) > 0) {
+            return {
+                label: `IA eLift: ${context.openRequestsCount} ${context.openRequestsCount === 1 ? 'pedido aberto' : 'pedidos abertos'} na rede agora`,
+                tone: 'accent',
+            };
+        }
+        if (isRushHour) {
+            return {
+                label: 'IA eLift: Hora de ponta activa (+20% tarifa dinâmica nas zonas centrais)',
+                tone: 'accent',
+            };
+        }
+        if (isNight) {
+            return {
+                label: 'IA eLift: Tarifa nocturna (+30%) activa · priorize locais iluminados',
+                tone: 'accent',
+            };
+        }
+        if ((context.tripsToday ?? 0) > 0) {
+            return {
+                label: `IA eLift: ${context.tripsToday} viagens hoje (${(context.earningsToday ?? 0).toLocaleString('pt-MZ')} MT)`,
+                tone: 'neutral',
+            };
+        }
+        return {
+            label: 'IA eLift: Zonas quentes agora · Baixa, Polana, Xiquelene e Aeroporto',
+            tone: 'neutral',
+        };
+    }
+
+    // --- 5. Análise de Performance & Assistente Contextual ---
+    static processAssistantMessage(
+        message: string,
+        context: {
+            userRole: 'passenger' | 'driver' | 'fleet';
+            tripStatus: string;
+            userId?: string;
+            stats?: Record<string, unknown>;
+            tripDetails?: Record<string, unknown> | null;
+        }
+    ): { text: string; action?: string } {
         const msg = message.toLowerCase();
 
         // --- PASSENGER CONTEXT ---
@@ -291,25 +350,87 @@ export class EliftIntelligence {
 
         // --- DRIVER CONTEXT ---
         if (context.userRole === 'driver') {
-            const earnings = context.stats?.todayEarnings || 0;
-            const trips = context.stats?.todayTrips || 0;
+            const stats = context.stats ?? {};
+            const earningsToday = Number(stats.todayEarnings || 0);
+            const weekEarnings = Number(stats.weekEarnings || 0);
+            const tripsToday = Number(stats.todayTrips || 0);
+            const totalTrips = Number(stats.totalTrips || 0);
+            const walletBalance = typeof stats.walletBalance === 'number' ? stats.walletBalance : 0;
+            const rating = typeof stats.rating === 'number' ? stats.rating : 5.0;
+            const acceptanceRate = typeof stats.acceptanceRate === 'number' ? stats.acceptanceRate : 100;
+            const isFleetDriver = stats.fleetType === 'CORPORATE' || Boolean(stats.fleetId);
+            const openRequestsCount = Number(stats.openRequestsCount || 0);
+            const docStatus = String(stats.documentStatus || 'INCOMPLETE');
 
-            if (msg.includes('ganho') || msg.includes('faturei') || msg.includes('rendimento')) {
-                return { text: `Hoje você já faturou ${earnings.toLocaleString()} MZN em ${trips} viagens. Continue assim!` };
+            if (msg.includes('ola') || msg.includes('olá') || msg.includes('oi') || msg.includes('bom dia') || msg.includes('boa tarde') || msg.includes('boa noite')) {
+                return {
+                    text: `Olá! Hoje soma ${tripsToday} viagens (${earningsToday.toLocaleString('pt-MZ')} MT) e o seu saldo é ${walletBalance.toLocaleString('pt-MZ')} MT. Pergunte sobre ganhos, comissão, procura ou documentos.`
+                };
             }
-            if (msg.includes('meta') || msg.includes('objetivo')) {
-                const remaining = Math.max(0, 5000 - earnings);
-                return { text: remaining > 0 ? `Faltam ${remaining.toLocaleString()} MZN para sua meta diária de 5.000 MZN.` : "Parabéns! Você já atingiu a meta diária de 5.000 MZN!" };
+            if (msg.includes('ganho') || msg.includes('faturei') || msg.includes('rendimento') || msg.includes('resumo') || msg.includes('hoje')) {
+                return {
+                    text: `Resumo real de hoje: ${tripsToday} viagens concluídas, ${earningsToday.toLocaleString('pt-MZ')} MT hoje e ${weekEarnings.toLocaleString('pt-MZ')} MT nos últimos 7 dias (total na conta: ${totalTrips} viagens).`
+                };
             }
-            if (msg.includes('comissão') || msg.includes('taxa')) {
-                return { text: "A comissão do eLift varia entre 10% e 35%, dependendo da sua performance, horário e zona. Motoristas com avaliação alta e muitas viagens pagam menos comissão!" };
+            if (msg.includes('carteira') || msg.includes('saldo')) {
+                return {
+                    text: `O saldo actual da sua carteira de motorista é ${walletBalance.toLocaleString('pt-MZ')} MT. Viagens em dinheiro são recebidas directamente do passageiro no fim do percurso.`
+                };
             }
-            if (msg.includes('cancel')) {
-                return { text: "Cancelamentos excessivos podem afetar sua taxa de aceitação e aumentar sua comissão. Recomendamos cancelar apenas em emergências." };
+            if (msg.includes('comissão') || msg.includes('comissao') || msg.includes('taxa')) {
+                const sampleCommission = EliftIntelligence.calculateCommission({
+                    tripPrice: 1000,
+                    driverRating: rating,
+                    tripsToday,
+                    isFleetDriver,
+                    cancelRate: Math.max(0, 100 - acceptanceRate),
+                });
+                const ratePct = Math.round((sampleCommission / 1000) * 100);
+                return {
+                    text: `Com base nos seus dados reais (${tripsToday} viagens hoje, avaliação ${rating.toFixed(1)}, ${isFleetDriver ? 'motorista de frota' : 'conta individual'}), a comissão estimada actual da plataforma é de ${ratePct}% (entre 10% e 35%, descendo quando passa de 10 e 20 viagens/dia).`
+                };
             }
+            if (msg.includes('procura') || msg.includes('zona') || msg.includes('onde') || msg.includes('dica')) {
+                const hour = new Date().getHours();
+                const peakText = (hour >= 7 && hour <= 9) || (hour >= 16 && hour <= 18)
+                    ? 'Está em hora de ponta (+20% automático na tarifa).'
+                    : hour >= 22 || hour <= 4
+                        ? 'Tarifa nocturna (+30%) activa.'
+                        : 'Fluxo regular — priorize corredores com ligação rápida.';
+                return {
+                    text: `${peakText} Há ${openRequestsCount} ${openRequestsCount === 1 ? 'pedido aberto' : 'pedidos abertos'} no momento. Pontos estratégicos recomendados: Baixa, Av. Julius Nyerere (Polana/UEM), Aeroporto/Mavalane, Junta e Matola Sede/Novare.`
+                };
+            }
+            if (msg.includes('conta') || msg.includes('doc') || msg.includes('viatura') || msg.includes('estado')) {
+                const statusLabel = docStatus === 'APPROVED'
+                    ? 'Aprovada'
+                    : docStatus === 'PENDING'
+                        ? 'Em revisão'
+                        : docStatus === 'REJECTED'
+                            ? 'Rejeitada (rever documentos)'
+                            : 'Incompleta (falta carregar Carta/BI)';
+                const vehicleText = stats.vehicleLabel ? `Viatura activa: ${stats.vehicleLabel}.` : 'Sem viatura configurada na aba Conta.';
+                return {
+                    text: `Estado da documentação: ${statusLabel}. ${vehicleText}`
+                };
+            }
+            if (msg.includes('corrida') || msg.includes('viagem') || msg.includes('recolha') || msg.includes('destino')) {
+                const trip = context.tripDetails;
+                if (trip && trip.origin && trip.destination) {
+                    return {
+                        text: `Viagem activa (${context.tripStatus}): recolha em "${trip.origin}" e destino "${trip.destination}". Valor estimado: ${Number(trip.price || 0).toLocaleString('pt-MZ')} MT (${trip.distance || '—'}).`
+                    };
+                }
+                return { text: 'Não há viagem activa neste momento. Fique online na aba Início para receber pedidos sequenciais.' };
+            }
+            if (msg.includes('cancel') || msg.includes('espera')) {
+                return { text: "Após confirmar chegada no ponto de recolha, os primeiros 2 minutos de espera são gratuitos. Depois disso conta 1 MT/min. Evite cancelar sem motivo para proteger a sua taxa de aceitação." };
+            }
+            return {
+                text: `Posso ajudar com dados reais da sua conta: pergunte por "resumo de hoje", "comissão e carteira", "onde há procura" ou "estado da conta".`
+            };
         }
 
-        // Default response
         return { text: "Desculpe, ainda estou aprendendo. Pode reformular a sua questão?" };
     }
 

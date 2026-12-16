@@ -36,8 +36,42 @@ const timeAgo = (dateStr: string) => {
     return `${Math.floor(seconds / 86400)}d atrás`;
 };
 
+interface FormattedRecentTrip {
+    id: string;
+    driver: string;
+    serviceLabel: string;
+    serviceType: string;
+    pickup: string;
+    dest: string;
+    originLat?: number;
+    originLng?: number;
+    destLat?: number;
+    destLng?: number;
+    avatar: string | null;
+    date: string;
+}
+
+interface RawRecentTripRow {
+    id: string;
+    service_type?: string | null;
+    origin_address: string;
+    destination_address: string;
+    origin_lat?: number | null;
+    origin_lng?: number | null;
+    dest_lat?: number | null;
+    dest_lng?: number | null;
+    created_at: string;
+    driver?: {
+        profiles?: {
+            first_name?: string | null;
+            last_name?: string | null;
+            avatar_url?: string | null;
+        } | null;
+    } | null;
+}
+
 export const RecentActivityList = ({ onRepeatTrip }: RecentActivityListProps) => {
-    const [trips, setTrips] = useState<any[]>([]);
+    const [trips, setTrips] = useState<FormattedRecentTrip[]>([]);
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
@@ -46,7 +80,7 @@ export const RecentActivityList = ({ onRepeatTrip }: RecentActivityListProps) =>
                 const { data: { user } } = await supabase.auth.getUser();
                 if (!user) return;
 
-                let rows: any[] | null = null;
+                let rows: RawRecentTripRow[] | null = null;
                 const relationalQuery = await supabase
                     .from('trips')
                     .select('*, driver:drivers(id, profiles(first_name, last_name, avatar_url))')
@@ -63,13 +97,13 @@ export const RecentActivityList = ({ onRepeatTrip }: RecentActivityListProps) =>
                         .eq('status', 'COMPLETED')
                         .order('created_at', { ascending: false })
                         .limit(2);
-                    rows = fallbackQuery.data;
+                    rows = fallbackQuery.data as RawRecentTripRow[] | null;
                 } else {
-                    rows = relationalQuery.data;
+                    rows = relationalQuery.data as RawRecentTripRow[] | null;
                 }
 
                 if (rows) {
-                    const formatted = rows.map((t: any) => {
+                    const formatted = rows.map((t): FormattedRecentTrip => {
                         const driverProfile = t.driver?.profiles;
                         const driverName = [driverProfile?.first_name, driverProfile?.last_name]
                             .filter(Boolean)
@@ -78,7 +112,7 @@ export const RecentActivityList = ({ onRepeatTrip }: RecentActivityListProps) =>
                         return {
                             id: t.id,
                             driver: driverName || 'Motorista eLift',
-                            serviceLabel: SERVICE_LABELS[t.service_type] || 'Lift Drive',
+                            serviceLabel: SERVICE_LABELS[t.service_type || 'drive'] || 'Lift Drive',
                             serviceType: t.service_type || 'drive',
                             pickup: t.origin_address,
                             dest: t.destination_address,

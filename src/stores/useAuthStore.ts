@@ -1,34 +1,41 @@
 import { create } from 'zustand';
 import { supabase } from '../lib/supabase';
+import { getDefaultRouteForRole, needsRoleSelection, type UserRole } from './auth-role';
 
-export type UserRole = 'PASSENGER' | 'DRIVER' | 'FLEET_MANAGER' | 'SERVICE_ADMIN' | 'SUPER_ADMIN';
+export { getDefaultRouteForRole, needsRoleSelection, type UserRole };
 
-export function getDefaultRouteForRole(role?: string | null): string {
-    switch (role) {
-        case 'DRIVER':
-            return '/driver/dashboard';
-        case 'FLEET_MANAGER':
-            return '/fleet/dashboard';
-        case 'SERVICE_ADMIN':
-            return '/admin';
-        case 'SUPER_ADMIN':
-        case 'PASSENGER':
-        default:
-            return '/home';
-    }
+export interface AuthUser {
+    id: string;
+    email?: string;
+    phone?: string;
+    user_metadata?: Record<string, unknown>;
+}
+
+export interface AuthProfile {
+    id: string;
+    first_name?: string | null;
+    last_name?: string | null;
+    phone?: string | null;
+    email?: string | null;
+    avatar_url?: string | null;
+    role?: UserRole | null;
+    role_selected?: boolean | null;
+    fleet_id?: string | null;
+    rating?: number | null;
+    [key: string]: unknown;
 }
 
 interface AuthState {
-    user: any | null;
-    profile: any | null;
+    user: AuthUser | null;
+    profile: AuthProfile | null;
     profileError: string | null;
     loading: boolean;
     initialized: boolean;
 
     // Actions
-    fetchProfile: (userId: string) => Promise<any | null>;
-    setProfile: (profile: any | null) => void;
-    setUser: (user: any) => void;
+    fetchProfile: (userId: string) => Promise<AuthProfile | null>;
+    setProfile: (profile: AuthProfile | null) => void;
+    setUser: (user: AuthUser | null) => void;
     setLoading: (loading: boolean) => void;
     logout: () => Promise<void>;
 }

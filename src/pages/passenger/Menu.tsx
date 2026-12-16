@@ -4,6 +4,8 @@ import { Pencil, ChevronRight, LogOut, ArrowLeft, Shield, Car, Truck } from 'luc
 import type { LucideIcon } from 'lucide-react';
 import { useAuthStore } from '../../stores/useAuthStore';
 import { useTripStore } from '../../stores/useTripStore';
+import { PassengerBottomNav } from '../../components/navigation/PassengerBottomNav';
+import { PwaInstallCard } from '../../components/pwa/PwaInstallCard';
 
 export default function Menu() {
     const navigate = useNavigate();
@@ -45,7 +47,7 @@ export default function Menu() {
     }
 
     return (
-        <div className="min-h-screen bg-white flex flex-col font-sans">
+        <div className="min-h-screen bg-white flex flex-col font-sans pb-24">
             {/* Header Section */}
             <div className="bg-[#101b0d] pt-safe pb-10 px-6 flex flex-col items-center relative rounded-b-[2.5rem] shadow-sm">
                 <button
@@ -89,6 +91,9 @@ export default function Menu() {
 
             {/* Menu List */}
             <div className="flex-1 px-6 py-8">
+                <div className="max-w-lg mx-auto mb-5">
+                    <PwaInstallCard />
+                </div>
                 <div className="flex flex-col gap-3">
                     {menuItems.map((item) => {
                         const Icon = item.icon;
@@ -111,7 +116,7 @@ export default function Menu() {
             </div>
 
             {/* Sign Out */}
-            <div className="p-8 pb-safe mt-auto">
+            <div className="p-8 mt-auto max-w-lg mx-auto w-full">
                 <button
                     type="button"
                     onClick={() => void handleSignOut()}
@@ -121,6 +126,8 @@ export default function Menu() {
                     Terminar Sessão
                 </button>
             </div>
+
+            <PassengerBottomNav />
         </div>
     );
 }

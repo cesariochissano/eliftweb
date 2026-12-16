@@ -7,6 +7,7 @@ import { PaymentModal } from '../../components/payment/PaymentModal';
 import { PaymentMethodsList } from '../../components/wallet/PaymentMethodsList';
 import { useWalletStore } from '../../stores/useWalletStore';
 import { supabase } from '../../lib/supabase';
+import { PassengerBottomNav } from '../../components/navigation/PassengerBottomNav';
 
 const WalletPage = () => {
     const navigate = useNavigate();
@@ -46,7 +47,7 @@ const WalletPage = () => {
     };
 
     return (
-        <div className="min-h-screen bg-gray-50 flex flex-col relative pb-safe-bottom">
+        <div className="min-h-screen bg-gray-50 flex flex-col relative pb-24">
             {/* Header */}
             <div className="bg-white sticky top-0 z-20 px-4 pt-safe-top pb-4 shadow-sm">
                 <div className="flex items-center gap-4 h-12">
@@ -113,6 +114,8 @@ const WalletPage = () => {
                     userType="PASSENGER"
                 />
             )}
+
+            <PassengerBottomNav />
         </div>
     );
 };

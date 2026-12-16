@@ -3,8 +3,9 @@ import { WifiOff, Loader2 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { BrowserRouter, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { supabase } from './lib/supabase';
-import { getDefaultRouteForRole, useAuthStore } from './stores/useAuthStore';
+import { getDefaultRouteForRole, needsRoleSelection, useAuthStore, type AuthUser } from './stores/useAuthStore';
 import ProtectedRoute from './components/auth/ProtectedRoute';
+import PwaUpdateBanner from './components/pwa/PwaUpdateBanner';
 
 // Pages
 import LoginPhone from './pages/auth/LoginPhone';
@@ -55,7 +56,7 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     // 1. Initial Session Check
-    supabase.auth.getSession().then(({ data: { session } }: { data: { session: any } }) => {
+    supabase.auth.getSession().then(({ data: { session } }: { data: { session: { user: AuthUser } | null } }) => {
       if (session) {
         setUser(session.user);
       } else {
@@ -67,7 +68,7 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
     });
 
     // 2. Auth State Listener
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event: string, session: any) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event: string, session: { user: AuthUser } | null) => {
       if (session) {
         setUser(session.user);
       } else {
@@ -79,7 +80,7 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
     });
 
     return () => subscription.unsubscribe();
-  }, []);
+  }, [navigate, setLoading, setUser]);
 
   useEffect(() => {
     const isAuthPage = AUTH_ENTRY_ROUTES.has(location.pathname);
@@ -94,7 +95,7 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      if (!profile.role) {
+      if (needsRoleSelection(profile)) {
         navigate('/auth/role');
         return;
       }
@@ -145,6 +146,8 @@ export default function App() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      <PwaUpdateBanner />
 
       <div className="flex-1 flex flex-col relative w-full min-h-full">
         <BrowserRouter>

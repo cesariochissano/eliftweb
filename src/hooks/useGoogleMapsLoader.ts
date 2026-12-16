@@ -3,30 +3,37 @@ import { GeoService } from '../services/geo.service';
 
 const LIBRARIES: string[] = ['places', 'geometry'];
 
+type GoogleMapsGlobal = { google?: { maps?: unknown } };
+
+const hasGoogleMapsLoaded = () =>
+    Boolean((globalThis as unknown as GoogleMapsGlobal).google?.maps);
+
 export function useGoogleMapsLoader() {
-    const [isLoaded, setIsLoaded] = useState(false);
-    const [loadError, setLoadError] = useState<Error | null>(null);
+    const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
+    const hasValidKey = GeoService.hasGoogleMapsApiKey(apiKey);
+    const [isLoaded, setIsLoaded] = useState(() => hasGoogleMapsLoaded());
+    const [loadError, setLoadError] = useState<Error | null>(() =>
+        !hasGoogleMapsLoaded() && !hasValidKey ? new Error('Google Maps API Key missing') : null
+    );
 
     useEffect(() => {
-        if ((window as any).google?.maps) {
-            setIsLoaded(true);
-            return;
-        }
-
-        const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
-        if (!GeoService.hasGoogleMapsApiKey(apiKey)) {
-            setLoadError(new Error("Google Maps API Key missing"));
+        if (hasGoogleMapsLoaded() || !hasValidKey) {
             return;
         }
 
         const scriptId = 'google-maps-script';
         const existingScript = document.getElementById(scriptId);
 
+        const onLoad = () => setIsLoaded(true);
+        const onError = () => setLoadError(new Error('Failed to load Google Maps script'));
+
         if (existingScript) {
-            // Already loading or loaded
-            existingScript.addEventListener('load', () => setIsLoaded(true));
-            existingScript.addEventListener('error', () => setLoadError(new Error("Failed to load Google Maps script")));
-            return;
+            existingScript.addEventListener('load', onLoad);
+            existingScript.addEventListener('error', onError);
+            return () => {
+                existingScript.removeEventListener('load', onLoad);
+                existingScript.removeEventListener('error', onError);
+            };
         }
 
         const script = document.createElement('script');
@@ -35,15 +42,16 @@ export function useGoogleMapsLoader() {
         script.async = true;
         script.defer = true;
 
-        script.addEventListener('load', () => setIsLoaded(true));
-        script.addEventListener('error', () => setLoadError(new Error("Failed to load Google Maps script")));
+        script.addEventListener('load', onLoad);
+        script.addEventListener('error', onError);
 
         document.head.appendChild(script);
 
         return () => {
-            // cleanup if needed (usually we keep the script)
+            script.removeEventListener('load', onLoad);
+            script.removeEventListener('error', onError);
         };
-    }, []);
+    }, [apiKey, hasValidKey]);
 
     return { isLoaded, loadError };
 }

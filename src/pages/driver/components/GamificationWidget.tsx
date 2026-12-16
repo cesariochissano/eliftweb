@@ -1,87 +1,93 @@
-import { Zap, Trophy, Star, Target } from 'lucide-react';
+import { Zap, Trophy, Star, TrendingUp } from 'lucide-react';
 import { Progress } from '../../../components/ui/progress';
 
 interface GamificationWidgetProps {
     totalTrips: number;
-    rating: number;
+    tripsToday?: number;
+    earningsToday?: number;
+    rating: number | null;
+    acceptanceRate?: number | null;
 }
 
-export default function GamificationWidget({ totalTrips = 0, rating = 5.0 }: GamificationWidgetProps) {
-    // Determine Level
+export default function GamificationWidget({
+    totalTrips = 0,
+    tripsToday = 0,
+    earningsToday = 0,
+    rating = null,
+    acceptanceRate = null,
+}: GamificationWidgetProps) {
     let level = 'Bronze';
     let nextLevel = 'Prata';
-    let progress = 0;
     let target = 50;
-    let iconColor = 'text-amber-700'; // Bronze color
+    let progress = Math.min(100, (totalTrips / 50) * 100);
+    let badgeTone = 'text-amber-700 bg-amber-50 border-amber-200/70';
 
     if (totalTrips >= 50 && totalTrips < 150) {
         level = 'Prata';
         nextLevel = 'Ouro';
         target = 150;
         progress = ((totalTrips - 50) / (150 - 50)) * 100;
-        iconColor = 'text-gray-400';
+        badgeTone = 'text-slate-700 bg-slate-100 border-slate-200';
     } else if (totalTrips >= 150) {
         level = 'Ouro';
         nextLevel = 'Diamante';
         target = 500;
-        progress = ((totalTrips - 150) / (500 - 150)) * 100;
-        iconColor = 'text-yellow-500';
-    } else {
-        // Bronze logic
-        progress = (totalTrips / 50) * 100;
+        progress = Math.min(100, ((totalTrips - 150) / (500 - 150)) * 100);
+        badgeTone = 'text-emerald-700 bg-[#10d772]/15 border-[#10d772]/40';
     }
 
-    const isHighPriority = rating >= 4.8;
+    const isHighPriority = rating !== null && rating >= 4.8 && totalTrips >= 5;
 
     return (
-        <div className="bg-white rounded-2xl p-4 shadow-sm border border-gray-100 mb-4">
-            {/* Header: Level & Rating */}
-            <div className="flex justify-between items-start mb-4">
+        <div className="bg-white rounded-3xl p-4 shadow-sm border border-gray-200/80 space-y-4">
+            <div className="flex justify-between items-start gap-3">
                 <div className="flex items-center gap-3">
-                    <div className={`w-12 h-12 rounded-full bg-gray-50 flex items-center justify-center border-2 border-white shadow-sm`}>
-                        <Trophy className={iconColor} fill="currentColor" size={24} />
+                    <div className={`w-11 h-11 rounded-2xl border flex items-center justify-center ${badgeTone}`}>
+                        <Trophy size={21} />
                     </div>
                     <div>
-                        <div className="text-[10px] uppercase font-bold text-gray-400 tracking-wider">Nível Atual</div>
-                        <div className={`font-black text-xl ${iconColor}`}>{level}</div>
+                        <div className="text-[10px] uppercase font-extrabold text-gray-400 tracking-wider">Nível da Conta</div>
+                        <div className="font-black text-lg text-[#101b0d] leading-tight">{level}</div>
                     </div>
                 </div>
 
                 <div className="text-right">
-                    <div className="flex items-center justify-end gap-1 text-yellow-500 font-bold text-lg">
-                        {rating.toFixed(1)} <Star fill="currentColor" size={18} />
+                    <div className="flex items-center justify-end gap-1 text-[#101b0d] font-extrabold text-base">
+                        {rating !== null ? rating.toFixed(2) : 'Novo'}
+                        <Star fill={rating !== null ? '#eab308' : 'none'} className="text-amber-500" size={16} />
                     </div>
                     {isHighPriority && (
-                        <div className="flex items-center gap-1 text-[10px] font-bold text-purple-600 bg-purple-50 px-2 py-0.5 rounded-full mt-1">
+                        <div className="inline-flex items-center gap-1 text-[10px] font-extrabold text-[#0a9e52] bg-[#10d772]/15 px-2 py-0.5 rounded-full mt-1">
                             <Zap size={10} fill="currentColor" /> Prioridade Alta
                         </div>
                     )}
                 </div>
             </div>
 
-            {/* Progress Bar */}
-            <div className="mb-4">
-                <div className="flex justify-between text-xs font-medium mb-1 text-gray-500">
-                    <span>{totalTrips} viagens</span>
-                    <span>Próx: {nextLevel} ({target})</span>
+            <div>
+                <div className="flex justify-between text-xs font-bold mb-1.5 text-gray-500">
+                    <span>{totalTrips} {totalTrips === 1 ? 'viagem concluída' : 'viagens concluídas'}</span>
+                    <span>Próx.: {nextLevel} ({target})</span>
                 </div>
-                <Progress value={progress} className="h-2" />
+                <Progress value={progress} className="h-2 bg-gray-100" />
             </div>
 
-            {/* Daily Missions */}
-            <div className="bg-gray-50 rounded-xl p-3">
-                <div className="flex items-center gap-2 mb-2">
-                    <Target size={14} className="text-primary" />
-                    <span className="text-xs font-bold text-gray-700">Missões de Hoje</span>
+            <div className="grid grid-cols-3 gap-2 pt-1">
+                <div className="rounded-2xl bg-[#f7f8f6] border border-gray-200/60 p-2.5 text-center">
+                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-gray-400">Hoje</p>
+                    <p className="text-sm font-black text-[#101b0d] mt-0.5">{tripsToday} {tripsToday === 1 ? 'corrida' : 'corridas'}</p>
                 </div>
-                <div className="space-y-2">
-                    <div className="flex items-center justify-between text-xs">
-                        <span className="text-gray-600">Complete 5 viagens (3/5)</span>
-                        <span className="font-bold text-primary">+50 MT</span>
-                    </div>
-                    <div className="w-full h-1.5 bg-gray-200 rounded-full overflow-hidden">
-                        <div className="h-full bg-primary w-[60%]" />
-                    </div>
+                <div className="rounded-2xl bg-[#f7f8f6] border border-gray-200/60 p-2.5 text-center">
+                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-gray-400">Faturado</p>
+                    <p className="text-sm font-black text-[#0a9e52] mt-0.5">{earningsToday.toLocaleString('pt-MZ')} MT</p>
+                </div>
+                <div className="rounded-2xl bg-[#f7f8f6] border border-gray-200/60 p-2.5 text-center">
+                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-gray-400 flex items-center justify-center gap-0.5">
+                        <TrendingUp size={10} /> Aceite
+                    </p>
+                    <p className="text-sm font-black text-[#101b0d] mt-0.5">
+                        {acceptanceRate !== null ? `${acceptanceRate}%` : '—'}
+                    </p>
                 </div>
             </div>
         </div>

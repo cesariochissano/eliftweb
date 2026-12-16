@@ -1,9 +1,10 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertCircle, X } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Shield, X } from 'lucide-react';
 
 import Map from '../../components/map/Map';
+import { MapErrorBoundary } from '../../components/map/MapErrorBoundary';
 import { TripRequestForm } from '../../components/home/TripRequestForm';
 import { HomeDashboard } from '../../components/home/HomeDashboard';
 import type { RepeatTripPayload } from '../../components/home/RecentActivityList';
@@ -20,8 +21,9 @@ import { useGeolocation } from '../../hooks/useGeolocation';
 import { useBackHandler } from '../../hooks/useBackHandler';
 import { GeoService } from '../../services/geo.service';
 import { currentPickupFromGps } from '../../services/trip-location';
+import { TripDispatchService, isDriverHeartbeatFresh, normalizeUuidList } from '../../services/trip-dispatch.service';
 import { supabase } from '../../lib/supabase';
-import type { SavedPlace } from '../../types/trip';
+import type { SavedPlace, TripStatus } from '../../types/trip';
 
 interface DriverTrackingState {
     driverId: string;
@@ -30,16 +32,43 @@ interface DriverTrackingState {
     name: string;
 }
 
+interface OnlineDriverVisual {
+    id: string;
+    lat: number;
+    lng: number;
+    lastSeen: string | null;
+}
+
 interface RealtimeDriverRow {
     id?: string;
     lat?: number;
     lng?: number;
     is_online?: boolean;
+    last_seen?: string | null;
 }
+
+const useIsDesktop = (): boolean => {
+    const [isDesktop, setIsDesktop] = useState<boolean>(() =>
+        typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+            ? window.matchMedia('(min-width: 1024px)').matches
+            : false
+    );
+
+    useEffect(() => {
+        if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+        const mql = window.matchMedia('(min-width: 1024px)');
+        const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+        mql.addEventListener('change', onChange);
+        return () => mql.removeEventListener('change', onChange);
+    }, []);
+
+    return isDesktop;
+};
 
 export default function HomePassenger() {
     const navigate = useNavigate();
     const location = useLocation();
+    const isDesktop = useIsDesktop();
     const initialRepeatTrip = (location.state as { repeatTrip?: RepeatTripPayload } | null)?.repeatTrip;
 
     const {
@@ -83,9 +112,18 @@ export default function HomePassenger() {
     });
     const [selectedService, setSelectedService] = useState(() => initialRepeatTrip?.serviceType || 'drive');
     const [sheetSnapIndex, setSheetSnapIndex] = useState(0);
+    const [configuringPlaceSlot, setConfiguringPlaceSlot] = useState<'home' | 'work' | null>(null);
+    const [mapPickTarget, setMapPickTarget] = useState<'pickup' | 'destination' | null>(null);
+    const [mapPickPreview, setMapPickPreview] = useState<{ lat: number; lng: number; address: string; isResolving?: boolean } | null>(null);
 
-    // Real-time Assigned Driver Tracking
+    // Real-time Assigned & Candidate Driver Tracking
     const [driverTracking, setDriverTracking] = useState<DriverTrackingState | null>(null);
+    const [offeredDriverInfo, setOfferedDriverInfo] = useState<{
+        driverId: string;
+        firstName: string | null;
+        location: { lat: number; lng: number } | null;
+    } | null>(null);
+    const [realtimeIssue, setRealtimeIssue] = useState(false);
     const prevDriverLocationRef = useRef<{ lat: number; lng: number } | null>(null);
 
     // Drawers & Notifications
@@ -117,7 +155,8 @@ export default function HomePassenger() {
         latitude,
         longitude,
         loading: isGeolocationLoading,
-        error: geolocationError
+        error: geolocationError,
+        retry: retryGeolocation
     } = useGeolocation(true);
     const [resolvedGpsAddress, setResolvedGpsAddress] = useState<string | null>(null);
     const lastGeocodedCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
@@ -153,13 +192,13 @@ export default function HomePassenger() {
     const effectivePickup = pickup ?? currentPickup;
     const currentAddress = effectivePickup?.address
         || (isGeolocationLoading ? 'Localizando...' : geolocationError ? 'Localização indisponível — edite a partida' : 'Selecione o local de partida');
-    const [onlineDrivers, setOnlineDrivers] = useState<Array<{ id: string; lat: number; lng: number }>>([]);
+    const [onlineDrivers, setOnlineDrivers] = useState<OnlineDriverVisual[]>([]);
 
     type BottomSheetState = 'HIDDEN' | 'ACTION' | 'SEARCH' | 'SELECT';
 
     const getSheetState = (): BottomSheetState => {
         if (status !== 'IDLE') return 'HIDDEN';
-        if (activeInput) return 'SEARCH';
+        if (mapPickTarget || configuringPlaceSlot || activeInput) return 'SEARCH';
         if (destination) return 'SELECT';
         return 'ACTION';
     };
@@ -173,38 +212,25 @@ export default function HomePassenger() {
 
     const openSearchFlow = (preSelectedService?: string) => {
         if (preSelectedService) setSelectedService(preSelectedService);
+        setConfiguringPlaceSlot(null);
+        setMapPickTarget(null);
+        setMapPickPreview(null);
         setSheetSnapIndex(0);
         setActiveInput('destination');
     };
 
-    const handleRepeatTrip = (trip: RepeatTripPayload) => {
-        if (trip.serviceType) setSelectedService(trip.serviceType);
-        if (
-            typeof trip.originLat === 'number'
-            && typeof trip.originLng === 'number'
-            && GeoService.isValidCoordinates(trip.originLat, trip.originLng)
-        ) {
-            setPickup({ lat: trip.originLat, lng: trip.originLng, address: trip.origin });
-        }
-        if (
-            typeof trip.destLat === 'number'
-            && typeof trip.destLng === 'number'
-            && GeoService.isValidCoordinates(trip.destLat, trip.destLng)
-        ) {
-            selectDestination({ lat: trip.destLat, lng: trip.destLng, address: trip.destination });
-            setActiveInput(null);
-        } else {
-            setActiveInput('destination');
-        }
-    };
-
     const handleSavedPlaceSelect = (place: SavedPlace) => {
         if (!GeoService.isValidCoordinates(place.lat, place.lng)) return;
+        setConfiguringPlaceSlot(null);
+        setMapPickTarget(null);
         selectDestination({ lat: place.lat, lng: place.lng, address: place.address });
         setActiveInput(null);
     };
 
     const handleDismiss = () => {
+        setConfiguringPlaceSlot(null);
+        setMapPickTarget(null);
+        setMapPickPreview(null);
         setDestination(null);
         setActiveInput(null);
         setSheetSnapIndex(0);
@@ -299,39 +325,72 @@ export default function HomePassenger() {
 
     // --- EFFECT: Online Nearby Drivers Realtime ---
     useEffect(() => {
+        let isMounted = true;
+        let issueTimerId: number | null = null;
         let channel: ReturnType<typeof supabase.channel> | undefined;
+        const channelName = `home-drivers-visual-${Math.random().toString(36).slice(2, 8)}`;
+
+        const clearIssueTimer = () => {
+            if (issueTimerId !== null) {
+                window.clearTimeout(issueTimerId);
+                issueTimerId = null;
+            }
+        };
+
         const fetchDrivers = async () => {
-            const { data } = await supabase.from('drivers').select('id, lat, lng, is_online').eq('is_online', true);
+            const primary = await supabase.from('drivers').select('id, lat, lng, is_online, last_seen').eq('is_online', true);
+            let data = primary.data;
+            if (primary.error) {
+                const fallback = await supabase.from('drivers').select('id, lat, lng, is_online').eq('is_online', true);
+                data = fallback.data;
+            }
+            if (!isMounted) return;
             if (data) {
+                const nowMs = Date.now();
                 setOnlineDrivers(
                     (data as RealtimeDriverRow[])
-                        .filter((d): d is { id: string; lat: number; lng: number } =>
-                            Boolean(d.id) && typeof d.lat === 'number' && typeof d.lng === 'number' && GeoService.isValidCoordinates(d.lat, d.lng)
-                        )
+                        .filter((d): d is RealtimeDriverRow & { id: string; lat: number; lng: number } => {
+                            if (!d.id || typeof d.lat !== 'number' || typeof d.lng !== 'number' || !GeoService.isValidCoordinates(d.lat, d.lng)) {
+                                return false;
+                            }
+                            if ('last_seen' in d) {
+                                return isDriverHeartbeatFresh(d.last_seen, nowMs);
+                            }
+                            return true;
+                        })
+                        .map((d) => ({ id: d.id, lat: d.lat, lng: d.lng, lastSeen: d.last_seen ?? null }))
                 );
             }
 
             channel = supabase
-                .channel('home-drivers-visual')
+                .channel(channelName)
                 .on(
                     'postgres_changes',
                     { event: '*', schema: 'public', table: 'drivers' },
                     (payload: { eventType: string; new: RealtimeDriverRow; old: RealtimeDriverRow }) => {
+                        if (!isMounted) return;
                         const driver = payload.new;
                         const driverId = driver?.id || payload.old?.id;
                         if (!driverId) return;
 
                         setOnlineDrivers((prev) => {
+                            const hasFreshHeartbeat = !('last_seen' in (driver ?? {})) || isDriverHeartbeatFresh(driver?.last_seen);
                             if (
                                 payload.eventType === 'DELETE'
                                 || !driver?.is_online
+                                || !hasFreshHeartbeat
                                 || typeof driver?.lat !== 'number'
                                 || typeof driver?.lng !== 'number'
                                 || !GeoService.isValidCoordinates(driver.lat, driver.lng)
                             ) {
                                 return prev.filter((d) => d.id !== driverId);
                             }
-                            const nextDriver = { id: driverId, lat: driver.lat, lng: driver.lng };
+                            const nextDriver: OnlineDriverVisual = {
+                                id: driverId,
+                                lat: driver.lat,
+                                lng: driver.lng,
+                                lastSeen: driver.last_seen ?? new Date().toISOString(),
+                            };
                             const exists = prev.some((d) => d.id === driverId);
                             return exists
                                 ? prev.map((d) => (d.id === driverId ? nextDriver : d))
@@ -339,13 +398,150 @@ export default function HomePassenger() {
                         });
                     }
                 )
-                .subscribe();
+                .subscribe((channelStatus: string) => {
+                    if (!isMounted) return;
+                    if (channelStatus === 'SUBSCRIBED') {
+                        clearIssueTimer();
+                        setRealtimeIssue(false);
+                    } else if (channelStatus === 'CHANNEL_ERROR' || channelStatus === 'TIMED_OUT') {
+                        if (issueTimerId === null) {
+                            issueTimerId = window.setTimeout(() => {
+                                if (isMounted) setRealtimeIssue(true);
+                            }, 4500);
+                        }
+                    }
+                });
         };
 
         fetchDrivers().catch(console.error);
+        const staleSweepId = window.setInterval(() => {
+            if (!isMounted) return;
+            const nowMs = Date.now();
+            setOnlineDrivers((prev) => prev.filter((d) => !d.lastSeen || isDriverHeartbeatFresh(d.lastSeen, nowMs)));
+        }, 30000);
 
-        return () => { if (channel) void supabase.removeChannel(channel); };
+        return () => {
+            isMounted = false;
+            clearIssueTimer();
+            window.clearInterval(staleSweepId);
+            if (channel) void supabase.removeChannel(channel);
+        };
     }, []);
+
+    // --- EFFECT: Sequential Offer Candidate Lookup & Timeout/Poll Supervision ---
+    useEffect(() => {
+        if (status !== 'REQUESTING' || !tripDetails?.id) return;
+
+        const offeredId = tripDetails.offeredDriverId ?? null;
+        let isMounted = true;
+
+        if (offeredId) {
+            void Promise.all([
+                supabase.from('drivers').select('lat, lng').eq('id', offeredId).maybeSingle(),
+                supabase.from('profiles').select('first_name').eq('id', offeredId).maybeSingle()
+            ]).then(([{ data: dRow }, { data: pRow }]) => {
+                if (!isMounted) return;
+                const loc = dRow && typeof dRow.lat === 'number' && typeof dRow.lng === 'number' && GeoService.isValidCoordinates(dRow.lat, dRow.lng)
+                    ? { lat: dRow.lat, lng: dRow.lng }
+                    : null;
+                const firstName = typeof pRow?.first_name === 'string' && pRow.first_name.trim().length > 0
+                    ? pRow.first_name.trim()
+                    : null;
+                setOfferedDriverInfo({ driverId: offeredId, firstName, location: loc });
+            });
+        }
+
+        let supervising = false;
+        const superviseDispatch = async () => {
+            if (!isMounted || supervising) return;
+            supervising = true;
+            try {
+                const { data: row, error } = await supabase
+                    .from('trips')
+                    .select('*')
+                    .eq('id', tripDetails.id)
+                    .maybeSingle();
+                if (!isMounted || error || !row) return;
+
+                if (row.status && row.status !== 'REQUESTING') {
+                    const mapped = useTripStore.getState().mapTripToDetails(row);
+                    useTripStore.setState({
+                        status: row.status as TripStatus,
+                        tripDetails: mapped,
+                        tripVersion: typeof row.trip_version === 'number' ? row.trip_version : useTripStore.getState().tripVersion
+                    });
+                    return;
+                }
+
+                const dbOfferedId = typeof row.offered_driver_id === 'string' ? row.offered_driver_id : null;
+                const dbExpiresAt = typeof row.offer_expires_at === 'string' ? row.offer_expires_at : null;
+                const dbRejected = normalizeUuidList(row.rejected_driver_ids);
+
+                useTripStore.getState().updateOfferState({
+                    offeredDriverId: dbOfferedId,
+                    offerExpiresAt: dbExpiresAt,
+                    rejectedDriverIds: dbRejected,
+                });
+
+                const lat = typeof row.origin_lat === 'number' ? row.origin_lat : tripDetails.originLat;
+                const lng = typeof row.origin_lng === 'number' ? row.origin_lng : tripDetails.originLng;
+                if (typeof lat !== 'number' || typeof lng !== 'number') return;
+
+                // Rotate if current candidate expired (+2.5s grace) OR became offline/stale
+                if (dbOfferedId) {
+                    const expiresMs = dbExpiresAt ? Date.parse(dbExpiresAt) : NaN;
+                    const expired = Number.isFinite(expiresMs) && Date.now() > expiresMs + 2500;
+                    const candidateFresh = expired ? false : await TripDispatchService.isDriverCurrentlyFreshOnline(dbOfferedId);
+                    if (expired || !candidateFresh) {
+                        const rotated = await TripDispatchService.advanceTripOffer({
+                            tripId: tripDetails.id,
+                            rejectingDriverId: dbOfferedId,
+                            pickupLat: lat,
+                            pickupLng: lng,
+                            existingRejectedIds: dbRejected,
+                            preferredServiceType: typeof row.service_type === 'string' ? row.service_type : tripDetails.serviceId,
+                        });
+                        if (isMounted && rotated.supported) {
+                            useTripStore.getState().updateOfferState({
+                                offeredDriverId: rotated.offeredDriverId,
+                                offerExpiresAt: rotated.offerExpiresAt,
+                                rejectedDriverIds: rotated.rejectedDriverIds,
+                            });
+                        }
+                        return;
+                    }
+                }
+
+                // If nobody was online when trip started (empty rejected list & no offered driver), pick up newly online driver
+                if (!dbOfferedId && dbRejected.length === 0 && 'offered_driver_id' in row) {
+                    const initial = await TripDispatchService.assignInitialOffer(
+                        tripDetails.id,
+                        lat,
+                        lng,
+                        typeof row.service_type === 'string' ? row.service_type : tripDetails.serviceId
+                    );
+                    if (isMounted && initial.supported && initial.offeredDriverId) {
+                        useTripStore.getState().updateOfferState({
+                            offeredDriverId: initial.offeredDriverId,
+                            offerExpiresAt: initial.offerExpiresAt,
+                            rejectedDriverIds: initial.rejectedDriverIds,
+                        });
+                    }
+                }
+            } finally {
+                supervising = false;
+            }
+        };
+
+        const intervalId = window.setInterval(() => {
+            void superviseDispatch();
+        }, 3000);
+
+        return () => {
+            isMounted = false;
+            window.clearInterval(intervalId);
+        };
+    }, [status, tripDetails?.id, tripDetails?.offeredDriverId, tripDetails?.originLat, tripDetails?.originLng, tripDetails?.serviceId]);
 
     // --- EFFECT: Assigned Driver Live Tracking & Name ---
     useEffect(() => {
@@ -429,20 +625,133 @@ export default function HomePassenger() {
         return false;
     });
 
+    const mapPickup = useMemo(() => (
+        status === 'IDLE'
+            ? effectivePickup
+            : (tripDetails?.originLat && tripDetails?.originLng ? { lat: tripDetails.originLat, lng: tripDetails.originLng } : null)
+    ), [status, effectivePickup, tripDetails]);
+
+    const mapDest = useMemo(() => (
+        status === 'IDLE'
+            ? destination
+            : (tripDetails?.destLat && tripDetails?.destLng ? { lat: tripDetails.destLat, lng: tripDetails.destLng } : null)
+    ), [status, destination, tripDetails]);
+
+    const isTrackingPhase = Boolean(tripDetails?.driverId) && ['ACCEPTED', 'ARRIVED', 'IN_PROGRESS'].includes(status);
+    const activeTracking = isTrackingPhase && driverTracking && driverTracking.driverId === tripDetails?.driverId
+        ? driverTracking
+        : null;
+    const activeDriverLocation = activeTracking?.location ?? null;
+    const activeDriverBearing = activeTracking?.bearing ?? 0;
+    const activeDriverName = driverTracking && driverTracking.driverId === tripDetails?.driverId
+        ? driverTracking.name
+        : 'Motorista';
+
+    const driverEtaMinutes = useMemo(() => {
+        if (status === 'ACCEPTED' && activeDriverLocation && mapPickup) {
+            const km = GeoService.calculateHaversineKm(
+                activeDriverLocation.lat,
+                activeDriverLocation.lng,
+                mapPickup.lat,
+                mapPickup.lng
+            );
+            return Math.max(1, Math.round((km / 26) * 60));
+        }
+        if (status === 'IN_PROGRESS' && mapDest) {
+            const fromPoint = activeDriverLocation || mapPickup;
+            if (fromPoint) {
+                const km = GeoService.calculateHaversineKm(fromPoint.lat, fromPoint.lng, mapDest.lat, mapDest.lng);
+                return Math.max(1, Math.round((km / 28) * 60));
+            }
+        }
+        return null;
+    }, [status, activeDriverLocation, mapPickup, mapDest]);
+
+    const activeOfferedDriver = useMemo(() => {
+        const offeredId = status === 'REQUESTING' ? tripDetails?.offeredDriverId : null;
+        if (!offeredId) return null;
+        const fromOnline = onlineDrivers.find((d) => d.id === offeredId);
+        if (fromOnline) {
+            return {
+                id: offeredId,
+                lat: fromOnline.lat,
+                lng: fromOnline.lng,
+                serviceType: (tripDetails?.serviceId === 'bike' || tripDetails?.serviceId === 'txopela' || tripDetails?.serviceId === 'carga'
+                    ? tripDetails.serviceId
+                    : 'drive') as 'drive' | 'bike' | 'txopela' | 'carga',
+            };
+        }
+        if (offeredDriverInfo?.driverId === offeredId && offeredDriverInfo.location) {
+            return {
+                id: offeredId,
+                lat: offeredDriverInfo.location.lat,
+                lng: offeredDriverInfo.location.lng,
+                serviceType: (tripDetails?.serviceId === 'bike' || tripDetails?.serviceId === 'txopela' || tripDetails?.serviceId === 'carga'
+                    ? tripDetails.serviceId
+                    : 'drive') as 'drive' | 'bike' | 'txopela' | 'carga',
+            };
+        }
+        return null;
+    }, [status, tripDetails, onlineDrivers, offeredDriverInfo]);
+
+    const candidateEtaMinutes = useMemo(() => {
+        if (status !== 'REQUESTING' || !activeOfferedDriver || !mapPickup) return null;
+        const km = GeoService.calculateHaversineKm(
+            activeOfferedDriver.lat,
+            activeOfferedDriver.lng,
+            mapPickup.lat,
+            mapPickup.lng
+        );
+        return Math.max(1, Math.round((km / 26) * 60));
+    }, [status, activeOfferedDriver, mapPickup]);
+
+    const activeOfferedDriverName =
+        status === 'REQUESTING' && tripDetails?.offeredDriverId && offeredDriverInfo?.driverId === tripDetails.offeredDriverId
+            ? offeredDriverInfo.firstName
+            : null;
+
+    const noDriversExhausted = Boolean(
+        status === 'REQUESTING'
+        && tripDetails?.id
+        && !tripDetails.offeredDriverId
+        && (tripDetails.rejectedDriverIds?.length ?? 0) > 0
+    );
+
+    const handleRetryDispatch = async () => {
+        if (!tripDetails?.id || typeof tripDetails.originLat !== 'number' || typeof tripDetails.originLng !== 'number') return;
+        const result = await TripDispatchService.retryDispatch(
+            tripDetails.id,
+            tripDetails.originLat,
+            tripDetails.originLng,
+            tripDetails.serviceId
+        );
+        if (result.supported) {
+            useTripStore.getState().updateOfferState({
+                offeredDriverId: result.offeredDriverId,
+                offerExpiresAt: result.offerExpiresAt,
+                rejectedDriverIds: result.rejectedDriverIds,
+            });
+        }
+    };
+
     if (!isHomeReady) return <HomeSkeleton />;
 
     const displayName = profile?.first_name || 'Passageiro';
     const displayAvatar = profile?.avatar_url || null;
 
-    const mapPickup = status === 'IDLE'
-        ? effectivePickup
-        : (tripDetails?.originLat && tripDetails?.originLng ? { lat: tripDetails.originLat, lng: tripDetails.originLng } : null);
-    const mapDest = status === 'IDLE'
-        ? destination
-        : (tripDetails?.destLat && tripDetails?.destLng ? { lat: tripDetails.destLat, lng: tripDetails.destLng } : null);
-
     const handleMapClick = async (lat: number, lng: number) => {
         if (status !== 'IDLE') return;
+
+        if (mapPickTarget) {
+            setMapPickPreview({ lat, lng, address: 'A obter morada completa...', isResolving: true });
+            const addr = await GeoService.reverseGeocode(lat, lng);
+            setMapPickPreview((current) =>
+                current && current.lat === lat && current.lng === lng
+                    ? { lat, lng, address: addr, isResolving: false }
+                    : current
+            );
+            return;
+        }
 
         if (activeInput === 'pickup') {
             setPickup({ lat, lng, address: 'A obter endereço...' });
@@ -464,25 +773,58 @@ export default function HomePassenger() {
         }
     };
 
-    const getMapPadding = () => {
-        if (currentSheetState === 'SELECT') {
-            return sheetSnapIndex === 0 ? window.innerHeight * 0.45 : window.innerHeight * 0.8;
+    const handleConfirmMapPick = async () => {
+        if (!mapPickTarget || !mapPickPreview || mapPickPreview.isResolving) return;
+        const chosen = { lat: mapPickPreview.lat, lng: mapPickPreview.lng, address: mapPickPreview.address };
+        if (configuringPlaceSlot) {
+            try {
+                await useTripStore.getState().savePlace({
+                    name: configuringPlaceSlot === 'home' ? 'Casa' : 'Trabalho',
+                    address: chosen.address,
+                    lat: chosen.lat,
+                    lng: chosen.lng,
+                    type: configuringPlaceSlot,
+                });
+                setConfiguringPlaceSlot(null);
+                setActiveInput(null);
+                setMapPickTarget(null);
+                setMapPickPreview(null);
+                setToast({
+                    visible: true,
+                    message: `${configuringPlaceSlot === 'home' ? 'Casa' : 'Trabalho'} guardado!`,
+                    subMessage: chosen.address,
+                    type: 'success',
+                });
+            } catch {
+                setGlobalError('Não foi possível guardar este local.');
+            }
+            return;
         }
-        if (currentSheetState === 'SEARCH') return window.innerHeight * 0.8;
-        if (status === 'REQUESTING') return 420;
+
+        if (mapPickTarget === 'pickup') {
+            setPickup(chosen);
+        } else {
+            selectDestination(chosen);
+        }
+        setMapPickTarget(null);
+        setMapPickPreview(null);
+        setActiveInput(null);
+    };
+
+    const getMapPadding = () => {
+        if (isDesktop) return 60;
+        if (mapPickTarget) return 210;
+        if (currentSheetState === 'SELECT') {
+            return sheetSnapIndex === 0 ? Math.round(window.innerHeight * 0.62) : Math.round(window.innerHeight * 0.85);
+        }
+        if (currentSheetState === 'SEARCH') return Math.round(window.innerHeight * 0.85);
+        if (status === 'REQUESTING') return 310;
+        if (status === 'ACCEPTED' || status === 'ARRIVED') return 330;
+        if (status === 'IN_PROGRESS') return 260;
         return 120;
     };
 
     const mapPadding = getMapPadding();
-    const isTrackingPhase = Boolean(tripDetails?.driverId) && ['ACCEPTED', 'ARRIVED', 'IN_PROGRESS'].includes(status);
-    const activeTracking = isTrackingPhase && driverTracking && driverTracking.driverId === tripDetails?.driverId
-        ? driverTracking
-        : null;
-    const activeDriverLocation = activeTracking?.location ?? null;
-    const activeDriverBearing = activeTracking?.bearing ?? 0;
-    const activeDriverName = driverTracking && driverTracking.driverId === tripDetails?.driverId
-        ? driverTracking.name
-        : 'Motorista';
 
     const visibleOtherDrivers = tripDetails?.driverId
         ? onlineDrivers.filter((d) => d.id !== tripDetails.driverId)
@@ -491,144 +833,318 @@ export default function HomePassenger() {
     const mapDriverService: 'drive' | 'bike' | 'txopela' | 'carga' =
         rawService === 'bike' || rawService === 'txopela' || rawService === 'carga' ? rawService : 'drive';
 
+    const userCoords = latitude !== null && longitude !== null ? { lat: latitude, lng: longitude } : null;
+
+    const showSafetyFloatingButton = ['REQUESTING', 'ACCEPTED', 'ARRIVED', 'IN_PROGRESS'].includes(status);
+
+    const renderMap = () => (
+        <MapErrorBoundary>
+            <Map
+                userLocation={userCoords}
+                driverLocation={activeDriverLocation}
+                driverBearing={activeDriverBearing}
+                driverServiceType={mapDriverService}
+                otherDrivers={visibleOtherDrivers}
+                offeredDriver={activeOfferedDriver}
+                candidateEtaMinutes={candidateEtaMinutes}
+                tripEtaMinutes={driverEtaMinutes}
+                pickupLocation={mapPickup}
+                destinationLocation={mapDest}
+                pickingLocation={mapPickPreview ? { lat: mapPickPreview.lat, lng: mapPickPreview.lng } : null}
+                onMapClick={handleMapClick}
+                tripStatus={status}
+                bottomPadding={mapPadding}
+            />
+        </MapErrorBoundary>
+    );
+
+    const renderIdleDashboard = () => (
+        <HomeDashboard
+            currentAddress={currentAddress}
+            userCoords={userCoords}
+            isGeolocationLoading={isGeolocationLoading}
+            geolocationError={geolocationError}
+            onRetryGps={retryGeolocation}
+            onEditPickupClick={() => {
+                setConfiguringPlaceSlot(null);
+                setSheetSnapIndex(0);
+                setActiveInput('pickup');
+            }}
+            selectedService={selectedService}
+            onServiceSelect={(id) => openSearchFlow(id)}
+            onRequestClick={() => openSearchFlow()}
+            savedPlaces={savedPlaces}
+            onSavedPlaceSelect={handleSavedPlaceSelect}
+            onConfigurePlace={(slot) => {
+                setConfiguringPlaceSlot(slot);
+                setMapPickTarget(null);
+                setMapPickPreview(null);
+                setSheetSnapIndex(0);
+                setActiveInput('destination');
+            }}
+            onlineDrivers={visibleOtherDrivers}
+            isDesktop={isDesktop}
+        />
+    );
+
+    const renderTripRequestForm = () => (
+        <TripRequestForm
+            userName={displayName}
+            greeting="Olá"
+            userAvatar={displayAvatar}
+            currentAddress={currentAddress}
+            onMenuClick={() => navigate('/passenger/menu')}
+            setDestination={selectDestination}
+            setPickup={setPickup}
+            onUseCurrentGps={() => {
+                setPickup(null);
+                setActiveInput(null);
+            }}
+            onBackToHome={handleDismiss}
+            hasCurrentGps={currentPickup !== null}
+            pickup={effectivePickup}
+            destination={destination}
+            activeInput={activeInput}
+            setActiveInput={setActiveInput}
+            initialService={selectedService}
+            currentSnapIndex={sheetSnapIndex}
+            userCoords={userCoords}
+            configuringPlaceSlot={configuringPlaceSlot}
+            onPlaceSlotSaved={() => {
+                setConfiguringPlaceSlot(null);
+                setActiveInput(null);
+                setMapPickTarget(null);
+                setMapPickPreview(null);
+                setSheetSnapIndex(0);
+            }}
+            mapPickTarget={mapPickTarget}
+            mapPickPreview={mapPickPreview}
+            onStartMapPick={(target) => {
+                setMapPickTarget(target);
+                const existing = target === 'pickup' ? effectivePickup : destination;
+                setMapPickPreview(existing ? { lat: existing.lat, lng: existing.lng, address: existing.address } : null);
+                setSheetSnapIndex(0);
+            }}
+            onConfirmMapPick={handleConfirmMapPick}
+            onCancelMapPick={() => {
+                setMapPickTarget(null);
+                setMapPickPreview(null);
+                setSheetSnapIndex(0);
+            }}
+        />
+    );
+
     return (
-        <div className="mobile-view-container bg-gray-100 relative h-screen w-full overflow-hidden">
+        <div className="mobile-view-container bg-[#f7f8f6] relative h-dvh w-full overflow-hidden flex flex-col">
             {!isOnline && (
-                <div className="absolute top-0 left-0 right-0 bg-red-500 text-white text-xs font-bold py-1 px-4 text-center z-[3000]">
+                <div className="shrink-0 w-full bg-red-600 text-white text-xs font-bold py-1.5 px-4 text-center z-[3000]">
                     Sem conexão.
                 </div>
             )}
 
-            <TripNotification
-                isVisible={toast.visible}
-                message={toast.message}
-                subMessage={toast.subMessage}
-                type={toast.type}
-                onClose={() => setToast((t) => ({ ...t, visible: false }))}
-            />
-
-            <AnimatePresence>
-                {isSyncing && (
-                    <motion.div
-                        initial={{ y: -20, opacity: 0 }}
-                        animate={{ y: 0, opacity: 1 }}
-                        exit={{ y: -20, opacity: 0 }}
-                        className="fixed top-4 left-1/2 -translate-x-1/2 bg-black/80 backdrop-blur-md text-white px-4 py-2 rounded-full z-[5000] flex items-center gap-2 shadow-lg"
+            {isOnline && realtimeIssue && (
+                <div className="shrink-0 w-full bg-amber-500 text-white text-xs font-bold py-1.5 px-4 flex items-center justify-between gap-2 z-[3000]">
+                    <span className="truncate flex-1 text-center">
+                        Ligação em tempo real instável — a sincronizar por verificação periódica.
+                    </span>
+                    <button
+                        type="button"
+                        onClick={() => setRealtimeIssue(false)}
+                        aria-label="Fechar aviso de ligação"
+                        className="shrink-0 p-0.5 rounded hover:bg-amber-600"
                     >
-                        <div className="w-3 h-3 border-2 border-green-500 border-t-transparent rounded-full animate-spin" />
-                        <span className="text-xs font-medium">Sincronizando...</span>
-                    </motion.div>
-                )}
-            </AnimatePresence>
-
-            <AnimatePresence>
-                {globalError && (
-                    <motion.div
-                        initial={{ y: -100, opacity: 0 }}
-                        animate={{ y: 0, opacity: 1 }}
-                        exit={{ y: -100, opacity: 0 }}
-                        className="fixed top-20 left-4 right-4 bg-red-500 text-white p-4 rounded-xl z-[4000] flex items-center justify-between shadow-lg"
-                    >
-                        <div className="flex items-center gap-3">
-                            <AlertCircle size={20} />
-                            <span className="text-sm font-bold">{globalError}</span>
-                        </div>
-                        <button type="button" onClick={() => setGlobalError(null)} aria-label="Fechar erro"><X size={16} /></button>
-                    </motion.div>
-                )}
-            </AnimatePresence>
-
-            {/* LAYOUT SWITCHER */}
-            {currentSheetState === 'ACTION' ? (
-                <div className="absolute inset-0 z-10 bg-gray-50">
-                    <HomeDashboard
-                        userName={displayName}
-                        greeting="Olá"
-                        userAvatar={displayAvatar}
-                        currentAddress={currentAddress}
-                        onMenuClick={() => navigate('/passenger/menu')}
-                        selectedService={selectedService}
-                        onServiceSelect={(id) => openSearchFlow(id)}
-                        onHistoryClick={() => navigate('/passenger/trips')}
-                        onRequestClick={() => openSearchFlow()}
-                        savedPlaces={savedPlaces}
-                        onSavedPlaceSelect={handleSavedPlaceSelect}
-                        onRepeatTrip={handleRepeatTrip}
-                    />
+                        <X size={14} />
+                    </button>
                 </div>
-            ) : (
-                <>
-                    {/* MAP LAYER */}
-                    <div className="absolute inset-0 z-0">
-                        <Map
-                            userLocation={latitude !== null && longitude !== null ? { lat: latitude, lng: longitude } : undefined}
-                            driverLocation={activeDriverLocation}
-                            driverBearing={activeDriverBearing}
-                            driverServiceType={mapDriverService}
-                            otherDrivers={visibleOtherDrivers}
-                            pickupLocation={mapPickup}
-                            destinationLocation={mapDest}
-                            onMapClick={handleMapClick}
-                            tripStatus={status}
-                            bottomPadding={mapPadding}
-                        />
-                    </div>
+            )}
 
-                    {/* CHAT DRAWER */}
-                    <ChatDrawer
-                        isOpen={isChatOpen}
-                        onClose={() => setIsChatOpen(false)}
-                        receiverName={activeDriverName}
-                    />
+            <div className="flex-1 min-h-0 relative w-full overflow-hidden flex flex-col lg:flex-row">
+                <TripNotification
+                    isVisible={toast.visible}
+                    message={toast.message}
+                    subMessage={toast.subMessage}
+                    type={toast.type}
+                    onClose={() => setToast((t) => ({ ...t, visible: false }))}
+                />
 
-                    {/* BOTTOM SHEET */}
-                    <UnifiedBottomSheet
-                        snapPoints={
-                            currentSheetState === 'SEARCH' ? [0.95] :
-                                currentSheetState === 'SELECT' ? [0.63, 0.9] :
-                                    status === 'REQUESTING' ? [340] :
-                                        status === 'ACCEPTED' || status === 'ARRIVED' ? [260, Math.min(window.innerHeight * 0.55, 460)] :
-                                            status === 'IN_PROGRESS' ? [210, Math.min(window.innerHeight * 0.55, 460)] :
-                                                status === 'COMPLETED' ? [Math.min(window.innerHeight * 0.78, 560)] :
-                                                    status === 'CANCELLED' ? [300] : [0.5]
-                        }
-                        currentIndex={sheetSnapIndex}
-                        onSnapChange={(idx) => setSheetSnapIndex(idx)}
-                        isDismissible={currentSheetState === 'SEARCH'}
-                        onDismiss={handleDismiss}
-                        Backdrop={false}
-                        className="shadow-2xl bg-white/95 backdrop-blur-xl border-t border-white/20"
-                    >
-                        {status === 'IDLE' ? (
-                            <TripRequestForm
-                                userName={displayName}
-                                greeting="Olá"
-                                userAvatar={displayAvatar}
-                                currentAddress={currentAddress}
-                                onMenuClick={() => navigate('/passenger/menu')}
-                                setDestination={selectDestination}
-                                setPickup={setPickup}
-                                onUseCurrentGps={() => {
-                                    setPickup(null);
-                                    setActiveInput(null);
-                                }}
-                                hasCurrentGps={currentPickup !== null}
-                                pickup={effectivePickup}
-                                destination={destination}
-                                activeInput={activeInput}
-                                setActiveInput={setActiveInput}
-                                initialService={selectedService}
-                                currentSnapIndex={sheetSnapIndex}
-                            />
-                        ) : (
-                            <TripActiveView
-                                onChatOpen={() => setIsChatOpen(true)}
-                                onTripEnded={handleTripEnded}
+                <AnimatePresence>
+                    {isSyncing && (
+                        <motion.div
+                            initial={{ y: -20, opacity: 0 }}
+                            animate={{ y: 0, opacity: 1 }}
+                            exit={{ y: -20, opacity: 0 }}
+                            className="fixed top-4 left-1/2 -translate-x-1/2 bg-black/80 backdrop-blur-md text-white px-4 py-2 rounded-full z-[5000] flex items-center gap-2 shadow-lg"
+                        >
+                            <div className="w-3 h-3 border-2 border-green-500 border-t-transparent rounded-full animate-spin" />
+                            <span className="text-xs font-medium">Sincronizando...</span>
+                        </motion.div>
+                    )}
+                </AnimatePresence>
+
+                <AnimatePresence>
+                    {globalError && (
+                        <motion.div
+                            initial={{ y: -100, opacity: 0 }}
+                            animate={{ y: 0, opacity: 1 }}
+                            exit={{ y: -100, opacity: 0 }}
+                            className="fixed top-20 left-4 right-4 max-w-md mx-auto bg-red-500 text-white p-4 rounded-xl z-[4000] flex items-center justify-between shadow-lg"
+                        >
+                            <div className="flex items-center gap-3">
+                                <AlertCircle size={20} />
+                                <span className="text-sm font-bold">{globalError}</span>
+                            </div>
+                            <button type="button" onClick={() => setGlobalError(null)} aria-label="Fechar erro"><X size={16} /></button>
+                        </motion.div>
+                    )}
+                </AnimatePresence>
+
+                {/* LAYOUT SWITCHER */}
+                {isDesktop ? (
+                    <>
+                        <aside className="w-[420px] xl:w-[440px] shrink-0 h-full bg-[#f7f8f6] border-r border-gray-200/80 z-20 shadow-xl flex flex-col overflow-hidden">
+                            {currentSheetState === 'ACTION' ? (
+                                renderIdleDashboard()
+                            ) : status === 'IDLE' ? (
+                                <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-white pt-3">
+                                    {renderTripRequestForm()}
+                                </div>
+                            ) : (
+                                <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-white pt-3">
+                                    <TripActiveView
+                                        onChatOpen={() => setIsChatOpen(true)}
+                                        onTripEnded={handleTripEnded}
+                                        driverEtaMinutes={driverEtaMinutes}
+                                        offeredDriverName={activeOfferedDriverName}
+                                        noDriversExhausted={noDriversExhausted}
+                                        onRetryDispatch={() => void handleRetryDispatch()}
+                                    />
+                                </div>
+                            )}
+                        </aside>
+
+                        <div className="flex-1 h-full relative z-0">
+                            {renderMap()}
+                            {showSafetyFloatingButton && (
+                                <button
+                                    type="button"
+                                    onClick={() => navigate('/passenger/report-accident', { state: { tripId: tripDetails?.id } })}
+                                    aria-label="Segurança da viagem"
+                                    title="Segurança"
+                                    className="absolute top-4 right-4 z-[450] w-11 h-11 rounded-full bg-white/95 backdrop-blur-sm border border-gray-200/80 shadow-lg flex items-center justify-center text-[#101b0d] hover:border-[#10d772] active:scale-95 transition-all"
+                                >
+                                    <Shield size={19} />
+                                </button>
+                            )}
+                        </div>
+
+                        {currentSheetState !== 'ACTION' && (
+                            <ChatDrawer
+                                isOpen={isChatOpen}
+                                onClose={() => setIsChatOpen(false)}
+                                receiverName={activeDriverName}
                             />
                         )}
-                    </UnifiedBottomSheet>
-                </>
-            )}
+                    </>
+                ) : currentSheetState === 'ACTION' ? (
+                    <div className="w-full h-full flex justify-center bg-[#f7f8f6] z-10">
+                        <div className="w-full h-full md:max-w-[540px] bg-[#f7f8f6] md:shadow-sm">
+                            {renderIdleDashboard()}
+                        </div>
+                    </div>
+                ) : (
+                    <>
+                        {/* MAP LAYER */}
+                        <div className="absolute inset-0 z-0">
+                            {renderMap()}
+                        </div>
+
+                        {/* SCREEN 2 TOP FLOATING ROUTE BAR */}
+                        {currentSheetState === 'SELECT' && destination && (
+                            <div className="absolute top-[max(12px,env(safe-area-inset-top))] left-3 right-3 z-[450] flex items-center gap-2 md:max-w-[540px] md:mx-auto">
+                                <button
+                                    type="button"
+                                    onClick={handleDismiss}
+                                    aria-label="Voltar ao início"
+                                    className="w-10 h-10 rounded-full bg-white/95 backdrop-blur-sm border border-gray-200/80 shadow-md flex items-center justify-center text-[#101b0d] shrink-0 active:scale-95 transition-transform"
+                                >
+                                    <ArrowLeft size={18} />
+                                </button>
+
+                                <div className="flex-1 min-w-0 bg-white/95 backdrop-blur-sm border border-gray-200/80 shadow-md rounded-full px-3.5 py-2 flex items-center gap-1.5 text-xs font-bold text-[#101b0d]">
+                                    <button
+                                        type="button"
+                                        onClick={() => setActiveInput('pickup')}
+                                        className="truncate hover:text-[#0a9e52] transition-colors text-left"
+                                    >
+                                        {(pickup?.address || currentAddress).split(',')[0]}
+                                    </button>
+                                    <span className="text-gray-400 shrink-0">→</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => setActiveInput('destination')}
+                                        className="truncate hover:text-[#0a9e52] transition-colors text-left"
+                                    >
+                                        {destination.address.split(',')[0]}
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* SCREEN 3 TOP-RIGHT SAFETY BUTTON */}
+                        {showSafetyFloatingButton && (
+                            <button
+                                type="button"
+                                onClick={() => navigate('/passenger/report-accident', { state: { tripId: tripDetails?.id } })}
+                                aria-label="Segurança da viagem"
+                                title="Segurança"
+                                className="absolute top-[max(12px,env(safe-area-inset-top))] right-3 z-[450] w-11 h-11 rounded-full bg-white/95 backdrop-blur-sm border border-gray-200/80 shadow-md flex items-center justify-center text-[#101b0d] active:scale-95 transition-all"
+                            >
+                                <Shield size={19} />
+                            </button>
+                        )}
+
+                        {/* CHAT DRAWER */}
+                        <ChatDrawer
+                            isOpen={isChatOpen}
+                            onClose={() => setIsChatOpen(false)}
+                            receiverName={activeDriverName}
+                        />
+
+                        {/* BOTTOM SHEET */}
+                        <UnifiedBottomSheet
+                            snapPoints={
+                                mapPickTarget ? [195] :
+                                    currentSheetState === 'SEARCH' ? [0.92] :
+                                        currentSheetState === 'SELECT' ? [0.60, 0.88] :
+                                            status === 'REQUESTING' ? [280, 360] :
+                                                status === 'ACCEPTED' || status === 'ARRIVED' ? [310, 0.72] :
+                                                    status === 'IN_PROGRESS' ? [235, 0.68] :
+                                                        status === 'COMPLETED' ? [0.80, 0.92] :
+                                                            status === 'CANCELLED' ? [290] : [0.55]
+                            }
+                            currentIndex={sheetSnapIndex}
+                            onSnapChange={(idx) => setSheetSnapIndex(idx)}
+                            isDismissible={currentSheetState === 'SEARCH' && !mapPickTarget}
+                            onDismiss={handleDismiss}
+                            Backdrop={false}
+                            className="shadow-2xl bg-white md:max-w-[540px] md:mx-auto"
+                        >
+                            {status === 'IDLE' ? (
+                                renderTripRequestForm()
+                            ) : (
+                                <TripActiveView
+                                    onChatOpen={() => setIsChatOpen(true)}
+                                    onTripEnded={handleTripEnded}
+                                    driverEtaMinutes={driverEtaMinutes}
+                                    offeredDriverName={activeOfferedDriverName}
+                                    noDriversExhausted={noDriversExhausted}
+                                    onRetryDispatch={() => void handleRetryDispatch()}
+                                />
+                            )}
+                        </UnifiedBottomSheet>
+                    </>
+                )}
+            </div>
         </div>
     );
 }

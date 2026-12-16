@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { User, Car, Truck, AlertCircle } from 'lucide-react';
+import { User, Car, Truck, AlertCircle, type LucideIcon } from 'lucide-react';
+import { formatSupabaseError } from '../../services/trip-dispatch-core';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
 import { supabase } from '../../lib/supabase';
@@ -22,24 +23,43 @@ export default function RoleSelection() {
             const { data: { user } } = await supabase.auth.getUser();
             if (!user) throw new Error('Utilizador não autenticado');
 
-            const { error } = await supabase
+            let { error } = await supabase
                 .from('profiles')
-                .update({ role: selectedRole })
+                .update({ role: selectedRole, role_selected: true })
                 .eq('id', user.id);
+
+            if (error && (error.code === '42703' || error.code === 'PGRST204' || String(error.message).toLowerCase().includes('role_selected'))) {
+                const retry = await supabase
+                    .from('profiles')
+                    .update({ role: selectedRole })
+                    .eq('id', user.id);
+                error = retry.error;
+            }
 
             if (error) throw error;
 
+            if (selectedRole === 'DRIVER') {
+                await supabase
+                    .from('drivers')
+                    .upsert({ id: user.id, is_online: false }, { onConflict: 'id' });
+            }
+
             await fetchProfile(user.id);
             navigate(getDefaultRouteForRole(selectedRole));
-        } catch (error: any) {
+        } catch (error: unknown) {
             console.error('Error saving role:', error);
-            setErrorMessage(error?.message ? `Erro ao guardar a função: ${error.message}` : 'Não foi possível guardar a função.');
+            setErrorMessage(`Erro ao guardar a função: ${formatSupabaseError(error, 'Não foi possível guardar a função.')}`);
         } finally {
             setIsLoading(false);
         }
     };
 
-    const RoleCard = ({ id, icon: Icon, title, desc }: any) => (
+    const RoleCard = ({ id, icon: Icon, title, desc }: {
+        id: 'PASSENGER' | 'DRIVER' | 'FLEET_MANAGER';
+        icon: LucideIcon;
+        title: string;
+        desc: string;
+    }) => (
         <button
             type="button"
             onClick={() => {

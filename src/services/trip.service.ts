@@ -1,5 +1,12 @@
 import { supabase } from '../lib/supabase';
-// import { TripDetails } from '../stores/useTripStore'; // Removed circular dependency, unused.
+import { formatSupabaseError } from './trip-dispatch-core';
+import type { TripStatus } from '../types/trip';
+
+export interface TripDbRow extends Record<string, unknown> {
+    id: string;
+    status: TripStatus;
+    trip_version?: number | null;
+}
 
 async function transitionAssignedTrip(
     tripId: string,
@@ -7,7 +14,7 @@ async function transitionAssignedTrip(
     fromStatus: 'ACCEPTED' | 'ARRIVED' | 'IN_PROGRESS',
     toStatus: 'ARRIVED' | 'IN_PROGRESS' | 'COMPLETED',
     version: number
-): Promise<Record<string, any>> {
+): Promise<TripDbRow> {
     const { data, error } = await supabase
         .from('trips')
         .update({ status: toStatus, trip_version: version, updated_at: new Date().toISOString() })
@@ -17,28 +24,26 @@ async function transitionAssignedTrip(
         .select('*')
         .maybeSingle();
 
-    if (error) throw error;
+    if (error) throw new Error(formatSupabaseError(error, `Erro ao actualizar viagem para ${toStatus}.`));
     if (!data) throw new Error(`A viagem já não está no estado ${fromStatus} ou não pertence a este motorista.`);
-    return data;
+    return data as TripDbRow;
 }
 
 export const TripService = {
-    // Criar Viagem
-    async createTrip(tripData: any): Promise<any> {
+    async createTrip(tripData: Record<string, unknown>): Promise<TripDbRow> {
         const { data, error } = await supabase
             .from('trips')
             .insert(tripData)
             .select()
             .single();
 
-        if (error) throw error;
-        return data;
+        if (error) throw new Error(formatSupabaseError(error, 'Erro ao criar solicitação de viagem.'));
+        return data as TripDbRow;
     },
 
-    // Cancelar Viagem
-    async cancelTrip(tripId: string, reason: string, version: number): Promise<Record<string, any>> {
+    async cancelTrip(tripId: string, reason: string, version: number): Promise<TripDbRow> {
         const { data: { user } } = await supabase.auth.getUser();
-        if (!user) throw new Error('User not authenticated');
+        if (!user) throw new Error('Utilizador não autenticado.');
 
         const { data, error } = await supabase
             .from('trips')
@@ -54,13 +59,12 @@ export const TripService = {
             .select('*')
             .maybeSingle();
 
-        if (error) throw error;
+        if (error) throw new Error(formatSupabaseError(error, 'Erro ao cancelar viagem.'));
         if (!data) throw new Error('A viagem já terminou ou não pertence a esta conta.');
-        return data;
+        return data as TripDbRow;
     },
 
-    // Obter Viagem Ativa
-    async getActiveTrip(userId: string, role: 'PASSENGER' | 'DRIVER'): Promise<any> {
+    async getActiveTrip(userId: string, role: 'PASSENGER' | 'DRIVER'): Promise<TripDbRow | null> {
         const query = supabase.from('trips').select('*');
         const activeStatuses = ['REQUESTING', 'ACCEPTED', 'ARRIVED', 'IN_PROGRESS'];
 
@@ -72,12 +76,11 @@ export const TripService = {
 
         const { data, error } = await query.order('created_at', { ascending: false }).limit(1).maybeSingle();
 
-        if (error) throw error;
-        return data;
+        if (error) throw new Error(formatSupabaseError(error, 'Erro ao consultar viagem activa.'));
+        return (data as TripDbRow | null) ?? null;
     },
 
-    // Aceitar Viagem
-    async acceptTrip(tripId: string, driverId: string, version: number): Promise<Record<string, any>> {
+    async acceptTrip(tripId: string, driverId: string, version: number): Promise<TripDbRow> {
         const { data, error } = await supabase
             .from('trips')
             .update({
@@ -92,28 +95,25 @@ export const TripService = {
             .select('*')
             .maybeSingle();
 
-        if (error) throw error;
+        if (error) throw new Error(formatSupabaseError(error, 'Não foi possível aceitar esta viagem.'));
         if (!data) {
             throw new Error('Esta viagem já foi aceite, cancelada ou deixou de estar disponível.');
         }
-        return data;
+        return data as TripDbRow;
     },
 
-    // Chegar ao Ponto de Recolha
-    async arriveAtPickup(tripId: string, driverId: string, version: number): Promise<Record<string, any>> {
+    async arriveAtPickup(tripId: string, driverId: string, version: number): Promise<TripDbRow> {
         return transitionAssignedTrip(tripId, driverId, 'ACCEPTED', 'ARRIVED', version);
     },
 
-    // Iniciar Viagem
-    async startTrip(tripId: string, driverId: string, version: number): Promise<Record<string, any>> {
+    async startTrip(tripId: string, driverId: string, version: number): Promise<TripDbRow> {
         return transitionAssignedTrip(tripId, driverId, 'ARRIVED', 'IN_PROGRESS', version);
     },
 
-    // Completar Viagem
-    async completeTrip(tripId: string, version: number, driverId?: string): Promise<Record<string, any>> {
+    async completeTrip(tripId: string, version: number, driverId?: string): Promise<TripDbRow> {
         const { data: { user } } = await supabase.auth.getUser();
         const actingDriverId = driverId || user?.id;
-        if (!actingDriverId) throw new Error('User not authenticated');
+        if (!actingDriverId) throw new Error('Utilizador não autenticado.');
         return transitionAssignedTrip(tripId, actingDriverId, 'IN_PROGRESS', 'COMPLETED', version);
     }
 };

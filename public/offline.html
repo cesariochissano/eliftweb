@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="pt">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#10d772" />
+  <title>Sem ligação | eLift</title>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+      background: #f7f8f6;
+      color: #101b0d;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+
+    .card {
+      max-width: 360px;
+      width: 100%;
+      background: #ffffff;
+      border-radius: 28px;
+      padding: 28px 24px;
+      text-align: center;
+      border: 1px solid #e5e7eb;
+      box-shadow: 0 10px 30px rgba(16, 27, 13, 0.08);
+    }
+
+    .badge {
+      display: inline-flex;
+      width: 56px;
+      height: 56px;
+      border-radius: 18px;
+      background: #101b0d;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 16px;
+    }
+
+    h1 {
+      font-size: 20px;
+      margin: 0 0 8px;
+      font-weight: 800;
+    }
+
+    p {
+      font-size: 14px;
+      line-height: 1.5;
+      color: #6b7280;
+      margin: 0 0 20px;
+    }
+
+    button {
+      width: 100%;
+      height: 46px;
+      border-radius: 16px;
+      border: 0;
+      background: #101b0d;
+      color: #ffffff;
+      font-size: 14px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+  </style>
+</head>
+
+<body>
+  <main class="card">
+    <div class="badge" aria-hidden="true">
+      <svg width="28" height="28" viewBox="0 0 64 64" fill="none">
+        <path d="M19 36.5L32 19L45 36.5" stroke="#10d772" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round" />
+        <circle cx="32" cy="43" r="5" fill="#10d772" />
+      </svg>
+    </div>
+    <h1>Está sem ligação</h1>
+    <p>O eLift precisa de ligação à Internet para localizar motoristas e sincronizar viagens em tempo real.</p>
+    <button type="button" onclick="window.location.reload()">Tentar novamente</button>
+  </main>
+</body>
+
+</html>

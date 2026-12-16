@@ -18,20 +18,20 @@ export function ChatDrawer({ isOpen, onClose, receiverName }: ChatDrawerProps) {
     const { tripDetails, messages, sendMessage: sendChatMessage, userRole, status, markMessagesAsRead, userId } = useTripStore();
     const [inputValue, setInputValue] = useState('');
     const [sendError, setSendError] = useState<string | null>(null);
-    const [profileName, setProfileName] = useState<string | null>(null);
+    const [profileLookup, setProfileLookup] = useState<{ counterpartId: string; name: string } | null>(null);
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const counterpartId = userRole === 'DRIVER' ? tripDetails?.passengerId : tripDetails?.driverId;
+    const profileName = counterpartId && profileLookup?.counterpartId === counterpartId ? profileLookup.name : null;
 
     useEffect(() => {
         let isCurrent = true;
-        setProfileName(null);
         if (!isOpen || !counterpartId) return () => { isCurrent = false; };
 
         void supabase.from('profiles').select('first_name, last_name').eq('id', counterpartId).maybeSingle()
             .then(({ data }: { data: { first_name?: string | null; last_name?: string | null } | null }) => {
                 if (!isCurrent || !data) return;
                 const name = [data.first_name, data.last_name].filter(Boolean).join(' ').trim();
-                if (name) setProfileName(name);
+                if (name) setProfileLookup({ counterpartId, name });
             });
 
         return () => { isCurrent = false; };
@@ -46,12 +46,14 @@ export function ChatDrawer({ isOpen, onClose, receiverName }: ChatDrawerProps) {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     };
 
+    const currentTripId = tripDetails?.id ?? null;
+
     // Auto-mark as read when chat is open and new messages arrive
     useEffect(() => {
-        if (isOpen && tripDetails) {
-            markMessagesAsRead(tripDetails.id);
+        if (isOpen && currentTripId) {
+            void markMessagesAsRead(currentTripId);
         }
-    }, [isOpen, messages.length, tripDetails?.id]);
+    }, [isOpen, messages.length, currentTripId, markMessagesAsRead]);
 
     useEffect(() => {
         scrollToBottom();

@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import { Button } from '../../components/ui/button';
 import Map from '../../components/map/Map';
 import { GeoService } from '../../services/geo.service';
+import { PassengerBottomNav } from '../../components/navigation/PassengerBottomNav';
 
 const STATUS_BADGE: Record<string, { label: string; className: string }> = {
     REQUESTING: { label: 'A procurar', className: 'bg-yellow-100 text-yellow-800' },
@@ -149,7 +150,7 @@ export default function PassengerTrips() {
                 <h1 className="text-xl font-bold">Minhas Viagens</h1>
             </header>
 
-            <main className="flex-1 p-4 pb-safe space-y-4">
+            <main className="flex-1 p-4 pb-28 space-y-4 max-w-lg mx-auto w-full">
                 {error && (
                     <div role="alert" className="bg-red-50 border border-red-200 text-red-700 rounded-2xl p-4 flex items-center justify-between gap-3 text-sm">
                         <span>{error}</span>
@@ -347,6 +348,8 @@ export default function PassengerTrips() {
                     </div>
                 </div>
             )}
+
+            <PassengerBottomNav />
         </div>
     );
 }

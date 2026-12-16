@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
     parseTripDistance,
     parseTripDuration,
+    parseTripMoney,
     validateTripRequest
 } from '../src/services/trip-request.validation.ts';
 
@@ -19,6 +20,16 @@ const validRequest = {
     destLat: -25.9122,
     destLng: 32.6347
 };
+
+test('parses Postgres money strings and numeric prices reliably', () => {
+    assert.equal(parseTripMoney(930), 930);
+    assert.equal(parseTripMoney('MT930.00'), 930);
+    assert.equal(parseTripMoney('MTn 930,00'), 930);
+    assert.equal(parseTripMoney('$1,250.50'), 1250.5);
+    assert.equal(parseTripMoney('1.250,50 MT'), 1250.5);
+    assert.ok(Number.isNaN(parseTripMoney(null)));
+    assert.ok(Number.isNaN(parseTripMoney('')));
+});
 
 test('parses only positive trip distances and durations', () => {
     assert.equal(parseTripDistance('10.2 km'), 10.2);

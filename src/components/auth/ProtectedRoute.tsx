@@ -1,5 +1,5 @@
 import { Navigate, useLocation } from 'react-router-dom';
-import { getDefaultRouteForRole, useAuthStore } from '../../stores/useAuthStore';
+import { getDefaultRouteForRole, needsRoleSelection, useAuthStore } from '../../stores/useAuthStore';
 import type { UserRole } from '../../stores/useAuthStore';
 import { Loader2, AlertTriangle, RefreshCw } from 'lucide-react';
 import { Button } from '../ui/button';
@@ -52,11 +52,11 @@ export default function ProtectedRoute({ children, allowedRoles }: ProtectedRout
         return <Navigate to="/auth/complete-profile" replace />;
     }
 
-    if (initialized && profile && !profile.role) {
+    if (initialized && profile && needsRoleSelection(profile)) {
         return <Navigate to="/auth/role" replace />;
     }
 
-    if (allowedRoles && profile && !allowedRoles.includes(profile.role)) {
+    if (allowedRoles && profile && (!profile.role || !allowedRoles.includes(profile.role))) {
         return <Navigate to={getDefaultRouteForRole(profile.role)} replace />;
     }
 

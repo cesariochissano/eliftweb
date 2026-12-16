@@ -1,45 +1,81 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Clock, Wallet, Banknote, Navigation, Bookmark, Home as HomeIcon, Briefcase, MapPin, Trash2, Ticket, X } from 'lucide-react';
+import {
+    ArrowLeft,
+    Clock,
+    Wallet,
+    Banknote,
+    Navigation,
+    Bookmark,
+    Home as HomeIcon,
+    Briefcase,
+    MapPin,
+    Trash2,
+    Ticket,
+    X,
+    ChevronDown,
+    ChevronUp,
+    AlertCircle,
+    MapPinned,
+    Plus,
+    Check,
+    RotateCcw
+} from 'lucide-react';
 import DestinationHeader from './DestinationHeader';
 import { useTripStore } from '../../stores/useTripStore';
 import { EliftIntelligence } from '../../lib/elift-intelligence';
-import { GeoService } from '../../services/geo.service';
+import { GeoService, type LocationResult } from '../../services/geo.service';
 import { Skeleton } from '../ui/skeleton';
 
-// Assets
 import car3d from '../../assets/3d/car_3d.png';
 import bike3d from '../../assets/3d/bike_3d.png';
 import tuktuk3d from '../../assets/3d/tuktuk_3d.png';
 import truck3d from '../../assets/3d/truck_3d.png';
 
 interface TripRequestFormProps {
-    userName: string;
-    greeting: string;
-    userAvatar: string | null;
+    userName?: string;
+    greeting?: string;
+    userAvatar?: string | null;
     currentAddress: string;
-    onMenuClick: () => void;
-    setDestination: (dest: { lat: number, lng: number, address: string } | null) => void;
-    setPickup: (pickup: { lat: number, lng: number, address: string } | null) => void;
+    onMenuClick?: () => void;
+    setDestination: (dest: { lat: number; lng: number; address: string } | null) => void;
+    setPickup: (pickup: { lat: number; lng: number; address: string } | null) => void;
     onUseCurrentGps?: () => void;
+    onBackToHome?: () => void;
     hasCurrentGps?: boolean;
-    pickup: { lat: number, lng: number, address: string } | null;
-    destination: { lat: number, lng: number, address: string } | null;
+    pickup: { lat: number; lng: number; address: string } | null;
+    destination: { lat: number; lng: number; address: string } | null;
     activeInput: 'pickup' | 'destination' | null;
     setActiveInput: (val: 'pickup' | 'destination' | null) => void;
     initialService?: string;
     currentSnapIndex?: number;
+    userCoords?: { lat: number; lng: number } | null;
+    configuringPlaceSlot?: 'home' | 'work' | null;
+    onPlaceSlotSaved?: () => void;
+    mapPickTarget?: 'pickup' | 'destination' | null;
+    mapPickPreview?: { lat: number; lng: number; address: string; isResolving?: boolean } | null;
+    onStartMapPick?: (target: 'pickup' | 'destination') => void;
+    onConfirmMapPick?: () => void;
+    onCancelMapPick?: () => void;
 }
 
-const SERVICES = [
-    { id: 'drive', title: 'Lift Drive', desc: 'Viagem confortável para o dia a dia' },
-    { id: 'txopela', title: 'Lift Txopela', desc: 'Rápido e económico na cidade' },
-    { id: 'bike', title: 'Lift Bike', desc: 'Ágil para evitar trânsito' },
-    { id: 'carga', title: 'Lift Carga', desc: 'Para mercadorias médias e pesadas' },
+interface ServiceOption {
+    id: 'drive' | 'txopela' | 'bike' | 'carga';
+    title: string;
+    desc: string;
+    badge?: string;
+    image: string;
+}
+
+const SERVICES: ServiceOption[] = [
+    { id: 'drive', title: 'Lift Drive', desc: '4 lugares • Ar condicionado', badge: 'CONFORTO', image: car3d },
+    { id: 'txopela', title: 'Lift Txopela', desc: 'Rápido e económico na cidade', image: tuktuk3d },
+    { id: 'bike', title: 'Lift Bike', desc: 'Ágil para evitar trânsito', image: bike3d },
+    { id: 'carga', title: 'Lift Carga', desc: 'Mercadorias e mudanças', badge: 'NOVO', image: truck3d },
 ];
 
-const getAddressSafe = (location: any): string => {
+const getAddressSafe = (location: { address?: string } | string | null | undefined): string => {
     if (!location) return '';
     if (typeof location === 'string') return location;
     return location.address || '';
@@ -50,14 +86,23 @@ export function TripRequestForm({
     setDestination,
     setPickup,
     onUseCurrentGps,
+    onBackToHome,
     hasCurrentGps = false,
     pickup,
     destination,
     activeInput,
     setActiveInput,
     initialService = 'drive',
-    currentSnapIndex = 0
-}: TripRequestFormProps & { onInputFocus?: () => void }) {
+    currentSnapIndex = 0,
+    userCoords = null,
+    configuringPlaceSlot = null,
+    onPlaceSlotSaved,
+    mapPickTarget = null,
+    mapPickPreview = null,
+    onStartMapPick,
+    onConfirmMapPick,
+    onCancelMapPick
+}: TripRequestFormProps) {
     const navigate = useNavigate();
     const {
         requestTrip,
@@ -71,11 +116,17 @@ export function TripRequestForm({
 
     const [selectedPaymentMethod] = useState<'CASH'>('CASH');
     const [requestError, setRequestError] = useState<string | null>(null);
+    const [searchError, setSearchError] = useState<string | null>(null);
+    const [placeActionError, setPlaceActionError] = useState<string | null>(null);
     const [selectedService, setSelectedService] = useState(initialService);
     const [searchQuery, setSearchQuery] = useState('');
-    const [suggestions, setSuggestions] = useState<Array<{ lat: number; lng: number; address: string }>>([]);
+    const [searchRetryTick, setSearchRetryTick] = useState(0);
+    const [suggestions, setSuggestions] = useState<LocationResult[]>([]);
     const [isSearchingPlaces, setIsSearchingPlaces] = useState(false);
-    const [savingLabel, setSavingLabel] = useState<'home' | 'work' | null>(null);
+    const [savingLabel, setSavingLabel] = useState<'home' | 'work' | 'other' | null>(null);
+    const [showCustomFavoriteInput, setShowCustomFavoriteInput] = useState(false);
+    const [customFavoriteName, setCustomFavoriteName] = useState('');
+    const [showFareDetails, setShowFareDetails] = useState(false);
     const [orderSummary, setOrderSummary] = useState<{
         price: number;
         originalPrice: number;
@@ -91,45 +142,78 @@ export function TripRequestForm({
         setSelectedService(initialService);
     }, [initialService]);
 
-    // Debounced GeoSearch with AbortController
+    // Debounced GeoSearch with AbortController (2+ chars, proximity bias)
     useEffect(() => {
-        if (!activeInput) {
-            setSuggestions([]);
-            setIsSearchingPlaces(false);
+        if (!activeInput || mapPickTarget) {
             return;
         }
 
         const trimmed = searchQuery.trim();
-        if (trimmed.length < 3 || trimmed === 'Sua localização atual') {
-            setSuggestions([]);
-            setIsSearchingPlaces(false);
+        if (trimmed.length < 2 || trimmed === 'Sua localização atual') {
             return;
         }
 
         const controller = new AbortController();
-        setIsSearchingPlaces(true);
         const debounceId = window.setTimeout(async () => {
+            setIsSearchingPlaces(true);
+            setSearchError(null);
             try {
-                const results = await GeoService.searchPlaces(trimmed, controller.signal);
-                setSuggestions(results);
-            } catch (err: any) {
-                if (err?.name !== 'AbortError') {
+                const results = await GeoService.searchPlaces(trimmed, controller.signal, userCoords);
+                if (!controller.signal.aborted) {
+                    setSuggestions(results);
+                }
+            } catch (err: unknown) {
+                if (!(err instanceof Error && err.name === 'AbortError') && !controller.signal.aborted) {
                     setSuggestions([]);
+                    setSearchError('Não foi possível pesquisar endereços. Verifique a ligação e tente novamente.');
                 }
             } finally {
                 if (!controller.signal.aborted) {
                     setIsSearchingPlaces(false);
                 }
             }
-        }, 350);
+        }, 320);
 
         return () => {
             window.clearTimeout(debounceId);
             controller.abort();
         };
-    }, [searchQuery, activeInput]);
+    }, [searchQuery, activeInput, mapPickTarget, userCoords, searchRetryTick]);
 
-    const handleSelectPlace = (place: { lat: number; lng: number; address: string }) => {
+    const handleSearchQueryChange = (value: string) => {
+        setSearchQuery(value);
+        setSearchError(null);
+        if (value.trim().length < 2) {
+            setSuggestions([]);
+            setIsSearchingPlaces(false);
+        }
+    };
+
+    const handleSelectPlace = async (place: { lat: number; lng: number; address: string }) => {
+        if (configuringPlaceSlot) {
+            setSavingLabel(configuringPlaceSlot);
+            setPlaceActionError(null);
+            try {
+                await savePlace({
+                    name: configuringPlaceSlot === 'home' ? 'Casa' : 'Trabalho',
+                    address: place.address,
+                    lat: place.lat,
+                    lng: place.lng,
+                    type: configuringPlaceSlot,
+                });
+                setSearchQuery('');
+                setSuggestions([]);
+                setSearchError(null);
+                setActiveInput(null);
+                onPlaceSlotSaved?.();
+            } catch {
+                setPlaceActionError('Não foi possível guardar este local. Tente novamente.');
+            } finally {
+                setSavingLabel(null);
+            }
+            return;
+        }
+
         if (activeInput === 'pickup') {
             setPickup(place);
         } else {
@@ -137,6 +221,7 @@ export function TripRequestForm({
         }
         setSearchQuery('');
         setSuggestions([]);
+        setSearchError(null);
         setActiveInput(null);
         setRequestError(null);
     };
@@ -175,20 +260,33 @@ export function TripRequestForm({
         }
     };
 
-    // Route & Fare Quote Effect (OSRM real route distance/duration with transparent fallback)
+    // Route & Fare Quote Effect
+    const pickupLat = pickup?.lat ?? null;
+    const pickupLng = pickup?.lng ?? null;
+    const destLat = destination?.lat ?? null;
+    const destLng = destination?.lng ?? null;
+    const hasValidRouteCoords =
+        pickupLat !== null
+        && pickupLng !== null
+        && destLat !== null
+        && destLng !== null
+        && GeoService.isValidCoordinates(pickupLat, pickupLng)
+        && GeoService.isValidCoordinates(destLat, destLng);
+
     useEffect(() => {
-        if (!pickup || !destination || !GeoService.isValidCoordinates(pickup.lat, pickup.lng) || !GeoService.isValidCoordinates(destination.lat, destination.lng)) {
-            setPrices({});
-            setOrderSummary(null);
-            setIsCalculating(false);
+        if (!hasValidRouteCoords || pickupLat === null || pickupLng === null || destLat === null || destLng === null) {
             return;
         }
 
         const controller = new AbortController();
-        setIsCalculating(true);
 
         const computeQuote = async () => {
-            const estimate = await GeoService.getRouteEstimate(pickup, destination, controller.signal);
+            setIsCalculating(true);
+            const estimate = await GeoService.getRouteEstimate(
+                { lat: pickupLat, lng: pickupLng },
+                { lat: destLat, lng: destLng },
+                controller.signal
+            );
             if (controller.signal.aborted) return;
 
             const newPrices: Record<string, { final: number; original: number }> = {};
@@ -223,26 +321,47 @@ export function TripRequestForm({
 
         void computeQuote();
         return () => controller.abort();
-    }, [pickup?.lat, pickup?.lng, destination?.lat, destination?.lng, selectedService, activePromo]);
+    }, [hasValidRouteCoords, pickupLat, pickupLng, destLat, destLng, selectedService, activePromo]);
 
-    const handleQuickSaveDestination = async (type: 'home' | 'work') => {
+    const handleQuickSaveDestination = async (type: 'home' | 'work' | 'other', customName?: string) => {
         if (!destination) return;
+        const resolvedName = type === 'home'
+            ? 'Casa'
+            : type === 'work'
+                ? 'Trabalho'
+                : (customName?.trim() || destination.address.split(',')[0] || 'Favorito');
         setSavingLabel(type);
+        setPlaceActionError(null);
         try {
             await savePlace({
-                name: type === 'home' ? 'Casa' : 'Trabalho',
+                name: resolvedName,
                 address: destination.address,
                 lat: destination.lat,
                 lng: destination.lng,
                 type
             });
+            if (type === 'other') {
+                setShowCustomFavoriteInput(false);
+                setCustomFavoriteName('');
+            }
+        } catch {
+            setPlaceActionError('Não foi possível guardar este local. Tente novamente.');
         } finally {
             setSavingLabel(null);
         }
     };
 
-    const isSearchOpen = !destination || activeInput !== null;
-    const isExpanded = currentSnapIndex === 1;
+    const handleDeleteSavedPlace = async (id: string) => {
+        setPlaceActionError(null);
+        try {
+            await deleteSavedPlace(id);
+        } catch {
+            setPlaceActionError('Não foi possível remover o local guardado.');
+        }
+    };
+
+    const isSearchOpen = Boolean(configuringPlaceSlot) || !destination || activeInput !== null;
+    const isExpanded = showFareDetails || currentSnapIndex === 1;
     const alreadySavedDestination = destination && savedPlaces.some(
         (p) => Math.abs(p.lat - destination.lat) < 0.0002 && Math.abs(p.lng - destination.lng) < 0.0002
     );
@@ -253,62 +372,166 @@ export function TripRequestForm({
         return place.name.toLowerCase().includes(q) || place.address.toLowerCase().includes(q);
     });
 
+    const displayedOrderSummary = hasValidRouteCoords ? orderSummary : null;
+    const displayedPrices = hasValidRouteCoords ? prices : {};
+    const selectedServiceMeta = SERVICES.find((s) => s.id === selectedService);
+
+    if (mapPickTarget) {
+        const label = configuringPlaceSlot === 'home'
+            ? 'Casa'
+            : configuringPlaceSlot === 'work'
+                ? 'Trabalho'
+                : mapPickTarget === 'pickup'
+                    ? 'Partida'
+                    : 'Destino';
+
+        return (
+            <div className="flex flex-col flex-1 min-h-0 justify-between bg-white px-4 sm:px-5 pt-2 pb-[max(14px,env(safe-area-inset-bottom))] gap-3">
+                <div className="flex items-center justify-between gap-2">
+                    <button
+                        type="button"
+                        onClick={onCancelMapPick}
+                        className="inline-flex items-center gap-1.5 text-xs font-bold text-gray-600 hover:text-[#101b0d]"
+                    >
+                        <ArrowLeft size={16} />
+                        <span>Voltar à pesquisa</span>
+                    </button>
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#0a9e52] bg-[#10d772]/15 px-2.5 py-0.5 rounded-full">
+                        {label} no mapa
+                    </span>
+                </div>
+
+                <div className="rounded-2xl bg-[#f7f8f6] border border-gray-200/80 px-3.5 py-2.5 flex items-center gap-3">
+                    <div className="w-8 h-8 rounded-full bg-[#10d772]/20 text-[#0a9e52] flex items-center justify-center shrink-0">
+                        <MapPinned size={16} />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
+                            {mapPickPreview ? 'Local selecionado' : 'Toque no mapa para posicionar'}
+                        </p>
+                        <p className="text-xs sm:text-sm font-bold text-[#101b0d] line-clamp-2 mt-0.5">
+                            {mapPickPreview
+                                ? (mapPickPreview.isResolving ? 'A obter morada completa…' : mapPickPreview.address)
+                                : 'Clique ou toque no ponto pretendido'}
+                        </p>
+                    </div>
+                </div>
+
+                <button
+                    type="button"
+                    disabled={!mapPickPreview || Boolean(mapPickPreview.isResolving) || savingLabel !== null}
+                    onClick={() => void onConfirmMapPick?.()}
+                    className="w-full h-11 rounded-2xl bg-[#101b0d] hover:bg-black text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-md disabled:opacity-45"
+                >
+                    <Check size={16} className="text-[#10d772]" />
+                    <span>{savingLabel ? 'A guardar…' : `Confirmar ${label}`}</span>
+                </button>
+            </div>
+        );
+    }
+
     return (
-        <div className="flex flex-col h-full relative">
+        <div className="flex flex-col flex-1 min-h-0 overflow-hidden bg-white">
             {/* 1. HEADER SECTION */}
-            <div className="px-6 pt-2 pb-2 transition-all duration-300">
+            <div className="shrink-0 px-4 sm:px-5 pt-2 pb-1.5">
                 {isSearchOpen ? (
-                    <div className="flex flex-col gap-3">
-                        {/* Origin Input */}
-                        <div className="relative">
-                            <div className="absolute left-4 top-1/2 -translate-y-1/2 z-10">
-                                <div className="w-2 h-2 rounded-full bg-gray-400 shadow-[0_0_0_2px_white]" />
-                            </div>
-                            <input
-                                type="text"
-                                placeholder="Local de partida"
-                                className={`w-full h-14 pl-12 pr-10 bg-gray-50 rounded-2xl text-[16px] font-medium placeholder:text-gray-400 border transition-all outline-none ${activeInput === 'pickup' ? 'border-[#10d772] bg-white ring-4 ring-[#10d772]/10' : 'border-transparent hover:bg-gray-100'}`}
-                                value={activeInput === 'pickup' ? searchQuery : getAddressSafe(pickup)}
-                                onFocus={() => {
-                                    setActiveInput('pickup');
-                                    const currentAddr = getAddressSafe(pickup);
-                                    setSearchQuery(currentAddr === 'Sua localização atual' ? '' : currentAddr);
+                    <div className="flex flex-col gap-2">
+                        <div className="flex items-center justify-between gap-2 pb-0.5">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    if (configuringPlaceSlot) {
+                                        onPlaceSlotSaved?.();
+                                    } else if (destination && activeInput) {
+                                        setActiveInput(null);
+                                        handleSearchQueryChange('');
+                                    } else if (onBackToHome) {
+                                        onBackToHome();
+                                    }
                                 }}
-                                onChange={(e) => setSearchQuery(e.target.value)}
-                            />
-                            {activeInput === 'pickup' && searchQuery && (
-                                <button
-                                    type="button"
-                                    onClick={() => setSearchQuery('')}
-                                    aria-label="Limpar partida"
-                                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-gray-400 hover:text-gray-700"
-                                >
-                                    <X size={16} />
-                                </button>
-                            )}
+                                aria-label="Voltar"
+                                className="inline-flex items-center gap-1.5 text-sm font-bold text-[#101b0d] hover:text-[#0b9b52] py-1"
+                            >
+                                <ArrowLeft size={18} />
+                                <span>{destination && activeInput && !configuringPlaceSlot ? 'Voltar às opções' : 'Início'}</span>
+                            </button>
+                            <span className="text-xs font-bold uppercase tracking-wider text-gray-400">
+                                {configuringPlaceSlot === 'home'
+                                    ? 'Definir morada de Casa'
+                                    : configuringPlaceSlot === 'work'
+                                        ? 'Definir morada do Trabalho'
+                                        : activeInput === 'pickup'
+                                            ? 'Definir partida'
+                                            : 'Definir destino'}
+                            </span>
                         </div>
+
+                        {/* Origin Input (hidden when setting Casa/Trabalho) */}
+                        {!configuringPlaceSlot && (
+                            <div className="relative">
+                                <div className="absolute left-4 top-1/2 -translate-y-1/2 z-10">
+                                    <div className="w-2.5 h-2.5 rounded-full bg-[#10d772] ring-4 ring-[#10d772]/20" />
+                                </div>
+                                <input
+                                    type="text"
+                                    placeholder="Local de partida"
+                                    className={`w-full h-11 pl-11 pr-10 bg-gray-50 rounded-2xl text-[15px] font-medium placeholder:text-gray-400 border transition-all outline-none ${
+                                        activeInput === 'pickup'
+                                            ? 'border-[#10d772] bg-white ring-4 ring-[#10d772]/10'
+                                            : 'border-gray-200/80 hover:bg-gray-100'
+                                    }`}
+                                    value={activeInput === 'pickup' ? searchQuery : getAddressSafe(pickup)}
+                                    onFocus={() => {
+                                        setActiveInput('pickup');
+                                        const currentAddr = getAddressSafe(pickup);
+                                        handleSearchQueryChange(currentAddr === 'Sua localização atual' ? '' : currentAddr);
+                                    }}
+                                    onChange={(e) => handleSearchQueryChange(e.target.value)}
+                                />
+                                {activeInput === 'pickup' && searchQuery && (
+                                    <button
+                                        type="button"
+                                        onClick={() => handleSearchQueryChange('')}
+                                        aria-label="Limpar partida"
+                                        className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-gray-400 hover:text-gray-700"
+                                    >
+                                        <X size={16} />
+                                    </button>
+                                )}
+                            </div>
+                        )}
 
                         {/* Destination Input */}
                         <div className="relative">
                             <div className="absolute left-4 top-1/2 -translate-y-1/2 z-10">
-                                <div className="w-2 h-2 rounded-full bg-[#10d772] shadow-[0_0_0_2px_white]" />
+                                <div className="w-2.5 h-2.5 rounded-full bg-[#101b0d] ring-4 ring-gray-200/80" />
                             </div>
                             <input
                                 type="text"
-                                placeholder="Para onde vamos?"
-                                className={`w-full h-14 pl-12 pr-10 bg-gray-50 rounded-2xl text-[16px] font-medium placeholder:text-gray-400 border transition-all outline-none ${activeInput === 'destination' ? 'border-[#10d772] bg-white ring-4 ring-[#10d772]/10' : 'border-transparent hover:bg-gray-100'}`}
+                                placeholder={
+                                    configuringPlaceSlot === 'home'
+                                        ? 'Pesquisar endereço de Casa'
+                                        : configuringPlaceSlot === 'work'
+                                            ? 'Pesquisar endereço do Trabalho'
+                                            : 'Inserir destino (ex.: Polana, UEM, Baixa...)'
+                                }
+                                className={`w-full h-11 pl-11 pr-10 bg-gray-50 rounded-2xl text-[15px] font-medium placeholder:text-gray-400 border transition-all outline-none ${
+                                    activeInput === 'destination'
+                                        ? 'border-[#10d772] bg-white ring-4 ring-[#10d772]/10'
+                                        : 'border-gray-200/80 hover:bg-gray-100'
+                                }`}
                                 value={activeInput === 'destination' ? searchQuery : getAddressSafe(destination)}
                                 onFocus={() => {
                                     setActiveInput('destination');
-                                    setSearchQuery(getAddressSafe(destination));
+                                    handleSearchQueryChange(configuringPlaceSlot ? '' : getAddressSafe(destination));
                                 }}
-                                onChange={(e) => setSearchQuery(e.target.value)}
-                                autoFocus={activeInput === 'destination'}
+                                onChange={(e) => handleSearchQueryChange(e.target.value)}
+                                autoFocus={activeInput === 'destination' || Boolean(configuringPlaceSlot)}
                             />
                             {activeInput === 'destination' && searchQuery && (
                                 <button
                                     type="button"
-                                    onClick={() => setSearchQuery('')}
+                                    onClick={() => handleSearchQueryChange('')}
                                     aria-label="Limpar destino"
                                     className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-gray-400 hover:text-gray-700"
                                 >
@@ -316,50 +539,96 @@ export function TripRequestForm({
                                 </button>
                             )}
                         </div>
-
-                        {destination && activeInput && (
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    setActiveInput(null);
-                                    setSearchQuery('');
-                                }}
-                                className="self-end text-xs font-bold text-gray-500 hover:text-black px-2 py-1"
-                            >
-                                Cancelar edição
-                            </button>
-                        )}
                     </div>
                 ) : (
-                    <DestinationHeader
-                        origin={pickup?.address || currentAddress}
-                        destination={destination.address}
-                        onEditOrigin={() => {
-                            const currentAddr = getAddressSafe(pickup);
-                            setSearchQuery(currentAddr === 'Sua localização atual' ? '' : currentAddr);
-                            setRequestError(null);
-                            setActiveInput('pickup');
-                        }}
-                        onEditDestination={() => {
-                            setSearchQuery(getAddressSafe(destination));
-                            setRequestError(null);
-                            setActiveInput('destination');
-                        }}
-                    />
+                    <>
+                        <div className="hidden lg:block">
+                            <div className="flex items-center justify-between mb-2">
+                                {onBackToHome && (
+                                    <button
+                                        type="button"
+                                        onClick={onBackToHome}
+                                        className="inline-flex items-center gap-1.5 text-xs font-bold text-gray-600 hover:text-[#101b0d]"
+                                    >
+                                        <ArrowLeft size={15} />
+                                        <span>Início</span>
+                                    </button>
+                                )}
+                                {displayedOrderSummary && (
+                                    <span className="text-xs font-bold text-[#0a9e52] bg-[#10d772]/15 px-2.5 py-0.5 rounded-full">
+                                        {displayedOrderSummary.distance.toFixed(1)} km • ~{displayedOrderSummary.duration} min
+                                    </span>
+                                )}
+                            </div>
+                            <DestinationHeader
+                                origin={pickup?.address || currentAddress}
+                                destination={destination.address}
+                                onEditOrigin={() => {
+                                    const currentAddr = getAddressSafe(pickup);
+                                    handleSearchQueryChange(currentAddr === 'Sua localização atual' ? '' : currentAddr);
+                                    setRequestError(null);
+                                    setActiveInput('pickup');
+                                }}
+                                onEditDestination={() => {
+                                    handleSearchQueryChange(getAddressSafe(destination));
+                                    setRequestError(null);
+                                    setActiveInput('destination');
+                                }}
+                            />
+                        </div>
+
+                        <div className="flex items-start justify-between gap-2 pt-0.5">
+                            <div>
+                                <h2 className="text-lg sm:text-xl font-extrabold text-[#101b0d] tracking-tight leading-tight">
+                                    Escolha a sua viagem
+                                </h2>
+                                <p className="text-[11px] sm:text-xs font-medium text-gray-500 mt-0.5">
+                                    Preços apresentados antes de confirmar
+                                </p>
+                            </div>
+                            {displayedOrderSummary && (
+                                <span className="lg:hidden shrink-0 text-[11px] font-bold text-[#0a9e52] bg-[#10d772]/15 px-2.5 py-1 rounded-full">
+                                    {displayedOrderSummary.distance.toFixed(1)} km • ~{displayedOrderSummary.duration} min
+                                </span>
+                            )}
+                        </div>
+                    </>
                 )}
             </div>
 
-            {/* 2. SEARCH PANEL (When searching or editing origin/destination) */}
+            {placeActionError && (
+                <div role="alert" className="shrink-0 mx-4 mb-2 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs font-semibold text-amber-800 flex items-center gap-2">
+                    <AlertCircle size={14} className="shrink-0" />
+                    <span>{placeActionError}</span>
+                </div>
+            )}
+
+            {/* 2. SEARCH PANEL */}
             {isSearchOpen && (
-                <div className="px-6 flex-1 overflow-y-auto pb-8">
+                <div className="px-4 sm:px-5 flex-1 min-h-0 overflow-y-auto overscroll-contain pb-[max(20px,env(safe-area-inset-bottom))]">
                     <div className="flex flex-col gap-2 pt-2">
-                        {activeInput === 'pickup' && hasCurrentGps && onUseCurrentGps && (
+                        {onStartMapPick && (
+                            <button
+                                type="button"
+                                onClick={() => onStartMapPick(activeInput || 'destination')}
+                                className="flex items-center gap-3 p-3 rounded-2xl bg-[#f7f8f6] border border-gray-200/80 hover:border-[#10d772] text-left transition-colors"
+                            >
+                                <div className="w-10 h-10 rounded-full bg-white border border-gray-200/80 flex items-center justify-center text-[#101b0d] shrink-0">
+                                    <MapPinned size={18} className="text-[#0a9e52]" />
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                    <p className="font-bold text-sm text-[#101b0d]">Escolher no mapa</p>
+                                    <p className="text-xs text-gray-500">Marcar exactamente a rua ou esquina com um toque</p>
+                                </div>
+                            </button>
+                        )}
+
+                        {activeInput === 'pickup' && hasCurrentGps && onUseCurrentGps && !configuringPlaceSlot && (
                             <button
                                 type="button"
                                 onClick={() => {
                                     onUseCurrentGps();
-                                    setSearchQuery('');
-                                    setSuggestions([]);
+                                    handleSearchQueryChange('');
                                 }}
                                 className="flex items-center gap-3 p-3 rounded-2xl bg-green-50/70 border border-green-100 hover:bg-green-50 text-left transition-colors"
                             >
@@ -367,14 +636,13 @@ export function TripRequestForm({
                                     <Navigation size={18} />
                                 </div>
                                 <div>
-                                    <p className="font-bold text-sm text-[#101b0d]">Usar localização atual (GPS)</p>
+                                    <p className="font-bold text-sm text-[#101b0d]">Usar localização actual (GPS)</p>
                                     <p className="text-xs text-gray-500">Definir partida pela posição do dispositivo</p>
                                 </div>
                             </button>
                         )}
 
-                        {/* Saved Places Section */}
-                        {filteredSavedPlaces.length > 0 && (
+                        {!configuringPlaceSlot && filteredSavedPlaces.length > 0 && (
                             <div className="mt-1">
                                 <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400 px-1 mb-1">
                                     Locais guardados
@@ -382,11 +650,11 @@ export function TripRequestForm({
                                 {filteredSavedPlaces.map((place) => (
                                     <div
                                         key={place.id}
-                                        className="flex items-center justify-between gap-2 p-3 hover:bg-gray-50 rounded-xl transition-colors"
+                                        className="flex items-center justify-between gap-2 p-2.5 hover:bg-gray-50 rounded-xl transition-colors"
                                     >
                                         <button
                                             type="button"
-                                            onClick={() => handleSelectPlace({
+                                            onClick={() => void handleSelectPlace({
                                                 lat: place.lat,
                                                 lng: place.lng,
                                                 address: place.address
@@ -398,12 +666,12 @@ export function TripRequestForm({
                                             </div>
                                             <div className="min-w-0">
                                                 <p className="font-bold text-sm text-gray-900 truncate">{place.name}</p>
-                                                <p className="text-xs text-gray-500 truncate">{place.address}</p>
+                                                <p className="text-xs text-gray-500 line-clamp-2">{place.address}</p>
                                             </div>
                                         </button>
                                         <button
                                             type="button"
-                                            onClick={() => void deleteSavedPlace(place.id)}
+                                            onClick={() => void handleDeleteSavedPlace(place.id)}
                                             aria-label={`Remover ${place.name}`}
                                             className="p-2 text-gray-300 hover:text-red-500 transition-colors shrink-0"
                                         >
@@ -414,14 +682,27 @@ export function TripRequestForm({
                             </div>
                         )}
 
-                        {/* Search Suggestions */}
                         {isSearchingPlaces && (
                             <div className="py-4 text-center text-xs text-gray-500 font-medium">
                                 A procurar moradas em Moçambique...
                             </div>
                         )}
 
-                        {!isSearchingPlaces && suggestions.length > 0 && (
+                        {searchError && (
+                            <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-3 py-2.5 text-xs font-semibold text-red-700 flex items-center justify-between gap-2">
+                                <span>{searchError}</span>
+                                <button
+                                    type="button"
+                                    onClick={() => setSearchRetryTick((t) => t + 1)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-red-200 text-red-700 font-bold shrink-0 hover:bg-red-100"
+                                >
+                                    <RotateCcw size={12} />
+                                    Tentar novamente
+                                </button>
+                            </div>
+                        )}
+
+                        {!isSearchingPlaces && !searchError && suggestions.length > 0 && (
                             <div className="mt-1">
                                 <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400 px-1 mb-1">
                                     Sugestões
@@ -430,74 +711,201 @@ export function TripRequestForm({
                                     <button
                                         type="button"
                                         key={`${item.lat}-${item.lng}-${idx}`}
-                                        className="w-full flex items-center gap-4 p-3 hover:bg-gray-50 rounded-xl cursor-pointer active:scale-[0.99] transition-transform text-left"
-                                        onClick={() => handleSelectPlace(item)}
+                                        className="w-full flex items-center gap-3.5 p-2.5 hover:bg-gray-50 rounded-xl cursor-pointer active:scale-[0.99] transition-transform text-left"
+                                        onClick={() => void handleSelectPlace(item)}
                                     >
-                                        <div className="w-10 h-10 rounded-full bg-gray-100 flex items-center justify-center text-gray-500 shrink-0">
-                                            <MapPin size={18} />
+                                        <div className="w-9 h-9 rounded-full bg-gray-100 flex items-center justify-center text-gray-500 shrink-0">
+                                            <MapPin size={17} />
                                         </div>
-                                        <div className="flex-1 border-b border-gray-100 pb-3 min-w-0">
-                                            <h4 className="font-bold text-gray-900 text-fluid-body truncate">{item.address.split(',')[0]}</h4>
-                                            <p className="text-xs text-gray-500 line-clamp-1">{item.address}</p>
+                                        <div className="flex-1 border-b border-gray-100 pb-2.5 min-w-0">
+                                            <h4 className="font-bold text-gray-900 text-sm truncate">
+                                                {item.title || item.address.split(',')[0]}
+                                            </h4>
+                                            <p className="text-xs text-gray-500 line-clamp-2">
+                                                {item.subtitle || item.address}
+                                            </p>
                                         </div>
                                     </button>
                                 ))}
                             </div>
                         )}
 
-                        {!isSearchingPlaces && searchQuery.trim().length >= 3 && suggestions.length === 0 && (
+                        {!isSearchingPlaces && !searchError && searchQuery.trim().length >= 2 && suggestions.length === 0 && (
                             <p className="py-4 text-center text-xs text-gray-400">
-                                Nenhum endereço encontrado. Pode também tocar directamente no mapa.
+                                Nenhum endereço encontrado. Experimente escrever outro bairro ou use &quot;Escolher no mapa&quot;.
                             </p>
                         )}
 
-                        {searchQuery.trim().length < 3 && (
+                        {searchQuery.trim().length < 2 && (
                             <p className="py-3 text-center text-xs text-gray-400">
-                                Digite pelo menos 3 letras ou toque no mapa para escolher {activeInput === 'pickup' ? 'a partida' : 'o destino'}.
+                                Digite pelo menos 2 letras ou escolha directamente no mapa.
                             </p>
                         )}
                     </div>
                 </div>
             )}
 
-            {/* 3. QUOTE & CONFIRM VIEW */}
+            {/* 3. SCREEN 2: VERTICAL CHOICE LIST (SCROLLABLE) + PINNED CTA FOOTER */}
             {!isSearchOpen && destination && (
-                <div className="flex-1 px-4 pb-safe-bottom">
-                    <div className="animate-in fade-in slide-in-from-bottom-8 duration-500 pt-1">
-                        {/* Distance & Duration Badge + Save Shortcut */}
-                        <div className="flex flex-wrap items-center justify-center gap-2 mb-3">
-                            {orderSummary && (
-                                <span className="text-xs font-semibold text-gray-600 bg-gray-100 px-3 py-1 rounded-full flex items-center gap-1">
-                                    <Clock size={12} />
-                                    {orderSummary.distance.toFixed(1)} km • ~{orderSummary.duration} min
-                                </span>
-                            )}
-                            {!alreadySavedDestination && (
-                                <div className="flex items-center gap-1">
+                <>
+                    <div className="flex-1 min-h-0 px-4 sm:px-5 py-1.5 overflow-y-auto overscroll-contain no-scrollbar space-y-2.5">
+                        {/* Save shortcut chips */}
+                        {!alreadySavedDestination && (
+                            <div className="space-y-1.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
                                     <button
                                         type="button"
                                         disabled={savingLabel !== null}
                                         onClick={() => void handleQuickSaveDestination('home')}
-                                        className="text-[11px] font-bold text-gray-600 bg-gray-100 hover:bg-green-50 hover:text-[#0b9b52] px-2.5 py-1 rounded-full flex items-center gap-1 transition-colors"
+                                        className="text-[11px] font-bold text-gray-600 bg-gray-100 hover:bg-[#10d772]/15 hover:text-[#0a9e52] px-2.5 py-1 rounded-full flex items-center gap-1 transition-colors"
                                     >
                                         <Bookmark size={11} />
-                                        {savingLabel === 'home' ? 'A guardar...' : 'Guardar Casa'}
+                                        {savingLabel === 'home' ? 'A guardar...' : 'Guardar como Casa'}
                                     </button>
                                     <button
                                         type="button"
                                         disabled={savingLabel !== null}
                                         onClick={() => void handleQuickSaveDestination('work')}
-                                        className="text-[11px] font-bold text-gray-600 bg-gray-100 hover:bg-green-50 hover:text-[#0b9b52] px-2.5 py-1 rounded-full flex items-center gap-1 transition-colors"
+                                        className="text-[11px] font-bold text-gray-600 bg-gray-100 hover:bg-[#10d772]/15 hover:text-[#0a9e52] px-2.5 py-1 rounded-full flex items-center gap-1 transition-colors"
                                     >
                                         <Briefcase size={11} />
-                                        {savingLabel === 'work' ? 'A guardar...' : 'Trabalho'}
+                                        {savingLabel === 'work' ? 'A guardar...' : 'Guardar Trabalho'}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        disabled={savingLabel !== null}
+                                        onClick={() => setShowCustomFavoriteInput((v) => !v)}
+                                        className="text-[11px] font-bold text-gray-600 bg-gray-100 hover:bg-[#10d772]/15 hover:text-[#0a9e52] px-2.5 py-1 rounded-full flex items-center gap-1 transition-colors"
+                                    >
+                                        <Plus size={11} />
+                                        Favorito
                                     </button>
                                 </div>
-                            )}
+                                {showCustomFavoriteInput && (
+                                    <div className="flex items-center gap-2">
+                                        <input
+                                            type="text"
+                                            value={customFavoriteName}
+                                            onChange={(e) => setCustomFavoriteName(e.target.value)}
+                                            placeholder="Ex: Faculdade, Ginásio, Clínica"
+                                            className="flex-1 h-8 rounded-xl border border-gray-200 px-3 text-xs font-medium outline-none focus:border-[#10d772]"
+                                        />
+                                        <button
+                                            type="button"
+                                            disabled={!customFavoriteName.trim() || savingLabel !== null}
+                                            onClick={() => void handleQuickSaveDestination('other', customFavoriteName)}
+                                            className="h-8 px-3 rounded-xl bg-[#101b0d] text-white text-xs font-bold disabled:opacity-45"
+                                        >
+                                            Guardar
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {/* Vertical Service List */}
+                        <div className="space-y-2" role="radiogroup" aria-label="Opções de Lift">
+                            {SERVICES.map((service) => {
+                                const priceObj = displayedPrices[service.id];
+                                const isSelected = selectedService === service.id;
+                                return (
+                                    <motion.button
+                                        key={service.id}
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={isSelected}
+                                        whileTap={{ scale: 0.99 }}
+                                        onClick={() => setSelectedService(service.id)}
+                                        className={`w-full flex items-center justify-between gap-3 px-3 py-2 rounded-2xl border-2 transition-all text-left ${
+                                            isSelected
+                                                ? 'border-[#10d772] bg-[#10d772]/[0.06] shadow-sm'
+                                                : 'border-gray-100 bg-white hover:border-gray-200'
+                                        }`}
+                                    >
+                                        <div className="flex items-center gap-3 min-w-0">
+                                            <div className="w-13 h-9 flex items-center justify-center shrink-0">
+                                                <img
+                                                    src={service.image}
+                                                    alt={service.title}
+                                                    className="max-h-full max-w-full object-contain drop-shadow-sm"
+                                                />
+                                            </div>
+                                            <div className="min-w-0">
+                                                <div className="flex items-center gap-1.5">
+                                                    <span className="font-extrabold text-sm text-[#101b0d]">
+                                                        {service.title}
+                                                    </span>
+                                                    {service.badge && (
+                                                        <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-[#10d772]/20 text-[#0a9e52]">
+                                                            {service.badge}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <p className="text-xs font-medium text-gray-500 truncate mt-0.5">
+                                                    {displayedOrderSummary
+                                                        ? `~${displayedOrderSummary.duration} min • ${service.desc}`
+                                                        : service.desc}
+                                                </p>
+                                            </div>
+                                        </div>
+
+                                        <div className="text-right shrink-0">
+                                            {isCalculating ? (
+                                                <Skeleton className="h-5 w-14 rounded-md" />
+                                            ) : (
+                                                <>
+                                                    <span className={`text-[15px] font-black ${isSelected ? 'text-[#101b0d]' : 'text-gray-700'}`}>
+                                                        {priceObj ? `${priceObj.final} MT` : '--- MT'}
+                                                    </span>
+                                                    {priceObj && priceObj.final < priceObj.original && (
+                                                        <span className="block text-[11px] text-gray-400 line-through">
+                                                            {priceObj.original} MT
+                                                        </span>
+                                                    )}
+                                                </>
+                                            )}
+                                        </div>
+                                    </motion.button>
+                                );
+                            })}
                         </div>
 
-                        {/* Active Promo Chip */}
-                        <div className="flex items-center justify-between px-1 mb-3">
+                        {/* Expandable Fare Details */}
+                        {displayedOrderSummary && (
+                            <div className="border-t border-gray-100 pt-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setShowFareDetails((prev) => !prev)}
+                                    className="w-full flex items-center justify-between py-1 text-xs font-bold text-gray-600 hover:text-[#101b0d]"
+                                >
+                                    <span>Ver detalhes da tarifa</span>
+                                    {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                                </button>
+                                {isExpanded && (
+                                    <div className="mt-1.5 rounded-xl bg-gray-50 p-2.5 text-xs text-gray-600 space-y-1.5">
+                                        <div className="flex justify-between">
+                                            <span>Serviço seleccionado</span>
+                                            <span className="font-bold text-[#101b0d]">{selectedServiceMeta?.title}</span>
+                                        </div>
+                                        <div className="flex justify-between">
+                                            <span>Distância e tempo</span>
+                                            <span className="font-bold text-[#101b0d]">
+                                                {displayedOrderSummary.distance.toFixed(1)} km • ~{displayedOrderSummary.duration} min
+                                            </span>
+                                        </div>
+                                        <div className="flex justify-between">
+                                            <span>Cálculo de rota</span>
+                                            <span className="font-semibold text-[#101b0d]">
+                                                {displayedOrderSummary.routeSource === 'osrm' ? 'Trajeto rodoviário real' : 'Estimativa directa'}
+                                            </span>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {/* Promo Row */}
+                        <div className="pb-1">
                             {activePromo ? (
                                 <div className="flex items-center justify-between w-full rounded-xl bg-green-50 border border-green-200 px-3 py-2 text-xs">
                                     <span className="font-bold text-green-800 flex items-center gap-1.5">
@@ -516,136 +924,55 @@ export function TripRequestForm({
                                 <button
                                     type="button"
                                     onClick={() => navigate('/passenger/promotions')}
-                                    className="text-xs font-bold text-[#0b9b52] hover:underline flex items-center gap-1.5 mx-auto"
+                                    className="text-xs font-bold text-[#0a9e52] hover:underline flex items-center gap-1.5"
                                 >
                                     <Ticket size={13} /> Tem um código promocional?
                                 </button>
                             )}
                         </div>
-
-                        {/* Horizontal Service Carousel */}
-                        <div className="flex overflow-x-auto no-scrollbar gap-3 pb-4 -mx-4 px-4 snap-x snap-mandatory">
-                            {SERVICES.map(s => {
-                                const priceObj = prices[s.id];
-                                const isSelected = selectedService === s.id;
-                                return (
-                                    <motion.div
-                                        key={s.id}
-                                        onClick={() => setSelectedService(s.id)}
-                                        initial={false}
-                                        animate={{
-                                            scale: isSelected ? 1.04 : 1,
-                                            borderColor: isSelected ? '#10d772' : '#e5e7eb',
-                                            backgroundColor: '#ffffff'
-                                        }}
-                                        whileTap={{ scale: 0.95 }}
-                                        transition={{ type: "spring", stiffness: 400, damping: 25 }}
-                                        className={`snap-center shrink-0 w-[112px] flex flex-col items-center justify-between p-3 rounded-2xl border-2 transition-colors cursor-pointer relative overflow-hidden ${!isSelected ? 'border-gray-100' : 'shadow-xl shadow-green-900/10'}`}
-                                    >
-                                        {isSelected && (
-                                            <motion.div
-                                                layoutId="activeGlow"
-                                                className="absolute inset-0 bg-gradient-to-b from-green-50/50 to-transparent z-0"
-                                            />
-                                        )}
-                                        {isSelected && (
-                                            <div className="absolute top-3 right-3 w-2 h-2 bg-[#10d772] rounded-full shadow-sm z-10" />
-                                        )}
-
-                                        <div className="h-14 w-full flex items-center justify-center mb-2 z-10">
-                                            {s.id === 'drive' && <img src={car3d} alt={s.title} className="w-full h-full object-contain drop-shadow-md" />}
-                                            {s.id === 'txopela' && <img src={tuktuk3d} alt={s.title} className="w-full h-full object-contain drop-shadow-md" />}
-                                            {s.id === 'bike' && <img src={bike3d} alt={s.title} className="w-full h-full object-contain drop-shadow-md" />}
-                                            {s.id === 'carga' && <img src={truck3d} alt={s.title} className="w-full h-full object-contain drop-shadow-md" />}
-                                        </div>
-
-                                        <div className="flex flex-col items-center gap-0.5 w-full z-10">
-                                            <span className="text-xs font-bold text-gray-700">{s.title}</span>
-                                            {isCalculating ? (
-                                                <Skeleton className="h-4 w-16 bg-gray-100 rounded-full mt-1" />
-                                            ) : (
-                                                <>
-                                                    <span className={`text-sm font-black ${isSelected ? 'text-gray-900' : 'text-gray-400'}`}>
-                                                        {priceObj ? `${priceObj.final} MT` : '--- MT'}
-                                                    </span>
-                                                    {priceObj && priceObj.final < priceObj.original && (
-                                                        <span className="text-[10px] text-gray-400 line-through">
-                                                            {priceObj.original} MT
-                                                        </span>
-                                                    )}
-                                                </>
-                                            )}
-                                        </div>
-                                    </motion.div>
-                                );
-                            })}
-                        </div>
-
-                        {/* Payment & Confirm */}
-                        <div className="flex flex-col gap-4 mt-1 mb-2">
-                            <div className="flex gap-3">
-                                <div className="flex-1 h-12 flex items-center justify-center gap-2 rounded-xl border-2 bg-[#101b0d] text-white border-[#101b0d] shadow-md">
-                                    <Banknote className="w-4 h-4 text-[#10d772]" />
-                                    <span className="font-bold text-sm">Dinheiro</span>
-                                </div>
-                                <button
-                                    type="button"
-                                    disabled
-                                    title="Pagamento pela carteira temporariamente indisponível"
-                                    className="flex-1 h-12 flex items-center justify-center gap-2 rounded-xl border-2 border-gray-100 bg-gray-50 text-gray-300 cursor-not-allowed"
-                                >
-                                    <Wallet className="w-4 h-4 text-gray-300" />
-                                    <span className="font-bold text-sm">Carteira indisponível</span>
-                                </button>
-                            </div>
-
-                            {requestError && (
-                                <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-                                    {requestError}
-                                </p>
-                            )}
-
-                            <button
-                                type="button"
-                                className="w-full h-14 bg-black text-white rounded-2xl font-bold text-lg shadow-xl shadow-black/10 active:scale-95 transition-all flex items-center justify-center relative overflow-hidden disabled:opacity-50"
-                                onClick={() => void handleRequest()}
-                                disabled={!orderSummary || isCalculating || isActionLoading}
-                            >
-                                <span className="relative z-10 flex items-center gap-2">
-                                    {isActionLoading ? (
-                                        <Clock className="animate-spin w-6 h-6" />
-                                    ) : (
-                                        <>
-                                            Confirmar {SERVICES.find(s => s.id === selectedService)?.title}
-                                            {orderSummary ? ` • ${orderSummary.price} MT` : ''}
-                                        </>
-                                    )}
-                                </span>
-                            </button>
-                        </div>
-
-                        {/* Expanded Service Details */}
-                        {isExpanded && orderSummary && (
-                            <div className="mt-4 pt-4 border-t border-gray-100 text-xs text-gray-500 space-y-2">
-                                <p className="font-bold text-gray-800 uppercase tracking-wider text-[10px]">Resumo da viagem</p>
-                                <div className="flex justify-between">
-                                    <span>Serviço seleccionado</span>
-                                    <span className="font-semibold text-gray-900">{SERVICES.find(s => s.id === selectedService)?.title}</span>
-                                </div>
-                                <div className="flex justify-between">
-                                    <span>Cálculo de rota</span>
-                                    <span className="font-semibold text-gray-900">
-                                        {orderSummary.routeSource === 'osrm' ? 'Trajeto rodoviário real' : 'Estimativa de distância'}
-                                    </span>
-                                </div>
-                                <div className="flex justify-between">
-                                    <span>Pagamento</span>
-                                    <span className="font-semibold text-gray-900">Dinheiro no fim da viagem</span>
-                                </div>
-                            </div>
-                        )}
                     </div>
-                </div>
+
+                    {/* Sticky Bottom Action Bar (Never clipped!) */}
+                    <div className="shrink-0 border-t border-gray-100 bg-white px-4 sm:px-5 pt-2.5 pb-[max(12px,env(safe-area-inset-bottom))] space-y-2">
+                        <div className="flex items-center justify-between rounded-xl border border-gray-200/80 bg-gray-50/70 px-3 py-2">
+                            <div className="flex items-center gap-2.5">
+                                <div className="w-7 h-7 rounded-lg bg-[#101b0d] flex items-center justify-center shrink-0">
+                                    <Banknote className="w-3.5 h-3.5 text-[#10d772]" />
+                                </div>
+                                <div className="min-w-0">
+                                    <p className="text-xs font-extrabold text-[#101b0d] leading-none">Dinheiro</p>
+                                    <p className="text-[10px] text-gray-500 mt-0.5 truncate">Pagamento directo ao motorista</p>
+                                </div>
+                            </div>
+                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-gray-400 bg-white border border-gray-200/70 px-2 py-0.5 rounded-full shrink-0">
+                                <Wallet size={10} />
+                                Carteira em breve
+                            </span>
+                        </div>
+
+                        {requestError && (
+                            <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+                                {requestError}
+                            </p>
+                        )}
+
+                        <button
+                            type="button"
+                            className="w-full h-12 bg-[#101b0d] hover:bg-black text-white rounded-2xl font-bold text-[15px] shadow-md active:scale-[0.99] transition-all flex items-center justify-center disabled:opacity-50"
+                            onClick={() => void handleRequest()}
+                            disabled={!displayedOrderSummary || isCalculating || isActionLoading}
+                        >
+                            {isActionLoading ? (
+                                <Clock className="animate-spin w-5 h-5" />
+                            ) : (
+                                <>
+                                    Confirmar {selectedServiceMeta?.title}
+                                    {displayedOrderSummary ? ` • ${displayedOrderSummary.price} MT` : ''}
+                                </>
+                            )}
+                        </button>
+                    </div>
+                </>
             )}
         </div>
     );

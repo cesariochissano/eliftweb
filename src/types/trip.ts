@@ -11,6 +11,9 @@ export type TripDetails = {
     passengerId?: string;
     passengerName?: string;
     driverId?: string;
+    offeredDriverId?: string | null;
+    offerExpiresAt?: string | null;
+    rejectedDriverIds?: string[];
     paymentMethod?: 'CASH' | 'WALLET';
     originLat?: number;
     originLng?: number;

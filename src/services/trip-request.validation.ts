@@ -19,6 +19,38 @@ export interface TripRequestValidationInput {
     notes?: string;
 }
 
+export function parseTripMoney(raw: unknown): number {
+    if (typeof raw === 'number') {
+        return Number.isFinite(raw) ? raw : Number.NaN;
+    }
+    if (typeof raw !== 'string') {
+        return Number.NaN;
+    }
+
+    const compact = raw.replace(/\s+/g, '').replace(/[^0-9.,-]/g, '');
+    if (!compact) return Number.NaN;
+
+    let normalized = compact;
+    const hasComma = compact.includes(',');
+    const hasDot = compact.includes('.');
+
+    if (hasComma && hasDot) {
+        // Use the last separator as decimal mark (e.g. 1,250.50 vs 1.250,50)
+        if (compact.lastIndexOf(',') > compact.lastIndexOf('.')) {
+            normalized = compact.replace(/\./g, '').replace(',', '.');
+        } else {
+            normalized = compact.replace(/,/g, '');
+        }
+    } else if (hasComma) {
+        normalized = /,\d{3}$/.test(compact)
+            ? compact.replace(/,/g, '')
+            : compact.replace(',', '.');
+    }
+
+    const parsed = Number.parseFloat(normalized);
+    return Number.isFinite(parsed) ? parsed : Number.NaN;
+}
+
 export function parseTripDistance(value: string): number | null {
     const match = /^\s*(\d+(?:\.\d+)?)\s*(?:km)?\s*$/i.exec(value);
     if (!match) return null;

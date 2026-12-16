@@ -1,49 +1,51 @@
-import { Skeleton } from "../ui/skeleton";
+import { Skeleton } from '../ui/skeleton';
 
 export const HomeSkeleton = () => {
     return (
-        <div className="w-full h-full flex flex-col bg-white relative overflow-hidden">
-            <div className="flex-1 flex flex-col overflow-y-auto pb-24 no-scrollbar">
-                {/* 1. Header & Greeting Skeleton */}
-                <header className="px-6 flex items-center justify-between pt-safe mt-4 mb-2">
-                    <div className="flex flex-col gap-2">
-                        <Skeleton className="h-8 w-32 rounded-lg" />
-                        <Skeleton className="h-4 w-24 rounded-md" />
-                    </div>
-                    <Skeleton className="w-12 h-12 rounded-full border-2 border-white shadow-sm" />
-                </header>
-
-                {/* 2. Dominant Banner Skeleton */}
-                <div className="px-6 mb-8 mt-2">
-                    <Skeleton className="w-full aspect-[4/3] rounded-[2.5rem] shadow-sm" />
+        <div className="w-full h-dvh flex flex-col bg-[#f7f8f6] relative overflow-hidden">
+            <div className="flex-1 flex flex-col overflow-y-auto pb-24 px-5 pt-4 gap-4 max-w-[540px] w-full mx-auto">
+                {/* Top logo + GPS pill */}
+                <div className="flex items-center justify-between">
+                    <Skeleton className="h-7 w-24 rounded-lg" />
+                    <Skeleton className="h-8 w-36 rounded-full" />
                 </div>
 
-                {/* 3. Service Grid Skeleton (Bento) */}
-                <div className="px-6 mb-4">
-                    <div className="flex flex-col gap-3">
-                        <div className="grid grid-cols-3 gap-3">
-                            <Skeleton className="col-span-2 h-[140px] rounded-[1.5rem]" />
-                            <Skeleton className="col-span-1 h-[140px] rounded-[1.5rem]" />
-                            <Skeleton className="col-span-1 h-[140px] rounded-[1.5rem]" />
-                            <Skeleton className="col-span-2 h-[140px] rounded-[1.5rem]" />
-                        </div>
-                    </div>
+                {/* Headline + Search input */}
+                <div className="space-y-3 mt-1">
+                    <Skeleton className="h-8 w-44 rounded-lg" />
+                    <Skeleton className="h-12 w-full rounded-2xl" />
                 </div>
 
-                {/* 4. Recent Activity Skeleton */}
-                <div className="px-6 mt-2">
-                    <Skeleton className="h-6 w-40 mb-4 rounded-md" />
-                    <div className="flex flex-col gap-3">
-                        <Skeleton className="h-24 w-full rounded-[1.2rem]" />
-                        <Skeleton className="h-24 w-full rounded-[1.2rem]" />
+                {/* Casa / Trabalho */}
+                <div className="grid grid-cols-2 gap-2.5">
+                    <Skeleton className="h-14 rounded-2xl" />
+                    <Skeleton className="h-14 rounded-2xl" />
+                </div>
+
+                {/* Bento 4 service cards */}
+                <div className="grid grid-cols-3 gap-2.5">
+                    <Skeleton className="col-span-2 h-[88px] rounded-2xl" />
+                    <Skeleton className="col-span-1 h-[88px] rounded-2xl" />
+                    <Skeleton className="col-span-1 h-[88px] rounded-2xl" />
+                    <Skeleton className="col-span-2 h-[88px] rounded-2xl" />
+                </div>
+
+                {/* Perto de si mini-map */}
+                <div className="space-y-2">
+                    <div className="flex justify-between">
+                        <Skeleton className="h-5 w-24 rounded-md" />
+                        <Skeleton className="h-5 w-28 rounded-full" />
                     </div>
+                    <Skeleton className="h-[190px] w-full rounded-[22px]" />
                 </div>
             </div>
 
-            {/* 5. Fixed Footer Skeleton */}
-            <div className="absolute bottom-4 left-4 right-4 bg-white/95 backdrop-blur-md p-4 flex gap-3 z-[1000] rounded-[2rem] border border-gray-100">
-                <Skeleton className="flex-1 h-14 rounded-[1.5rem]" />
-                <Skeleton className="flex-[1.5] h-14 rounded-[1.5rem]" />
+            {/* Bottom Navbar Skeleton */}
+            <div className="shrink-0 bg-white border-t border-gray-200 px-4 py-2.5 grid grid-cols-4 gap-3">
+                <Skeleton className="h-10 rounded-xl" />
+                <Skeleton className="h-10 rounded-xl" />
+                <Skeleton className="h-10 rounded-xl" />
+                <Skeleton className="h-10 rounded-xl" />
             </div>
         </div>
     );
