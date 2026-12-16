@@ -7,6 +7,7 @@ import { isTerminalTripStatus } from '../services/trip-realtime';
 import { parseTripDistance, parseTripDuration, parseTripMoney, validateTripRequest } from '../services/trip-request.validation';
 import { createOrRecoverActiveTrip } from '../services/trip-request.resilience';
 import { GeoService } from '../services/geo.service';
+import { normalizeSearchText } from '../services/mz-places.data';
 import { TripDispatchService, normalizeUuidList } from '../services/trip-dispatch.service';
 import type { TripStatus, TripDetails, Message, PromoCode, SavedPlace } from '../types/trip';
 
@@ -152,6 +153,21 @@ export const useTripStore = create<TripState>()(
                 const { data: { user } } = await supabase.auth.getUser();
                 if (!user) return;
 
+                const cleanName = place.name.trim();
+                const normName = normalizeSearchText(cleanName);
+                const existingOtherIds = place.type === 'other'
+                    ? get().savedPlaces
+                        .filter((p) => {
+                            if (p.type !== 'other') return false;
+                            const sameName = normalizeSearchText(p.name) === normName;
+                            const nearSameSpot = GeoService.isValidCoordinates(p.lat, p.lng)
+                                && GeoService.isValidCoordinates(place.lat, place.lng)
+                                && GeoService.calculateHaversineKm(p.lat, p.lng, place.lat, place.lng) < 0.05;
+                            return sameName || nearSameSpot;
+                        })
+                        .map((p) => p.id)
+                    : [];
+
                 if (place.type === 'home' || place.type === 'work') {
                     const { error: deleteErr } = await supabase
                         .from('saved_places')
@@ -159,11 +175,18 @@ export const useTripStore = create<TripState>()(
                         .eq('user_id', user.id)
                         .eq('type', place.type);
                     if (deleteErr) throw deleteErr;
+                } else if (existingOtherIds.length > 0) {
+                    const { error: deleteErr } = await supabase
+                        .from('saved_places')
+                        .delete()
+                        .eq('user_id', user.id)
+                        .in('id', existingOtherIds);
+                    if (deleteErr) throw deleteErr;
                 }
 
                 const { data, error } = await supabase
                     .from('saved_places')
-                    .insert({ ...place, user_id: user.id })
+                    .insert({ ...place, name: cleanName, user_id: user.id })
                     .select()
                     .single();
                 if (error) {
@@ -173,13 +196,13 @@ export const useTripStore = create<TripState>()(
 
                 set((state) => ({
                     savedPlaces: [
+                        data,
                         ...state.savedPlaces.filter((p) => {
                             if (place.type === 'home' || place.type === 'work') {
                                 return p.type !== place.type;
                             }
-                            return p.address !== place.address;
+                            return !existingOtherIds.includes(p.id) && p.address !== place.address;
                         }),
-                        data
                     ]
                 }));
                 void get().fetchSavedPlaces();

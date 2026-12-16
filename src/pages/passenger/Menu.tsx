@@ -1,9 +1,10 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Pencil, ChevronRight, LogOut, ArrowLeft, Shield, Car, Truck } from 'lucide-react';
+import { Pencil, ChevronRight, LogOut, ArrowLeft, Shield, Car, Truck, MapPinned } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useAuthStore } from '../../stores/useAuthStore';
 import { useTripStore } from '../../stores/useTripStore';
+import { MapContributionsService, type MapContributionStats } from '../../services/map-contributions.service';
 import { PassengerBottomNav } from '../../components/navigation/PassengerBottomNav';
 import { PwaInstallCard } from '../../components/pwa/PwaInstallCard';
 
@@ -11,10 +12,12 @@ export default function Menu() {
     const navigate = useNavigate();
     const { user, profile, fetchProfile, logout: authLogout } = useAuthStore();
     const { logout: tripLogout } = useTripStore();
+    const [mapStats, setMapStats] = useState<MapContributionStats | null>(null);
 
     useEffect(() => {
         if (user?.id) {
             void fetchProfile(user.id);
+            void MapContributionsService.getMyStats().then(setMapStats);
         }
     }, [user?.id, fetchProfile]);
 
@@ -28,10 +31,17 @@ export default function Menu() {
     const contactLine = profile?.email || profile?.phone || user?.email || user?.phone || '';
     const initials = [profile?.first_name?.[0], profile?.last_name?.[0]].filter(Boolean).join('').toUpperCase() || 'E';
 
-    const menuItems: Array<{ label: string; path: string; icon?: LucideIcon }> = [
+    const improveMapBadge = mapStats?.isCitySpecialist
+        ? 'Especialista'
+        : mapStats && (mapStats.approvedCount > 0 || mapStats.pendingCount > 0)
+            ? `${mapStats.approvedCount}/20`
+            : undefined;
+
+    const menuItems: Array<{ label: string; path: string; icon?: LucideIcon; badge?: string }> = [
         { label: 'HISTÓRICO DE VIAGENS', path: '/passenger/trips' },
         { label: 'CARTEIRA E PAGAMENTOS', path: '/passenger/wallet' },
         { label: 'CÓDIGO PROMOCIONAL', path: '/passenger/promotions' },
+        { label: 'MELHORAR O MAPA', path: '/improve-map', icon: MapPinned, badge: improveMapBadge },
         { label: 'SUPORTE', path: '/passenger/support' },
         { label: 'DEFINIÇÕES', path: '/passenger/settings' },
     ];
@@ -108,7 +118,14 @@ export default function Menu() {
                                     {item.label}
                                 </span>
 
-                                <ChevronRight size={20} className="text-gray-300 group-hover:text-primary transition-colors" />
+                                <span className="flex items-center gap-2">
+                                    {item.badge && (
+                                        <span className="px-2 py-0.5 rounded-full bg-[#10d772]/15 text-[#0a9e52] text-[11px] font-extrabold tracking-normal">
+                                            {item.badge}
+                                        </span>
+                                    )}
+                                    <ChevronRight size={20} className="text-gray-300 group-hover:text-primary transition-colors" />
+                                </span>
                             </button>
                         );
                     })}

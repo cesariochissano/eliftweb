@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate, useLocation, Outlet } from 'react-router-dom';
 import {
     LayoutDashboard, FileCheck, MessageSquare,
-    Truck, CreditCard, LogOut, Menu, X, Shield
+    Truck, CreditCard, LogOut, Menu, X, Shield, MapPinned
 } from 'lucide-react';
 import { Button } from '../ui/button';
 
@@ -14,6 +14,7 @@ export default function AdminLayout() {
     const menuItems = [
         { label: 'Dashboard', icon: LayoutDashboard, path: '/admin' },
         { label: 'Verificações', icon: FileCheck, path: '/admin/verifications' },
+        { label: 'Mapa & Locais', icon: MapPinned, path: '/admin/map-contributions' },
         { label: 'Suporte', icon: MessageSquare, path: '/admin/tickets' },
         { label: 'Frotas', icon: Truck, path: '/admin/fleets' },
         { label: 'Financeiro', icon: CreditCard, path: '/admin/financials' },
@@ -23,7 +24,7 @@ export default function AdminLayout() {
         navigate('/home');
     };
 
-    const NavItem = ({ item, mobile = false }: { item: any; mobile?: boolean }) => {
+    const NavItem = ({ item, mobile = false }: { item: { label: string; icon: typeof Shield; path: string }; mobile?: boolean }) => {
         const isActive = location.pathname === item.path;
         return (
             <Button

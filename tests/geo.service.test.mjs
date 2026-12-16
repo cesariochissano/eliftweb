@@ -4,7 +4,16 @@ import {
     GeoService,
     formatNominatimAddressParts,
     formatPhotonAddressParts,
+    formatSavedPlaceDisplayAddress,
+    rankLocationResults,
 } from '../src/services/geo.service.ts';
+import {
+    getMapTileConfig,
+    parseMapboxRetrievePayload,
+    parseMapboxSuggestPayload,
+    markMapboxQuotaLimited,
+    resetMapboxCircuitForTests,
+} from '../src/services/mapbox.service.ts';
 import { searchLocalMzPlaces } from '../src/services/mz-places.data.ts';
 
 test('accepts finite coordinates within latitude and longitude bounds', () => {
@@ -80,4 +89,115 @@ test('searches local Mozambique landmarks accent-insensitively with complete add
 
     const baia = searchLocalMzPlaces('baia');
     assert.ok(baia.some((place) => place.title.includes('Baía Mall')));
+
+    const buraco = searchLocalMzPlaces('buraco da velha');
+    assert.ok(buraco.some((place) => place.title.includes('Buraco da Velha')));
+});
+
+test('ranks POIs above plain streets and neighborhoods for matching queries', () => {
+    const ranked = rankLocationResults(
+        [
+            {
+                lat: -25.952,
+                lng: 32.456,
+                title: 'Rua Buraco',
+                subtitle: 'Matola',
+                address: 'Rua Buraco, Matola',
+                source: 'nominatim',
+                placeKind: 'street',
+            },
+            {
+                lat: -25.9508,
+                lng: 32.4545,
+                title: 'Restaurante Buraco da Velha',
+                subtitle: 'EN4, Matola 700, Matola',
+                address: 'Restaurante Buraco da Velha · EN4, Matola 700, Matola',
+                source: 'catalog',
+                placeKind: 'poi',
+                isVerified: true,
+            },
+        ],
+        'buraco',
+        { lat: -25.96, lng: 32.46 }
+    );
+    assert.equal(ranked[0].title, 'Restaurante Buraco da Velha');
+});
+
+test('formats private saved place display labels without duplicating matching prefixes', () => {
+    assert.equal(
+        formatSavedPlaceDisplayAddress('Buraco da Velha', 'EN4, Matola 700'),
+        'Buraco da Velha · EN4, Matola 700'
+    );
+    assert.equal(
+        formatSavedPlaceDisplayAddress('Buraco da Velha', 'Buraco da Velha · EN4, Matola 700'),
+        'Buraco da Velha · EN4, Matola 700'
+    );
+    assert.equal(formatSavedPlaceDisplayAddress('Casa', ''), 'Casa');
+});
+
+test('builds Mapbox tiles when valid public token exists and falls back to OSM when quota circuit opens', () => {
+    resetMapboxCircuitForTests();
+    const osmDefault = getMapTileConfig({ explicitTileUrl: '', mapboxToken: '' });
+    assert.equal(osmDefault.isMapbox, false);
+    assert.match(osmDefault.url, /openstreetmap\.org/);
+
+    const mb = getMapTileConfig({ explicitTileUrl: '', mapboxToken: 'pk.test_public_token_123' });
+    assert.equal(mb.isMapbox, true);
+    assert.equal(mb.isCustomTiles, true);
+    assert.match(mb.url, /api\.mapbox\.com/);
+
+    markMapboxQuotaLimited();
+    const afterCircuit = getMapTileConfig({ explicitTileUrl: '', mapboxToken: 'pk.test_public_token_123' });
+    assert.equal(afterCircuit.isMapbox, false);
+    resetMapboxCircuitForTests();
+});
+
+test('parses Mapbox Search Box suggest and retrieve payloads safely inside Mozambique bounds', () => {
+    const suggestions = parseMapboxSuggestPayload(
+        {
+            suggestions: [
+                {
+                    mapbox_id: 'dXJuOm1ieHBvaTpxMTI',
+                    name: 'Restaurante Buraco da Velha',
+                    feature_type: 'poi',
+                    full_address: 'Restaurante Buraco da Velha, EN4, Matola',
+                    place_formatted: 'Matola, Província de Maputo',
+                    distance: 2450,
+                    poi_category_ids: ['restaurant'],
+                },
+                {
+                    mapbox_id: 'skip-cat',
+                    name: 'Restaurantes',
+                    feature_type: 'category',
+                },
+            ],
+        },
+        'session-1'
+    );
+
+    assert.equal(suggestions.length, 1);
+    assert.equal(suggestions[0].placeKind, 'poi');
+    assert.equal(suggestions[0].category, 'restaurant');
+    assert.equal(suggestions[0].distanceKm, 2.45);
+
+    const resolved = parseMapboxRetrievePayload({
+        features: [
+            {
+                geometry: { coordinates: [32.4545, -25.9508] },
+                properties: {
+                    name: 'Restaurante Buraco da Velha',
+                    full_address: 'EN4, Matola 700, Matola',
+                },
+            },
+        ],
+    });
+    assert.ok(resolved);
+    assert.equal(resolved.lat, -25.9508);
+    assert.equal(resolved.lng, 32.4545);
+    assert.match(resolved.address, /Restaurante Buraco da Velha/);
+
+    const outsideMz = parseMapboxRetrievePayload({
+        features: [{ geometry: { coordinates: [-9.1393, 38.7223] }, properties: { name: 'Lisboa' } }],
+    });
+    assert.equal(outsideMz, null);
 });

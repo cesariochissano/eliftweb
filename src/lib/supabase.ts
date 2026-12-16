@@ -1,7 +1,8 @@
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+const envRecord = (import.meta as { env?: Record<string, string | undefined> }).env;
+const supabaseUrl = envRecord?.VITE_SUPABASE_URL;
+const supabaseAnonKey = envRecord?.VITE_SUPABASE_ANON_KEY;
 
 if (!supabaseUrl || !supabaseAnonKey) {
     console.error('CRITICAL: Missing Supabase environment variables! Check your .env file.');
@@ -12,4 +13,5 @@ const realSupabase = (supabaseUrl && supabaseAnonKey)
     ? createClient(supabaseUrl, supabaseAnonKey)
     : null;
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const supabase = realSupabase || ({} as any);

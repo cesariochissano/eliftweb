@@ -15,13 +15,9 @@ import {
     type NavigationProgress,
     type TurnByTurnRoute,
 } from '../../services/navigation-routing.service';
+import { getMapTileConfig, markMapboxQuotaLimited } from '../../services/mapbox.service';
 
-const DEFAULT_TILE_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
-const TILE_URL = import.meta.env.VITE_MAP_TILE_URL || DEFAULT_TILE_URL;
-const IS_CUSTOM_TILES = TILE_URL !== DEFAULT_TILE_URL;
-const TILE_ATTRIBUTION = TILE_URL.includes('cartocdn')
-    ? '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
-    : '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+// Tile provider resolved dynamically per Map component instance (Mapbox Streets optional + OSM fallback)
 
 const DefaultIcon = L.icon({
     iconUrl: icon,
@@ -449,6 +445,14 @@ export default function Map({
         [routeEtaMinutes]
     );
 
+    const [mapboxFallbackActive, setMapboxFallbackActive] = useState(false);
+    const mapboxErrorCountRef = useRef(0);
+
+    const tileConfig = useMemo(
+        () => getMapTileConfig(mapboxFallbackActive ? { mapboxToken: '' } : undefined),
+        [mapboxFallbackActive]
+    );
+
     const showIdleSurroundingVehicles = !isAccepted && !isArrived && !isTripInProgress;
     const idleDriversFiltered = (otherDrivers ?? []).filter(
         (d) =>
@@ -458,7 +462,7 @@ export default function Map({
     );
 
     return (
-        <div className={`w-full h-full relative z-0 ${IS_CUSTOM_TILES ? 'elift-map-custom' : 'elift-map-osm'}`}>
+        <div className={`w-full h-full relative z-0 ${tileConfig.isCustomTiles ? 'elift-map-custom' : 'elift-map-osm'}`}>
             <MapContainer
                 center={userLocation ? [userLocation.lat, userLocation.lng] : [-25.9692, 32.5732]}
                 zoom={previewMode ? 15 : 16}
@@ -471,7 +475,21 @@ export default function Map({
                 attributionControl={!previewMode}
                 className="z-0"
             >
-                <TileLayer url={TILE_URL} attribution={TILE_ATTRIBUTION} />
+                <TileLayer
+                    key={tileConfig.url}
+                    url={tileConfig.url}
+                    attribution={tileConfig.attribution}
+                    eventHandlers={{
+                        tileerror: () => {
+                            if (!tileConfig.isMapbox || mapboxFallbackActive) return;
+                            mapboxErrorCountRef.current += 1;
+                            if (mapboxErrorCountRef.current >= 3) {
+                                markMapboxQuotaLimited();
+                                setMapboxFallbackActive(true);
+                            }
+                        },
+                    }}
+                />
 
                 <MapController
                     routeStart={routeConfig.start}

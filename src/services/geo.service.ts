@@ -1,15 +1,48 @@
 import { getGeocode, getLatLng } from 'use-places-autocomplete';
-import { normalizeSearchText, searchLocalMzPlaces } from './mz-places.data.ts';
+import {
+    normalizeSearchText,
+    searchLocalMzPlaces,
+    type PlaceCategory,
+} from './mz-places.data.ts';
+import {
+    createMapboxSessionToken,
+    fetchMapboxSuggestions,
+    retrieveMapboxPlace,
+} from './mapbox.service.ts';
 
-export type LocationSource = 'google' | 'photon' | 'nominatim' | 'mz-catalog' | 'map';
+export type LocationSource =
+    | 'saved'
+    | 'catalog'
+    | 'mapbox'
+    | 'mz-catalog'
+    | 'photon'
+    | 'nominatim'
+    | 'google'
+    | 'map';
+
+export type PlaceKind = 'poi' | 'address' | 'street' | 'neighborhood';
 
 export interface LocationResult {
-    lat: number;
-    lng: number;
+    lat: number | null;
+    lng: number | null;
     address: string;
     title?: string;
     subtitle?: string;
     source?: LocationSource;
+    placeKind?: PlaceKind;
+    category?: PlaceCategory;
+    isVerified?: boolean;
+    mapboxId?: string;
+    sessionToken?: string;
+    distanceKm?: number;
+}
+
+export interface ResolvedTripLocation {
+    lat: number;
+    lng: number;
+    address: string;
+    title: string;
+    subtitle: string;
 }
 
 export interface RouteEstimate {
@@ -64,6 +97,8 @@ interface NominatimAddress {
 interface NominatimItem {
     name?: string;
     namedetails?: { name?: string; 'name:pt'?: string };
+    class?: string;
+    type?: string;
     lat?: string | number;
     lon?: string | number;
     display_name?: string;
@@ -72,6 +107,9 @@ interface NominatimItem {
 
 interface PhotonProperties {
     name?: string;
+    osm_key?: string;
+    osm_value?: string;
+    type?: string;
     street?: string;
     housenumber?: string;
     district?: string;
@@ -106,10 +144,24 @@ function appendUniquePart(parts: string[], candidate?: string | null): void {
     if (!alreadyExists) parts.push(trimmed);
 }
 
+export function formatSavedPlaceDisplayAddress(name?: string | null, address?: string | null): string {
+    const cleanName = typeof name === 'string' ? name.trim() : '';
+    const cleanAddr = typeof address === 'string' ? address.trim() : '';
+    if (!cleanName) return cleanAddr;
+    if (!cleanAddr) return cleanName;
+    const normName = normalizeSearchText(cleanName);
+    const normAddr = normalizeSearchText(cleanAddr);
+    if (normAddr === normName || normAddr.startsWith(`${normName} ·`) || normAddr.startsWith(`${normName},`)) {
+        return cleanAddr;
+    }
+    return `${cleanName} · ${cleanAddr}`;
+}
+
 export function formatNominatimAddressParts(item: NominatimItem | null | undefined): {
     title: string;
     subtitle: string;
     address: string;
+    placeKind: PlaceKind;
 } {
     const addr = item?.address || {};
     const poi =
@@ -134,19 +186,32 @@ export function formatNominatimAddressParts(item: NominatimItem | null | undefin
     const city = addr.city || addr.town || addr.municipality || addr.county;
     const state = addr.state;
 
+    const osmClass = (item?.class || '').toLowerCase();
+    const isAdminBoundaryOrPlace = osmClass === 'place' || osmClass === 'boundary';
+    let placeKind: PlaceKind = 'neighborhood';
+
     let title = poi?.trim() || '';
     const subtitleParts: string[] = [];
 
     if (title) {
         appendUniquePart(subtitleParts, roadWithNumber);
+        placeKind = osmClass === 'highway'
+            ? 'street'
+            : isAdminBoundaryOrPlace
+                ? 'neighborhood'
+                : 'poi';
     } else if (roadWithNumber) {
         title = roadWithNumber;
+        placeKind = 'street';
     } else if (neighbourhood) {
         title = neighbourhood;
+        placeKind = 'neighborhood';
     } else if (district) {
         title = district;
+        placeKind = 'neighborhood';
     } else if (city) {
         title = city;
+        placeKind = 'neighborhood';
     }
 
     appendUniquePart(subtitleParts, neighbourhood);
@@ -172,20 +237,22 @@ export function formatNominatimAddressParts(item: NominatimItem | null | undefin
             title: fallbackTitle,
             subtitle: fallbackSubtitle,
             address: fallbackParts.join(', '),
+            placeKind,
         };
     }
 
     const subtitle = subtitleParts.slice(0, 3).join(', ');
     const address = subtitle ? `${title}, ${subtitle}` : title;
-    return { title, subtitle, address };
+    return { title, subtitle, address, placeKind };
 }
 
 export function formatPhotonAddressParts(props: PhotonProperties | null | undefined): {
     title: string;
     subtitle: string;
     address: string;
+    placeKind: PlaceKind;
 } {
-    if (!props) return { title: '', subtitle: '', address: '' };
+    if (!props) return { title: '', subtitle: '', address: '', placeKind: 'neighborhood' };
     const roadWithNumber = props.street && props.housenumber
         ? `${props.street}, n.º ${props.housenumber}`
         : props.street;
@@ -193,17 +260,35 @@ export function formatPhotonAddressParts(props: PhotonProperties | null | undefi
     const city = props.city || props.county;
     const state = props.state;
 
+    const osmKey = (props.osm_key || '').toLowerCase();
+    const photonType = (props.type || '').toLowerCase();
+    const isPoiKey = ['amenity', 'shop', 'tourism', 'leisure', 'office', 'craft', 'healthcare', 'building'].includes(osmKey);
+    const isNamedNonArea = Boolean(props.name?.trim())
+        && !['street', 'locality', 'district', 'city', 'county', 'state'].includes(photonType)
+        && osmKey !== 'place'
+        && osmKey !== 'boundary'
+        && osmKey !== 'highway';
+
+    let placeKind: PlaceKind = 'neighborhood';
     let title = props.name?.trim() || '';
     const subtitleParts: string[] = [];
 
     if (title) {
         appendUniquePart(subtitleParts, roadWithNumber);
+        placeKind = isPoiKey || isNamedNonArea
+            ? 'poi'
+            : osmKey === 'highway' || photonType === 'street'
+                ? 'street'
+                : 'neighborhood';
     } else if (roadWithNumber) {
         title = roadWithNumber;
+        placeKind = 'street';
     } else if (neighborhood) {
         title = neighborhood;
+        placeKind = 'neighborhood';
     } else if (city) {
         title = city;
+        placeKind = 'neighborhood';
     }
 
     appendUniquePart(subtitleParts, neighborhood);
@@ -216,7 +301,101 @@ export function formatPhotonAddressParts(props: PhotonProperties | null | undefi
 
     const subtitle = subtitleParts.slice(0, 3).join(', ');
     const address = subtitle ? `${title}, ${subtitle}` : title;
-    return { title, subtitle, address };
+    return { title, subtitle, address, placeKind };
+}
+
+function getSourceBaseScore(candidate: LocationResult): number {
+    switch (candidate.source) {
+        case 'saved':
+            return 120;
+        case 'catalog':
+            return candidate.isVerified !== false ? 48 : 34;
+        case 'mz-catalog':
+            return 38;
+        case 'mapbox':
+            return 34;
+        case 'google':
+            return 32;
+        case 'photon':
+        case 'nominatim':
+        default:
+            return 10;
+    }
+}
+
+function getKindScore(kind?: PlaceKind, category?: PlaceCategory): number {
+    if (category === 'neighborhood' || kind === 'neighborhood') return 0;
+    if (kind === 'street') return 8;
+    if (kind === 'address') return 28;
+    return 58; // 'poi' or unspecified non-neighborhood catalog item
+}
+
+export function dedupeLocationResults(candidates: LocationResult[]): LocationResult[] {
+    const deduped: LocationResult[] = [];
+    for (const candidate of candidates) {
+        const candidateTitle = normalizeSearchText(candidate.title || candidate.address.split(',')[0]);
+        const duplicate = deduped.some((existing) => {
+            const existingTitle = normalizeSearchText(existing.title || existing.address.split(',')[0]);
+            if (
+                existing.lat !== null
+                && existing.lng !== null
+                && candidate.lat !== null
+                && candidate.lng !== null
+            ) {
+                const distKm = GeoService.calculateHaversineKm(existing.lat, existing.lng, candidate.lat, candidate.lng);
+                return distKm < 0.14 && (existingTitle === candidateTitle || !candidate.subtitle);
+            }
+            return existingTitle === candidateTitle;
+        });
+
+        if (!duplicate) {
+            deduped.push(candidate);
+        }
+    }
+    return deduped;
+}
+
+export function rankLocationResults(
+    results: LocationResult[],
+    query: string,
+    biasCoords: { lat: number; lng: number } = DEFAULT_MAPUTO_CENTER
+): LocationResult[] {
+    const normalizedQuery = normalizeSearchText(query);
+    const tokens = normalizedQuery.split(/\s+/).filter(Boolean);
+
+    const scoreCandidate = (item: LocationResult): number => {
+        const title = normalizeSearchText(item.title || item.address);
+        const full = normalizeSearchText(`${item.title || ''} ${item.subtitle || ''} ${item.address}`);
+
+        let textScore = 0;
+        if (title === normalizedQuery) textScore = 150;
+        else if (title.startsWith(normalizedQuery)) textScore = 100;
+        else if (title.includes(normalizedQuery)) textScore = 65;
+        else if (tokens.length > 0 && tokens.every((tok) => title.includes(tok))) textScore = 45;
+        else if (full.includes(normalizedQuery)) textScore = 30;
+        else if (tokens.length > 0 && tokens.every((tok) => full.includes(tok))) textScore = 18;
+
+        const kindScore = getKindScore(item.placeKind, item.category);
+        const sourceScore = getSourceBaseScore(item);
+
+        let distanceKm = item.distanceKm;
+        if (
+            distanceKm === undefined
+            && item.lat !== null
+            && item.lng !== null
+            && GeoService.isValidCoordinates(item.lat, item.lng)
+        ) {
+            distanceKm = GeoService.calculateHaversineKm(biasCoords.lat, biasCoords.lng, item.lat, item.lng);
+        }
+        const proximityScore =
+            typeof distanceKm === 'number' && Number.isFinite(distanceKm)
+                ? Math.max(0, 24 - distanceKm * 0.45)
+                : 8;
+
+        return textScore + kindScore + sourceScore + proximityScore;
+    };
+
+    return [...results].sort((a, b) => scoreCandidate(b) - scoreCandidate(a));
 }
 
 export const GeoService = {
@@ -240,6 +419,10 @@ export const GeoService = {
             && lng >= -180
             && lng <= 180
             && (lat !== 0 || lng !== 0);
+    },
+
+    isInsideMozambique(lat: number, lng: number): boolean {
+        return this.isValidCoordinates(lat, lng) && isInsideMozambiqueBounds(lat, lng);
     },
 
     calculateHaversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -312,17 +495,6 @@ export const GeoService = {
         if (!this.isValidCoordinates(lat, lng)) return '';
 
         const fallbackLabel = `Local (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
-        const hasLoadedGoogle = Boolean((globalThis as { google?: { maps?: unknown } }).google?.maps);
-
-        if (this.hasGoogleMapsApiKey() && hasLoadedGoogle) {
-            try {
-                const results = await getGeocode({ location: { lat, lng } });
-                const formatted = results[0]?.formatted_address;
-                if (formatted) return formatted;
-            } catch {
-                // Fall back to OSM reverse providers
-            }
-        }
 
         try {
             const response = await fetch(
@@ -366,7 +538,8 @@ export const GeoService = {
     async searchPlaces(
         query: string,
         signal?: AbortSignal,
-        biasCoords?: { lat: number; lng: number } | null
+        biasCoords?: { lat: number; lng: number } | null,
+        options?: { sessionToken?: string }
     ): Promise<LocationResult[]> {
         const trimmed = query.trim();
         if (trimmed.length < 2) return [];
@@ -374,20 +547,66 @@ export const GeoService = {
         const bias = biasCoords && this.isValidCoordinates(biasCoords.lat, biasCoords.lng)
             ? biasCoords
             : DEFAULT_MAPUTO_CENTER;
+        const sessionToken = options?.sessionToken || createMapboxSessionToken();
 
-        const catalogResults: LocationResult[] = searchLocalMzPlaces(trimmed, bias).map((item) => ({
+        const localCatalogResults: LocationResult[] = searchLocalMzPlaces(trimmed, bias).map((item) => ({
             lat: item.lat,
             lng: item.lng,
             title: item.title,
             subtitle: item.subtitle,
             address: item.address,
             source: 'mz-catalog',
+            placeKind: item.category === 'neighborhood' ? 'neighborhood' : 'poi',
+            category: item.category,
+            isVerified: true,
         }));
 
         const viewbox = `${(bias.lng - 0.35).toFixed(4)},${(bias.lat + 0.35).toFixed(4)},${(bias.lng + 0.35).toFixed(4)},${(bias.lat - 0.35).toFixed(4)}`;
 
+        const fetchSupabaseCatalog = async (): Promise<LocationResult[]> => {
+            const hasSupabaseEnv = Boolean(
+                (import.meta as { env?: Record<string, unknown> }).env?.VITE_SUPABASE_URL
+            );
+            if (!hasSupabaseEnv) return [];
+            try {
+                const { searchPublicPlacesCatalog } = await import('./places-catalog.service');
+                const rows = await searchPublicPlacesCatalog(trimmed, bias);
+                return rows.map((row) => ({
+                    lat: row.lat,
+                    lng: row.lng,
+                    title: row.name,
+                    subtitle: row.address,
+                    address: formatSavedPlaceDisplayAddress(row.name, row.address),
+                    source: 'catalog',
+                    placeKind: row.category === 'neighborhood' ? 'neighborhood' : 'poi',
+                    category: row.category,
+                    isVerified: row.isVerified,
+                }));
+            } catch {
+                return [];
+            }
+        };
+
+        const fetchMapbox = async (): Promise<LocationResult[]> => {
+            if (trimmed.length < 3) return [];
+            const items = await fetchMapboxSuggestions(trimmed, bias, sessionToken, signal);
+            return items.map((item) => ({
+                lat: null,
+                lng: null,
+                title: item.title,
+                subtitle: item.subtitle,
+                address: item.address,
+                source: 'mapbox',
+                placeKind: item.placeKind,
+                category: item.category,
+                mapboxId: item.mapboxId,
+                sessionToken: item.sessionToken,
+                distanceKm: item.distanceKm,
+            }));
+        };
+
         const fetchPhoton = async (): Promise<LocationResult[]> => {
-            const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(trimmed)}&lat=${bias.lat}&lon=${bias.lng}&limit=8&bbox=30.0,-27.1,41.2,-10.2`;
+            const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(trimmed)}&lat=${bias.lat}&lon=${bias.lng}&limit=10&bbox=30.0,-27.1,41.2,-10.2`;
             const response = await fetch(url, { signal });
             if (!response.ok) throw new Error('Photon search failed');
             const data = (await response.json()) as { features?: PhotonFeature[] };
@@ -410,13 +629,14 @@ export const GeoService = {
                         subtitle: parts.subtitle,
                         address: parts.address,
                         source: 'photon',
+                        placeKind: parts.placeKind,
                     };
                 })
                 .filter((item): item is LocationResult => item !== null);
         };
 
         const fetchNominatim = async (): Promise<LocationResult[]> => {
-            const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(trimmed)}&limit=8&addressdetails=1&namedetails=1&countrycodes=mz&viewbox=${encodeURIComponent(viewbox)}`;
+            const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(trimmed)}&limit=10&addressdetails=1&namedetails=1&countrycodes=mz&viewbox=${encodeURIComponent(viewbox)}`;
             const response = await fetch(url, {
                 headers: { 'Accept-Language': 'pt' },
                 signal,
@@ -437,93 +657,61 @@ export const GeoService = {
                         subtitle: parts.subtitle || finalAddress,
                         address: finalAddress,
                         source: 'nominatim',
+                        placeKind: parts.placeKind,
                     };
                 })
                 .filter((item): item is LocationResult => item !== null);
         };
 
-        const fetchGoogle = async (): Promise<LocationResult[]> => {
-            type AutocompleteCtor = new () => {
-                getPlacePredictions: (
-                    req: { input: string; componentRestrictions: { country: string } },
-                    cb: (predictions: Array<{ place_id: string; description: string }> | null) => void
-                ) => void;
-            };
-            const googleMaps = (globalThis as { google?: { maps?: { places?: { AutocompleteService?: AutocompleteCtor } } } }).google?.maps;
-            if (!this.hasGoogleMapsApiKey() || !googleMaps?.places?.AutocompleteService) return [];
-
-            return new Promise<LocationResult[]>((resolve) => {
-                try {
-                    const service = new googleMaps.places!.AutocompleteService!();
-                    service.getPlacePredictions(
-                        {
-                            input: trimmed,
-                            componentRestrictions: { country: 'mz' },
-                        },
-                        async (predictions: Array<{ place_id: string; description: string }> | null) => {
-                            if (!predictions || predictions.length === 0) {
-                                resolve([]);
-                                return;
-                            }
-                            const resolved = await Promise.all(
-                                predictions.slice(0, 4).map((p) => this.resolveGooglePlaceId(p.place_id, p.description))
-                            );
-                            resolve(resolved.filter((r): r is LocationResult => r !== null));
-                        }
-                    );
-                } catch {
-                    resolve([]);
-                }
-            });
-        };
-
-        const settled = await Promise.allSettled([fetchGoogle(), fetchPhoton(), fetchNominatim()]);
+        const settled = await Promise.allSettled([
+            fetchSupabaseCatalog(),
+            fetchMapbox(),
+            fetchPhoton(),
+            fetchNominatim(),
+        ]);
         if (signal?.aborted) {
             throw new DOMException('Aborted', 'AbortError');
         }
 
-        const googleRes = settled[0].status === 'fulfilled' ? settled[0].value : [];
-        const photonRes = settled[1].status === 'fulfilled' ? settled[1].value : [];
-        const nominatimRes = settled[2].status === 'fulfilled' ? settled[2].value : [];
+        const catalogRes = settled[0].status === 'fulfilled' ? settled[0].value : [];
+        const mapboxRes = settled[1].status === 'fulfilled' ? settled[1].value : [];
+        const photonRes = settled[2].status === 'fulfilled' ? settled[2].value : [];
+        const nominatimRes = settled[3].status === 'fulfilled' ? settled[3].value : [];
 
-        const bothOsmFailed = settled[1].status === 'rejected' && settled[2].status === 'rejected';
-        const combined = [...googleRes, ...catalogResults, ...photonRes, ...nominatimRes];
+        const bothOsmFailed = settled[2].status === 'rejected' && settled[3].status === 'rejected';
+        const combined = [...catalogRes, ...localCatalogResults, ...mapboxRes, ...photonRes, ...nominatimRes];
 
         if (bothOsmFailed && combined.length === 0) {
             throw new Error('Não foi possível pesquisar endereços em linha. Verifique a sua ligação.');
         }
 
-        // Deduplicate near-identical locations (< 120m with same normalized title)
-        const deduped: LocationResult[] = [];
-        for (const candidate of combined) {
-            const candidateTitle = normalizeSearchText(candidate.title || candidate.address.split(',')[0]);
-            const duplicate = deduped.some((existing) => {
-                const distKm = this.calculateHaversineKm(existing.lat, existing.lng, candidate.lat, candidate.lng);
-                const existingTitle = normalizeSearchText(existing.title || existing.address.split(',')[0]);
-                return distKm < 0.12 && (existingTitle === candidateTitle || !candidate.subtitle);
-            });
-            if (!duplicate) {
-                deduped.push(candidate);
-            }
-        }
-
-        const normalizedQuery = normalizeSearchText(trimmed);
-        return deduped
-            .sort((a, b) => {
-                const aTitle = normalizeSearchText(a.title || a.address);
-                const bTitle = normalizeSearchText(b.title || b.address);
-                const aExact = aTitle.startsWith(normalizedQuery) ? 2 : aTitle.includes(normalizedQuery) ? 1 : 0;
-                const bExact = bTitle.startsWith(normalizedQuery) ? 2 : bTitle.includes(normalizedQuery) ? 1 : 0;
-                if (aExact !== bExact) return bExact - aExact;
-
-                const aDist = this.calculateHaversineKm(bias.lat, bias.lng, a.lat, a.lng);
-                const bDist = this.calculateHaversineKm(bias.lat, bias.lng, b.lat, b.lng);
-                return aDist - bDist;
-            })
-            .slice(0, 10);
+        const deduped = dedupeLocationResults(combined);
+        return rankLocationResults(deduped, trimmed, bias).slice(0, 12);
     },
 
-    async resolveGooglePlaceId(placeId: string, description: string): Promise<LocationResult | null> {
+    async resolveLocationSelection(item: LocationResult): Promise<ResolvedTripLocation | null> {
+        if (item.lat !== null && item.lng !== null && this.isValidCoordinates(item.lat, item.lng)) {
+            return {
+                lat: item.lat,
+                lng: item.lng,
+                address: item.address,
+                title: item.title || item.address.split(',')[0] || 'Local selecionado',
+                subtitle: item.subtitle || '',
+            };
+        }
+
+        if (item.mapboxId) {
+            return retrieveMapboxPlace(item.mapboxId, item.sessionToken || '', {
+                title: item.title,
+                subtitle: item.subtitle,
+                address: item.address,
+            });
+        }
+
+        return null;
+    },
+
+    async resolveGooglePlaceId(placeId: string, description: string): Promise<ResolvedTripLocation | null> {
         if (!this.hasGoogleMapsApiKey()) return null;
         try {
             const results = await getGeocode({ placeId });
@@ -535,7 +723,6 @@ export const GeoService = {
                 title: parts[0] || description,
                 subtitle: parts.slice(1).join(', '),
                 address: description,
-                source: 'google',
             };
         } catch (error) {
             console.error('GeoService Google Resolve Error:', error);

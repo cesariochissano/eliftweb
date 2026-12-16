@@ -20,12 +20,20 @@ import {
     MapPinned,
     Plus,
     Check,
-    RotateCcw
+    RotateCcw,
+    Store,
+    Lock
 } from 'lucide-react';
 import DestinationHeader from './DestinationHeader';
 import { useTripStore } from '../../stores/useTripStore';
 import { EliftIntelligence } from '../../lib/elift-intelligence';
-import { GeoService, type LocationResult } from '../../services/geo.service';
+import {
+    GeoService,
+    formatSavedPlaceDisplayAddress,
+    type LocationResult,
+} from '../../services/geo.service';
+import { createMapboxSessionToken } from '../../services/mapbox.service';
+import { normalizeSearchText } from '../../services/mz-places.data';
 import { Skeleton } from '../ui/skeleton';
 
 import car3d from '../../assets/3d/car_3d.png';
@@ -55,8 +63,9 @@ interface TripRequestFormProps {
     onPlaceSlotSaved?: () => void;
     mapPickTarget?: 'pickup' | 'destination' | null;
     mapPickPreview?: { lat: number; lng: number; address: string; isResolving?: boolean } | null;
-    onStartMapPick?: (target: 'pickup' | 'destination') => void;
-    onConfirmMapPick?: () => void;
+    mapPickSuggestedName?: string;
+    onStartMapPick?: (target: 'pickup' | 'destination', suggestedName?: string) => void;
+    onConfirmMapPick?: (options?: { customName?: string; savePrivatePlace?: boolean }) => Promise<void> | void;
     onCancelMapPick?: () => void;
     onRequestSheetExpand?: (expanded: boolean) => void;
 }
@@ -100,6 +109,7 @@ export function TripRequestForm({
     onPlaceSlotSaved,
     mapPickTarget = null,
     mapPickPreview = null,
+    mapPickSuggestedName = '',
     onStartMapPick,
     onConfirmMapPick,
     onCancelMapPick,
@@ -125,10 +135,15 @@ export function TripRequestForm({
     const [searchRetryTick, setSearchRetryTick] = useState(0);
     const [suggestions, setSuggestions] = useState<LocationResult[]>([]);
     const [isSearchingPlaces, setIsSearchingPlaces] = useState(false);
+    const [isResolvingSelection, setIsResolvingSelection] = useState(false);
     const [savingLabel, setSavingLabel] = useState<'home' | 'work' | 'other' | null>(null);
     const [showCustomFavoriteInput, setShowCustomFavoriteInput] = useState(false);
     const [customFavoriteName, setCustomFavoriteName] = useState('');
+    const [customMapPlaceName, setCustomMapPlaceName] = useState('');
+    const [saveMapPlacePrivate, setSaveMapPlacePrivate] = useState(false);
+    const [isConfirmingMapPick, setIsConfirmingMapPick] = useState(false);
     const [showFareDetails, setShowFareDetails] = useState(false);
+    const mapboxSessionRef = useRef<string>(createMapboxSessionToken());
     const [orderSummary, setOrderSummary] = useState<{
         price: number;
         originalPrice: number;
@@ -138,6 +153,18 @@ export function TripRequestForm({
         routeSource: 'osrm' | 'fallback';
     } | null>(null);
     const [prices, setPrices] = useState<Record<string, { final: number; original: number }>>({});
+
+    useEffect(() => {
+        if (!mapPickTarget) {
+            setCustomMapPlaceName('');
+            setSaveMapPlacePrivate(false);
+            setIsConfirmingMapPick(false);
+            return;
+        }
+        const clean = mapPickSuggestedName.trim();
+        setCustomMapPlaceName(clean);
+        setSaveMapPlacePrivate(clean.length >= 2 && !configuringPlaceSlot);
+    }, [mapPickTarget, mapPickSuggestedName, configuringPlaceSlot]);
     const [isCalculating, setIsCalculating] = useState(false);
     const customFavoriteRef = useRef<HTMLDivElement | null>(null);
     const fareDetailsRef = useRef<HTMLDivElement | null>(null);
@@ -178,7 +205,9 @@ export function TripRequestForm({
             setIsSearchingPlaces(true);
             setSearchError(null);
             try {
-                const results = await GeoService.searchPlaces(trimmed, controller.signal, userCoords);
+                const results = await GeoService.searchPlaces(trimmed, controller.signal, userCoords, {
+                    sessionToken: mapboxSessionRef.current,
+                });
                 if (!controller.signal.aborted) {
                     setSuggestions(results);
                 }
@@ -203,16 +232,38 @@ export function TripRequestForm({
     const handleSearchQueryChange = (value: string) => {
         setSearchQuery(value);
         setSearchError(null);
+        setPlaceActionError(null);
         if (value.trim().length < 2) {
             setSuggestions([]);
             setIsSearchingPlaces(false);
+            mapboxSessionRef.current = createMapboxSessionToken();
         }
     };
 
-    const handleSelectPlace = async (place: { lat: number; lng: number; address: string }) => {
+    const handleSelectPlace = async (item: LocationResult | { lat: number; lng: number; address: string }) => {
+        setPlaceActionError(null);
+        setIsResolvingSelection(true);
+        let place: { lat: number; lng: number; address: string };
+
+        try {
+            if (item.lat !== null && item.lng !== null && GeoService.isValidCoordinates(item.lat, item.lng)) {
+                place = { lat: item.lat, lng: item.lng, address: item.address };
+            } else {
+                const resolved = await GeoService.resolveLocationSelection(item as LocationResult);
+                if (!resolved || !GeoService.isValidCoordinates(resolved.lat, resolved.lng)) {
+                    setPlaceActionError('Não foi possível obter a localização exacta deste local. Marque directamente no mapa.');
+                    return;
+                }
+                place = { lat: resolved.lat, lng: resolved.lng, address: resolved.address };
+            }
+        } finally {
+            setIsResolvingSelection(false);
+        }
+
+        mapboxSessionRef.current = createMapboxSessionToken();
+
         if (configuringPlaceSlot) {
             setSavingLabel(configuringPlaceSlot);
-            setPlaceActionError(null);
             try {
                 await savePlace({
                     name: configuringPlaceSlot === 'home' ? 'Casa' : 'Trabalho',
@@ -387,9 +438,11 @@ export function TripRequestForm({
     );
 
     const filteredSavedPlaces = savedPlaces.filter((place) => {
-        const q = searchQuery.trim().toLowerCase();
-        if (!q || q === 'sua localização atual') return true;
-        return place.name.toLowerCase().includes(q) || place.address.toLowerCase().includes(q);
+        const q = normalizeSearchText(searchQuery);
+        if (!q || q === 'sua localizacao atual') return true;
+        const tokens = q.split(/\s+/).filter(Boolean);
+        const haystack = normalizeSearchText(`${place.name} ${place.address}`);
+        return tokens.every((tok) => haystack.includes(tok));
     });
 
     const displayedOrderSummary = hasValidRouteCoords ? orderSummary : null;
@@ -437,14 +490,63 @@ export function TripRequestForm({
                     </div>
                 </div>
 
+                {!configuringPlaceSlot && (
+                    <div className="space-y-2">
+                        <div>
+                            <label htmlFor="custom-map-place-name" className="block text-[11px] font-bold text-gray-500 mb-1">
+                                Nome do local (visível só para si)
+                            </label>
+                            <input
+                                id="custom-map-place-name"
+                                type="text"
+                                value={customMapPlaceName}
+                                onFocus={() => onRequestSheetExpand?.(true)}
+                                onBlur={() => onRequestSheetExpand?.(false)}
+                                onChange={(e) => {
+                                    const next = e.target.value;
+                                    setCustomMapPlaceName(next);
+                                    if (next.trim().length >= 2 && !saveMapPlacePrivate && mapPickSuggestedName) {
+                                        setSaveMapPlacePrivate(true);
+                                    }
+                                }}
+                                placeholder="Ex.: Buraco da Velha, Casa da Tia, Portão Azul"
+                                className="w-full h-10 rounded-xl border border-gray-200 px-3 text-sm font-medium text-[#101b0d] outline-none focus:border-[#10d772]"
+                            />
+                        </div>
+                        {customMapPlaceName.trim().length >= 2 && (
+                            <label className="flex items-center gap-2 text-xs font-semibold text-gray-700 cursor-pointer select-none">
+                                <input
+                                    type="checkbox"
+                                    checked={saveMapPlacePrivate}
+                                    onChange={(e) => setSaveMapPlacePrivate(e.target.checked)}
+                                    className="w-4 h-4 rounded accent-[#10d772]"
+                                />
+                                <Lock size={12} className="text-gray-400 shrink-0" />
+                                <span>Guardar nos Meus Locais para pesquisar depois</span>
+                            </label>
+                        )}
+                    </div>
+                )}
+
                 <button
                     type="button"
-                    disabled={!mapPickPreview || Boolean(mapPickPreview.isResolving) || savingLabel !== null}
-                    onClick={() => void onConfirmMapPick?.()}
-                    className="w-full h-11 rounded-2xl bg-[#101b0d] hover:bg-black text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-md disabled:opacity-45"
+                    disabled={!mapPickPreview || Boolean(mapPickPreview.isResolving) || savingLabel !== null || isConfirmingMapPick}
+                    onClick={async () => {
+                        if (!onConfirmMapPick) return;
+                        setIsConfirmingMapPick(true);
+                        try {
+                            await onConfirmMapPick({
+                                customName: customMapPlaceName,
+                                savePrivatePlace: saveMapPlacePrivate,
+                            });
+                        } finally {
+                            setIsConfirmingMapPick(false);
+                        }
+                    }}
+                    className="w-full h-11 rounded-2xl bg-[#101b0d] hover:bg-black text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-md disabled:opacity-45 shrink-0"
                 >
                     <Check size={16} className="text-[#10d772]" />
-                    <span>{savingLabel ? 'A guardar…' : `Confirmar ${label}`}</span>
+                    <span>{savingLabel || isConfirmingMapPick ? 'A guardar…' : `Confirmar ${label}`}</span>
                 </button>
             </div>
         );
@@ -501,10 +603,11 @@ export function TripRequestForm({
                                             : 'border-gray-200/80 hover:bg-gray-100'
                                     }`}
                                     value={activeInput === 'pickup' ? searchQuery : getAddressSafe(pickup)}
-                                    onFocus={() => {
+                                    onFocus={(e) => {
                                         setActiveInput('pickup');
                                         const currentAddr = getAddressSafe(pickup);
                                         handleSearchQueryChange(currentAddr === 'Sua localização atual' ? '' : currentAddr);
+                                        window.requestAnimationFrame(() => e.target?.select?.());
                                     }}
                                     onChange={(e) => handleSearchQueryChange(e.target.value)}
                                 />
@@ -541,9 +644,10 @@ export function TripRequestForm({
                                         : 'border-gray-200/80 hover:bg-gray-100'
                                 }`}
                                 value={activeInput === 'destination' ? searchQuery : getAddressSafe(destination)}
-                                onFocus={() => {
+                                onFocus={(e) => {
                                     setActiveInput('destination');
                                     handleSearchQueryChange(configuringPlaceSlot ? '' : getAddressSafe(destination));
+                                    window.requestAnimationFrame(() => e.target?.select?.());
                                 }}
                                 onChange={(e) => handleSearchQueryChange(e.target.value)}
                                 autoFocus={activeInput === 'destination' || Boolean(configuringPlaceSlot)}
@@ -630,15 +734,26 @@ export function TripRequestForm({
                         {onStartMapPick && (
                             <button
                                 type="button"
-                                onClick={() => onStartMapPick(activeInput || 'destination')}
+                                onClick={() => onStartMapPick(
+                                    activeInput || 'destination',
+                                    searchQuery.trim() !== 'Sua localização atual' ? searchQuery.trim() : ''
+                                )}
                                 className="flex items-center gap-3 p-3 rounded-2xl bg-[#f7f8f6] border border-gray-200/80 hover:border-[#10d772] text-left transition-colors"
                             >
                                 <div className="w-10 h-10 rounded-full bg-white border border-gray-200/80 flex items-center justify-center text-[#101b0d] shrink-0">
                                     <MapPinned size={18} className="text-[#0a9e52]" />
                                 </div>
                                 <div className="min-w-0 flex-1">
-                                    <p className="font-bold text-sm text-[#101b0d]">Escolher no mapa</p>
-                                    <p className="text-xs text-gray-500">Marcar exactamente a rua ou esquina com um toque</p>
+                                    <p className="font-bold text-sm text-[#101b0d]">
+                                        {searchQuery.trim().length >= 2 && searchQuery.trim() !== 'Sua localização atual'
+                                            ? `Marcar "${searchQuery.trim()}" no mapa`
+                                            : 'Escolher no mapa'}
+                                    </p>
+                                    <p className="text-xs text-gray-500">
+                                        {searchQuery.trim().length >= 2 && searchQuery.trim() !== 'Sua localização atual'
+                                            ? 'Toque no ponto exacto e guarde nos Meus Locais'
+                                            : 'Marcar exactamente o local com um toque e nome'}
+                                    </p>
                                 </div>
                             </button>
                         )}
@@ -662,11 +777,16 @@ export function TripRequestForm({
                             </button>
                         )}
 
-                        {!configuringPlaceSlot && filteredSavedPlaces.length > 0 && (
+                                {!configuringPlaceSlot && filteredSavedPlaces.length > 0 && (
                             <div className="mt-1">
-                                <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400 px-1 mb-1">
-                                    Locais guardados
-                                </p>
+                                <div className="flex items-center justify-between px-1 mb-1">
+                                    <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
+                                        Meus Locais (Privado)
+                                    </p>
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-gray-400">
+                                        <Lock size={10} /> Só para si
+                                    </span>
+                                </div>
                                 {filteredSavedPlaces.map((place) => (
                                     <div
                                         key={place.id}
@@ -674,14 +794,15 @@ export function TripRequestForm({
                                     >
                                         <button
                                             type="button"
+                                            disabled={isResolvingSelection}
                                             onClick={() => void handleSelectPlace({
                                                 lat: place.lat,
                                                 lng: place.lng,
-                                                address: place.address
+                                                address: formatSavedPlaceDisplayAddress(place.name, place.address)
                                             })}
-                                            className="flex items-center gap-3 flex-1 min-w-0 text-left"
+                                            className="flex items-center gap-3 flex-1 min-w-0 text-left disabled:opacity-50"
                                         >
-                                            <div className="w-9 h-9 rounded-full bg-gray-100 flex items-center justify-center text-gray-700 shrink-0">
+                                            <div className="w-9 h-9 rounded-full bg-[#10d772]/15 flex items-center justify-center text-[#0a9e52] shrink-0">
                                                 {place.type === 'home' ? <HomeIcon size={16} /> : place.type === 'work' ? <Briefcase size={16} /> : <MapPin size={16} />}
                                             </div>
                                             <div className="min-w-0">
@@ -725,35 +846,53 @@ export function TripRequestForm({
                         {!isSearchingPlaces && !searchError && suggestions.length > 0 && (
                             <div className="mt-1">
                                 <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400 px-1 mb-1">
-                                    Sugestões
+                                    Sugestões em Moçambique
                                 </p>
-                                {suggestions.map((item, idx) => (
-                                    <button
-                                        type="button"
-                                        key={`${item.lat}-${item.lng}-${idx}`}
-                                        className="w-full flex items-center gap-3.5 p-2.5 hover:bg-gray-50 rounded-xl cursor-pointer active:scale-[0.99] transition-transform text-left"
-                                        onClick={() => void handleSelectPlace(item)}
-                                    >
-                                        <div className="w-9 h-9 rounded-full bg-gray-100 flex items-center justify-center text-gray-500 shrink-0">
-                                            <MapPin size={17} />
-                                        </div>
-                                        <div className="flex-1 border-b border-gray-100 pb-2.5 min-w-0">
-                                            <h4 className="font-bold text-gray-900 text-sm truncate">
-                                                {item.title || item.address.split(',')[0]}
-                                            </h4>
-                                            <p className="text-xs text-gray-500 line-clamp-2">
-                                                {item.subtitle || item.address}
-                                            </p>
-                                        </div>
-                                    </button>
-                                ))}
+                                {suggestions.map((item, idx) => {
+                                    const isPoi = item.placeKind === 'poi' || item.source === 'catalog' || item.source === 'mz-catalog';
+                                    return (
+                                        <button
+                                            type="button"
+                                            disabled={isResolvingSelection}
+                                            key={`${item.mapboxId || `${item.lat}-${item.lng}`}-${idx}`}
+                                            className="w-full flex items-center gap-3.5 p-2.5 hover:bg-gray-50 rounded-xl cursor-pointer active:scale-[0.99] transition-transform text-left disabled:opacity-50"
+                                            onClick={() => void handleSelectPlace(item)}
+                                        >
+                                            <div className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+                                                isPoi ? 'bg-[#10d772]/15 text-[#0a9e52]' : 'bg-gray-100 text-gray-500'
+                                            }`}>
+                                                {isPoi ? <Store size={16} /> : <MapPin size={17} />}
+                                            </div>
+                                            <div className="flex-1 border-b border-gray-100 pb-2.5 min-w-0">
+                                                <div className="flex items-center gap-1.5 min-w-0">
+                                                    <h4 className="font-bold text-gray-900 text-sm truncate">
+                                                        {item.title || item.address.split(',')[0]}
+                                                    </h4>
+                                                    {item.source === 'catalog' && (
+                                                        <span className="shrink-0 text-[9px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#10d772]/15 text-[#0a9e52]">
+                                                            eLift
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <p className="text-xs text-gray-500 line-clamp-2">
+                                                    {item.subtitle || item.address}
+                                                </p>
+                                            </div>
+                                        </button>
+                                    );
+                                })}
                             </div>
                         )}
 
                         {!isSearchingPlaces && !searchError && searchQuery.trim().length >= 2 && suggestions.length === 0 && (
-                            <p className="py-4 text-center text-xs text-gray-400">
-                                Nenhum endereço encontrado. Experimente escrever outro bairro ou use &quot;Escolher no mapa&quot;.
-                            </p>
+                            <div className="py-4 px-3 rounded-2xl bg-[#f7f8f6] border border-dashed border-gray-200 text-center space-y-2">
+                                <p className="text-xs font-semibold text-gray-600">
+                                    &ldquo;{searchQuery.trim()}&rdquo; ainda não aparece na pesquisa pública.
+                                </p>
+                                <p className="text-[11px] text-gray-400">
+                                    Use o botão &ldquo;Marcar &lsquo;{searchQuery.trim()}&rsquo; no mapa&rdquo; acima para posicioná-lo e guardar nos Meus Locais.
+                                </p>
+                            </div>
                         )}
 
                         {searchQuery.trim().length < 2 && (

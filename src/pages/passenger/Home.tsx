@@ -19,7 +19,7 @@ import { useTripStore } from '../../stores/useTripStore';
 import { useAuthStore } from '../../stores/useAuthStore';
 import { useGeolocation } from '../../hooks/useGeolocation';
 import { useBackHandler } from '../../hooks/useBackHandler';
-import { GeoService } from '../../services/geo.service';
+import { GeoService, formatSavedPlaceDisplayAddress } from '../../services/geo.service';
 import { currentPickupFromGps } from '../../services/trip-location';
 import { TripDispatchService, isDriverHeartbeatFresh, normalizeUuidList } from '../../services/trip-dispatch.service';
 import { supabase } from '../../lib/supabase';
@@ -115,6 +115,7 @@ export default function HomePassenger() {
     const [configuringPlaceSlot, setConfiguringPlaceSlot] = useState<'home' | 'work' | null>(null);
     const [mapPickTarget, setMapPickTarget] = useState<'pickup' | 'destination' | null>(null);
     const [mapPickPreview, setMapPickPreview] = useState<{ lat: number; lng: number; address: string; isResolving?: boolean } | null>(null);
+    const [mapPickSuggestedName, setMapPickSuggestedName] = useState('');
 
     // Real-time Assigned & Candidate Driver Tracking
     const [driverTracking, setDriverTracking] = useState<DriverTrackingState | null>(null);
@@ -215,6 +216,7 @@ export default function HomePassenger() {
         setConfiguringPlaceSlot(null);
         setMapPickTarget(null);
         setMapPickPreview(null);
+        setMapPickSuggestedName('');
         setSheetSnapIndex(0);
         setActiveInput('destination');
     };
@@ -223,7 +225,12 @@ export default function HomePassenger() {
         if (!GeoService.isValidCoordinates(place.lat, place.lng)) return;
         setConfiguringPlaceSlot(null);
         setMapPickTarget(null);
-        selectDestination({ lat: place.lat, lng: place.lng, address: place.address });
+        setMapPickSuggestedName('');
+        selectDestination({
+            lat: place.lat,
+            lng: place.lng,
+            address: formatSavedPlaceDisplayAddress(place.name, place.address),
+        });
         setActiveInput(null);
     };
 
@@ -231,6 +238,7 @@ export default function HomePassenger() {
         setConfiguringPlaceSlot(null);
         setMapPickTarget(null);
         setMapPickPreview(null);
+        setMapPickSuggestedName('');
         setDestination(null);
         setActiveInput(null);
         setSheetSnapIndex(0);
@@ -777,14 +785,20 @@ export default function HomePassenger() {
         }
     };
 
-    const handleConfirmMapPick = async () => {
+    const handleConfirmMapPick = async (options?: { customName?: string; savePrivatePlace?: boolean }) => {
         if (!mapPickTarget || !mapPickPreview || mapPickPreview.isResolving) return;
-        const chosen = { lat: mapPickPreview.lat, lng: mapPickPreview.lng, address: mapPickPreview.address };
+        const customName = options?.customName?.trim() || '';
+        const baseAddress = mapPickPreview.address;
+        const formattedAddress = customName
+            ? formatSavedPlaceDisplayAddress(customName, baseAddress)
+            : baseAddress;
+
+        const chosen = { lat: mapPickPreview.lat, lng: mapPickPreview.lng, address: formattedAddress };
         if (configuringPlaceSlot) {
             try {
                 await useTripStore.getState().savePlace({
                     name: configuringPlaceSlot === 'home' ? 'Casa' : 'Trabalho',
-                    address: chosen.address,
+                    address: baseAddress,
                     lat: chosen.lat,
                     lng: chosen.lng,
                     type: configuringPlaceSlot,
@@ -793,16 +807,31 @@ export default function HomePassenger() {
                 setActiveInput(null);
                 setMapPickTarget(null);
                 setMapPickPreview(null);
+                setMapPickSuggestedName('');
                 setToast({
                     visible: true,
                     message: `${configuringPlaceSlot === 'home' ? 'Casa' : 'Trabalho'} guardado!`,
-                    subMessage: chosen.address,
+                    subMessage: baseAddress,
                     type: 'success',
                 });
             } catch {
                 setGlobalError('Não foi possível guardar este local.');
             }
             return;
+        }
+
+        if (options?.savePrivatePlace && customName.length >= 2) {
+            try {
+                await useTripStore.getState().savePlace({
+                    name: customName,
+                    address: baseAddress,
+                    lat: chosen.lat,
+                    lng: chosen.lng,
+                    type: 'other',
+                });
+            } catch {
+                // Keep the trip destination even if personal bookmark failed silently
+            }
         }
 
         if (mapPickTarget === 'pickup') {
@@ -812,12 +841,13 @@ export default function HomePassenger() {
         }
         setMapPickTarget(null);
         setMapPickPreview(null);
+        setMapPickSuggestedName('');
         setActiveInput(null);
     };
 
     const getMapPadding = () => {
         if (isDesktop) return 60;
-        if (mapPickTarget) return 210;
+        if (mapPickTarget) return configuringPlaceSlot ? 210 : 300;
         if (currentSheetState === 'SELECT') {
             return sheetSnapIndex === 0 ? Math.round(window.innerHeight * 0.62) : Math.round(window.innerHeight * 0.85);
         }
@@ -919,12 +949,15 @@ export default function HomePassenger() {
                 setActiveInput(null);
                 setMapPickTarget(null);
                 setMapPickPreview(null);
+                setMapPickSuggestedName('');
                 setSheetSnapIndex(0);
             }}
             mapPickTarget={mapPickTarget}
             mapPickPreview={mapPickPreview}
-            onStartMapPick={(target) => {
+            mapPickSuggestedName={mapPickSuggestedName}
+            onStartMapPick={(target, suggestedName) => {
                 setMapPickTarget(target);
+                setMapPickSuggestedName(suggestedName?.trim() || '');
                 const existing = target === 'pickup' ? effectivePickup : destination;
                 setMapPickPreview(existing ? { lat: existing.lat, lng: existing.lng, address: existing.address } : null);
                 setSheetSnapIndex(0);
@@ -933,6 +966,7 @@ export default function HomePassenger() {
             onCancelMapPick={() => {
                 setMapPickTarget(null);
                 setMapPickPreview(null);
+                setMapPickSuggestedName('');
                 setSheetSnapIndex(0);
             }}
             onRequestSheetExpand={handleRequestSheetExpand}
@@ -1119,7 +1153,7 @@ export default function HomePassenger() {
                         {/* BOTTOM SHEET */}
                         <UnifiedBottomSheet
                             snapPoints={
-                                mapPickTarget ? [195] :
+                                mapPickTarget ? (configuringPlaceSlot ? [210] : [300, 390]) :
                                     currentSheetState === 'SEARCH' ? [0.92] :
                                         currentSheetState === 'SELECT' ? [0.60, 0.88] :
                                             status === 'REQUESTING' ? [280, 460] :

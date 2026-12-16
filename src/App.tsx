@@ -32,6 +32,7 @@ import PassengerTickets from './pages/passenger/Tickets';
 import AddCard from './pages/passenger/AddCard';
 import Wallet from './pages/passenger/Wallet';
 import PassengerPromotions from './pages/passenger/Promotions';
+import ImproveMap from './pages/passenger/ImproveMap';
 
 // Driver Pages
 import DriverEarnings from './pages/driver/Earnings';
@@ -40,6 +41,7 @@ import DriverDocuments from './pages/driver/Documents';
 // Admin Pages
 import AdminDashboard from './pages/admin/AdminDashboard';
 import AdminVerifications from './pages/admin/AdminVerifications';
+import AdminMapContributions from './pages/admin/AdminMapContributions';
 import AdminTickets from './pages/admin/Tickets';
 import AdminFleets from './pages/admin/AdminFleets';
 import AdminFinancials from './pages/admin/Financials';
@@ -192,6 +194,7 @@ export default function App() {
               <Route element={<ProtectedRoute allowedRoles={['SUPER_ADMIN', 'SERVICE_ADMIN']}><AdminLayout /></ProtectedRoute>}>
                 <Route path="/admin" element={<AdminDashboard />} />
                 <Route path="/admin/verifications" element={<AdminVerifications />} />
+                <Route path="/admin/map-contributions" element={<AdminMapContributions />} />
                 <Route path="/admin/tickets" element={<AdminTickets />} />
                 <Route path="/admin/fleets" element={<AdminFleets />} />
                 <Route path="/admin/financials" element={<AdminFinancials />} />
@@ -212,6 +215,8 @@ export default function App() {
               <Route path="/passenger/payment/add-card" element={<ProtectedRoute allowedRoles={['PASSENGER', 'SUPER_ADMIN']}><AddCard /></ProtectedRoute>} />
               <Route path="/passenger/wallet" element={<ProtectedRoute allowedRoles={['PASSENGER', 'SUPER_ADMIN']}><Wallet /></ProtectedRoute>} />
               <Route path="/passenger/promotions" element={<ProtectedRoute allowedRoles={['PASSENGER', 'SUPER_ADMIN']}><PassengerPromotions /></ProtectedRoute>} />
+              <Route path="/improve-map" element={<ProtectedRoute allowedRoles={['PASSENGER', 'DRIVER', 'FLEET_MANAGER', 'SERVICE_ADMIN', 'SUPER_ADMIN']}><ImproveMap /></ProtectedRoute>} />
+              <Route path="/passenger/improve-map" element={<ProtectedRoute allowedRoles={['PASSENGER', 'DRIVER', 'FLEET_MANAGER', 'SERVICE_ADMIN', 'SUPER_ADMIN']}><ImproveMap /></ProtectedRoute>} />
 
               <Route path="/terms" element={<Terms />} />
               <Route path="*" element={<Navigate to="/" replace />} />
