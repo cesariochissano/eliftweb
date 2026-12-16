@@ -201,3 +201,36 @@ test('parses Mapbox Search Box suggest and retrieve payloads safely inside Mozam
     });
     assert.equal(outsideMz, null);
 });
+
+test('rankLocationResults attaches distanceKm from biasCoords when missing', () => {
+    const ranked = rankLocationResults(
+        [
+            {
+                lat: -25.9508,
+                lng: 32.4545,
+                title: 'Externato Cantinho do Céu',
+                subtitle: 'EN4, Matola',
+                address: 'Externato Cantinho do Céu, Matola',
+                source: 'photon',
+                placeKind: 'poi',
+            },
+            {
+                lat: -25.9841,
+                lng: 32.4265,
+                title: 'Cantinho Mozal',
+                subtitle: 'Rua da Mozal, Matola-Rio',
+                address: 'Cantinho Mozal, Matola-Rio',
+                source: 'nominatim',
+                placeKind: 'poi',
+            },
+        ],
+        'cantinho',
+        { lat: -25.9510, lng: 32.4550 }
+    );
+
+    assert.equal(ranked.length, 2);
+    const externato = ranked.find((r) => r.title === 'Externato Cantinho do Céu');
+    const mozal = ranked.find((r) => r.title === 'Cantinho Mozal');
+    assert.ok(externato && typeof externato.distanceKm === 'number' && externato.distanceKm < 0.2);
+    assert.ok(mozal && typeof mozal.distanceKm === 'number' && mozal.distanceKm > 3);
+});

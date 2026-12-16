@@ -1,21 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-    Car,
     CheckCircle2,
     MapPin,
     MessageSquare,
     Phone,
+    RefreshCw,
     RotateCcw,
     Share2,
     Shield,
     Star,
     User,
     X,
-    XCircle
+    XCircle,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useTripStore } from '../../stores/useTripStore';
 import { supabase } from '../../lib/supabase';
+import { EliftIntelligence } from '../../lib/elift-intelligence';
 
 import car3d from '../../assets/3d/car_3d.png';
 import bike3d from '../../assets/3d/bike_3d.png';
@@ -29,6 +30,7 @@ interface TripActiveViewProps {
     offeredDriverName?: string | null;
     noDriversExhausted?: boolean;
     onRetryDispatch?: () => void;
+    onChangeService?: () => Promise<boolean> | Promise<void> | void;
     onRequestSheetExpand?: (expanded: boolean) => void;
 }
 
@@ -42,7 +44,7 @@ interface AssignmentVehicleJoin {
 const CANCEL_REASONS = [
     { id: 'driver_delay', label: 'Motorista a demorar muito' },
     { id: 'wrong_pickup', label: 'Local de recolha errado' },
-    { id: 'passenger_changed_mind', label: 'Mudei de planos' }
+    { id: 'passenger_changed_mind', label: 'Mudei de planos' },
 ];
 
 const CANCELLATION_LABELS: Record<string, string> = {
@@ -50,14 +52,32 @@ const CANCELLATION_LABELS: Record<string, string> = {
     driver_delay: 'Cancelada por demora na chegada.',
     wrong_pickup: 'Cancelada devido ao ponto de recolha.',
     driver_cancelled: 'O motorista cancelou a viagem.',
-    no_drivers_available: 'Nenhum motorista disponível neste momento.'
+    no_drivers_available: 'Nenhum motorista disponível neste momento.',
 };
 
-const getServiceThumbnail = (serviceId?: string) => {
-    if (serviceId === 'bike') return bike3d;
-    if (serviceId === 'txopela') return tuktuk3d;
-    if (serviceId === 'carga') return truck3d;
-    return car3d;
+const QUICK_COMPLIMENTS = [
+    'Carro limpo',
+    'Boa condução',
+    'Simpático',
+    'Pontual',
+];
+
+const SERVICE_META: Record<string, { title: string; seats: string; thumb: string }> = {
+    drive: { title: 'Lift Drive', seats: '4 lugares', thumb: car3d },
+    txopela: { title: 'Lift Txopela', seats: '2 lugares', thumb: tuktuk3d },
+    bike: { title: 'Lift Bike', seats: '1 lugar', thumb: bike3d },
+    carga: { title: 'Lift Carga', seats: '2 lug. • Carga', thumb: truck3d },
+};
+
+const getServiceMeta = (serviceId?: string) => SERVICE_META[serviceId || 'drive'] ?? SERVICE_META.drive;
+
+const formatCompactAddress = (rawAddress: string): string => {
+    const parts = rawAddress
+        .split(',')
+        .map((segment) => segment.trim())
+        .filter(Boolean);
+    if (parts.length <= 2) return parts.join(', ') || rawAddress;
+    return `${parts[0]}, ${parts[1]}`;
 };
 
 export function TripActiveView({
@@ -67,6 +87,7 @@ export function TripActiveView({
     offeredDriverName = null,
     noDriversExhausted = false,
     onRetryDispatch,
+    onChangeService,
     onRequestSheetExpand,
 }: TripActiveViewProps) {
     const navigate = useNavigate();
@@ -78,11 +99,12 @@ export function TripActiveView({
         submitDriverRating,
         isActionLoading,
         offlineQueue,
-        resetTrip
+        resetTrip,
     } = useTripStore();
 
     const [showCancelOptions, setShowCancelOptions] = useState(false);
     const [cancelError, setCancelError] = useState<string | null>(null);
+    const [isChangingService, setIsChangingService] = useState(false);
     const cancelSectionRef = useRef<HTMLDivElement | null>(null);
     const [driverProfile, setDriverProfile] = useState<{
         driverId: string;
@@ -96,6 +118,7 @@ export function TripActiveView({
     const [shareFeedback, setShareFeedback] = useState<string | null>(null);
 
     const [rating, setRating] = useState<number>(5);
+    const [selectedCompliments, setSelectedCompliments] = useState<string[]>([]);
     const [ratingComment, setRatingComment] = useState('');
     const [submittingRating, setSubmittingRating] = useState(false);
     const [ratingError, setRatingError] = useState<string | null>(null);
@@ -119,7 +142,7 @@ export function TripActiveView({
                     .eq('driver_id', assignedDriverId)
                     .eq('status', 'ACTIVE')
                     .limit(1)
-                    .maybeSingle()
+                    .maybeSingle(),
             ]);
             if (!isCurrent) return;
 
@@ -134,7 +157,7 @@ export function TripActiveView({
                 avatarUrl: profile?.avatar_url || null,
                 rating: Number.isFinite(Number(profile?.rating)) && profile?.rating != null ? Number(profile.rating) : null,
                 model: vehicle?.model || null,
-                plate: vehicle?.plate || null
+                plate: vehicle?.plate || null,
             });
         };
 
@@ -166,7 +189,7 @@ export function TripActiveView({
         if (!tripDetails) return;
         const shareData = {
             title: 'A minha viagem eLift',
-            text: `Estou numa viagem eLift. Partida: ${tripDetails.origin}. Destino: ${tripDetails.destination}.`
+            text: `Estou numa viagem eLift. Partida: ${tripDetails.origin}. Destino: ${tripDetails.destination}.`,
         };
         setShareFeedback(null);
         try {
@@ -200,12 +223,40 @@ export function TripActiveView({
         }
     };
 
+    const handleChangeServiceClick = async () => {
+        if (!onChangeService || isActionLoading || isChangingService) return;
+        setCancelError(null);
+        setIsChangingService(true);
+        try {
+            const result = await onChangeService();
+            if (result === false) {
+                setCancelError('Não foi possível alterar a categoria agora. Tente novamente.');
+                onRequestSheetExpand?.(true);
+            }
+        } catch {
+            setCancelError('Não foi possível alterar a categoria agora. Tente novamente.');
+            onRequestSheetExpand?.(true);
+        } finally {
+            setIsChangingService(false);
+        }
+    };
+
+    const toggleCompliment = (label: string) => {
+        setSelectedCompliments((prev) =>
+            prev.includes(label) ? prev.filter((item) => item !== label) : [...prev, label]
+        );
+    };
+
     const handleFinishWithRating = async () => {
         if (!tripDetails) return;
         setSubmittingRating(true);
         setRatingError(null);
+        const combinedComment = [
+            selectedCompliments.join(' • '),
+            ratingComment.trim(),
+        ].filter(Boolean).join(' — ');
         try {
-            await submitDriverRating(tripDetails.id, rating, ratingComment);
+            await submitDriverRating(tripDetails.id, rating, combinedComment);
             resetTrip();
             onTripEnded();
         } catch {
@@ -288,6 +339,27 @@ export function TripActiveView({
                                 </button>
                             ))}
                         </div>
+
+                        <div className="flex flex-wrap items-center justify-center gap-1.5 mb-3">
+                            {QUICK_COMPLIMENTS.map((tag) => {
+                                const isActive = selectedCompliments.includes(tag);
+                                return (
+                                    <button
+                                        key={tag}
+                                        type="button"
+                                        onClick={() => toggleCompliment(tag)}
+                                        className={`px-3 py-1 rounded-full text-xs font-bold border transition-colors ${
+                                            isActive
+                                                ? 'bg-[#10d772]/15 border-[#10d772] text-[#0a9e52]'
+                                                : 'bg-white border-gray-200 text-gray-600 hover:border-gray-300'
+                                        }`}
+                                    >
+                                        {tag}
+                                    </button>
+                                );
+                            })}
+                        </div>
+
                         <input
                             type="text"
                             value={ratingComment}
@@ -324,7 +396,7 @@ export function TripActiveView({
     }
 
     if (status === 'CANCELLED') {
-        const cancelIsPending = offlineQueue.some(item =>
+        const cancelIsPending = offlineQueue.some((item) =>
             item.action === 'cancelTrip' && item.payload.tripId === tripDetails.id
         );
         const readableReason = cancellationReason
@@ -359,44 +431,331 @@ export function TripActiveView({
     }
 
     const driverFirstName = activeDriverProfile?.name?.split(' ')[0] || 'O motorista';
-    const serviceThumb = getServiceThumbnail(tripDetails.serviceId);
+    const serviceMeta = getServiceMeta(tripDetails.serviceId);
+    const boardingPin = EliftIntelligence.deriveTripSecurityPin(tripDetails.id, tripDetails.securityPin);
+    const shortOrigin = formatCompactAddress(tripDetails.origin);
+    const shortDestination = formatCompactAddress(tripDetails.destination);
 
-    const statusHeadline =
-        status === 'REQUESTING'
-            ? (noDriversExhausted
-                ? 'Nenhum motorista disponível neste momento'
-                : offeredDriverName
-                    ? `A contactar ${offeredDriverName}...`
-                    : 'Procurando motorista...')
-            : status === 'ACCEPTED'
-                ? `${driverFirstName} está a caminho`
-                : status === 'ARRIVED'
-                    ? `${driverFirstName} chegou`
-                    : 'Em viagem';
+    // ---------------------------------------------------------
+    // 1. REQUESTING (Figma layout + dynamic 4-step segmented bar)
+    // ---------------------------------------------------------
+    if (status === 'REQUESTING') {
+        const pillText = noDriversExhausted
+            ? 'Sem motoristas disponíveis agora'
+            : offeredDriverName
+                ? `A contactar ${offeredDriverName}...`
+                : 'A contactar motoristas próximos';
 
-    const statusSubtitle =
-        status === 'REQUESTING'
-            ? (noDriversExhausted
-                ? 'Os motoristas próximos não aceitaram ou estão ocupados'
-                : offeredDriverName
-                    ? 'A aguardar aceitação do parceiro mais próximo'
-                    : 'A localizar parceiros livres na sua zona')
-            : status === 'ACCEPTED'
-                ? (driverEtaMinutes
-                    ? `Chega em cerca de ${driverEtaMinutes} min`
-                    : 'A dirigir-se para o ponto de encontro')
-                : status === 'ARRIVED'
-                    ? 'Está à espera no ponto de encontro'
-                    : (driverEtaMinutes
-                        ? `Faltam cerca de ${driverEtaMinutes} min • ${tripDetails.destination.split(',')[0]}`
-                        : `Destino: ${tripDetails.destination.split(',')[0]}`);
+        const headline = noDriversExhausted
+            ? 'Nenhum motorista disponível neste momento.'
+            : 'Estamos a encontrar o seu Lift.';
+
+        const subtitle = noDriversExhausted
+            ? 'Pode tentar procurar novamente, alterar categoria ou cancelar o pedido.'
+            : offeredDriverName
+                ? 'O parceiro mais próximo recebeu o seu convite. Aguarde confirmação.'
+                : 'Aguarde aqui. Avisamos assim que um motorista aceitar a viagem.';
+
+        // 4 progress bars: 2 active while locating drivers, 3rd animated when driver is offered
+        const activeStepCount = noDriversExhausted ? 0 : offeredDriverName ? 3 : 2;
+        const busyAction = isActionLoading || isChangingService;
+
+        return (
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-white">
+                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar px-4 sm:px-5 pt-1 pb-2 space-y-3">
+                    {/* Top soft green status pill */}
+                    <div>
+                        <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold ${
+                            noDriversExhausted
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-[#10d772]/15 text-[#0a9e52]'
+                        }`}>
+                            {!noDriversExhausted && (
+                                <span className="w-1.5 h-1.5 rounded-full bg-[#10d772] animate-pulse" />
+                            )}
+                            {pillText}
+                        </span>
+                    </div>
+
+                    {/* Figma headline + calm helper subtitle */}
+                    <div>
+                        <h2 className="text-[22px] sm:text-2xl font-black tracking-tight text-[#101b0d] leading-[1.15]">
+                            {headline}
+                        </h2>
+                        <p className="text-xs sm:text-[13px] text-gray-500 font-medium mt-1.5 leading-snug">
+                            {subtitle}
+                        </p>
+                    </div>
+
+                    {/* 4-segment green progress bar */}
+                    <div className="grid grid-cols-4 gap-1.5" aria-label="Progresso da procura">
+                        {[0, 1, 2, 3].map((idx) => {
+                            const isFilled = idx < activeStepCount;
+                            const isPulseSegment = !noDriversExhausted && idx === activeStepCount - 1;
+                            return (
+                                <div
+                                    key={idx}
+                                    className={`h-1 rounded-full transition-colors duration-300 ${
+                                        noDriversExhausted
+                                            ? 'bg-amber-200'
+                                            : isFilled
+                                                ? `bg-[#10d772] ${isPulseSegment ? 'animate-pulse' : ''}`
+                                                : 'bg-gray-200'
+                                    }`}
+                                />
+                            );
+                        })}
+                    </div>
+
+                    {/* Central Figma summary card */}
+                    <div className="rounded-2xl border border-gray-200/80 bg-[#f7f8f6]/70 p-3.5 space-y-3">
+                        <div className="flex items-center justify-between gap-2.5">
+                            <div className="flex items-center gap-3 min-w-0">
+                                <img
+                                    src={serviceMeta.thumb}
+                                    alt={serviceMeta.title}
+                                    className="h-10 w-14 object-contain shrink-0 drop-shadow-sm"
+                                />
+                                <div className="min-w-0">
+                                    <p className="text-[15px] font-black text-[#101b0d] truncate">
+                                        {serviceMeta.title} • {tripDetails.price} MT
+                                    </p>
+                                    <p className="text-xs font-medium text-gray-500 truncate mt-0.5">
+                                        Dinheiro • {tripDetails.distance} • {tripDetails.duration}
+                                    </p>
+                                </div>
+                            </div>
+
+                            {onChangeService && (
+                                <button
+                                    type="button"
+                                    disabled={busyAction}
+                                    onClick={() => void handleChangeServiceClick()}
+                                    className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-gray-200 text-[11px] font-bold text-[#101b0d] hover:border-[#10d772] active:scale-95 transition-all disabled:opacity-50"
+                                >
+                                    <RefreshCw size={11} className={isChangingService ? 'animate-spin' : ''} />
+                                    {isChangingService ? 'A abrir...' : 'Alterar'}
+                                </button>
+                            )}
+                        </div>
+
+                        <div className="border-t border-gray-200/70 pt-2.5 space-y-2.5">
+                            <div className="flex items-start gap-2.5">
+                                <div className="w-5 h-5 rounded-full border-2 border-[#101b0d] flex items-center justify-center shrink-0 mt-0.5 bg-white">
+                                    <div className="w-1.5 h-1.5 rounded-full bg-[#10d772]" />
+                                </div>
+                                <div className="min-w-0">
+                                    <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                                        Origem
+                                    </p>
+                                    <p className="text-xs sm:text-[13px] font-bold text-[#101b0d] line-clamp-1">
+                                        {shortOrigin}
+                                    </p>
+                                </div>
+                            </div>
+
+                            <div className="flex items-start gap-2.5">
+                                <div className="w-5 h-5 flex items-center justify-center shrink-0 mt-0.5 text-[#101b0d]">
+                                    <MapPin size={16} />
+                                </div>
+                                <div className="min-w-0">
+                                    <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                                        Destino
+                                    </p>
+                                    <p className="text-xs sm:text-[13px] font-bold text-[#101b0d] line-clamp-1">
+                                        {shortDestination}
+                                    </p>
+                                </div>
+                            </div>
+                        </div>
+
+                        {noDriversExhausted && onRetryDispatch && (
+                            <div className="pt-1">
+                                <button
+                                    type="button"
+                                    onClick={onRetryDispatch}
+                                    className="w-full h-10 rounded-xl bg-[#101b0d] hover:bg-black text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all"
+                                >
+                                    <RotateCcw size={13} />
+                                    Procurar novamente
+                                </button>
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Cancel reasons picker (auto-expanded when opened) */}
+                    {showCancelOptions && (
+                        <div ref={cancelSectionRef} className="bg-red-50/70 border border-red-100 rounded-2xl p-3 space-y-2">
+                            <div className="flex items-center justify-between">
+                                <p className="text-xs font-bold text-red-700">Motivo do cancelamento:</p>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setShowCancelOptions(false);
+                                        onRequestSheetExpand?.(false);
+                                    }}
+                                    aria-label="Fechar motivos de cancelamento"
+                                    className="text-gray-400 hover:text-gray-700"
+                                >
+                                    <X size={16} />
+                                </button>
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                                {CANCEL_REASONS.map((item) => (
+                                    <button
+                                        key={item.id}
+                                        type="button"
+                                        disabled={busyAction}
+                                        onClick={() => void handleCancel(item.id)}
+                                        className="px-3 py-1.5 rounded-xl bg-white border border-red-200 text-xs font-bold text-red-600 hover:bg-red-500 hover:text-white transition-colors disabled:opacity-50"
+                                    >
+                                        {item.label}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+
+                    {cancelError && <p role="alert" className="text-xs font-semibold text-red-600">{cancelError}</p>}
+                    {shareFeedback && <p role="status" className="text-xs font-semibold text-gray-600">{shareFeedback}</p>}
+                </div>
+
+                {/* Pinned Figma footer actions */}
+                <div className="shrink-0 px-4 sm:px-5 pt-2.5 pb-[max(12px,env(safe-area-inset-bottom))] border-t border-gray-100 bg-white flex items-center gap-2">
+                    <button
+                        type="button"
+                        onClick={() => navigate('/passenger/report-accident', { state: { tripId: tripDetails.id } })}
+                        aria-label="Ajuda de segurança"
+                        title="Segurança"
+                        className="w-11 h-11 bg-gray-100 rounded-xl flex items-center justify-center text-[#101b0d] hover:bg-gray-200 active:scale-90 transition-all shrink-0"
+                    >
+                        <Shield size={18} />
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => void handleShareTrip()}
+                        aria-label="Partilhar viagem"
+                        title="Partilhar viagem"
+                        className="w-11 h-11 bg-gray-100 rounded-xl flex items-center justify-center text-[#101b0d] hover:bg-gray-200 active:scale-90 transition-all shrink-0"
+                    >
+                        <Share2 size={18} />
+                    </button>
+                    <button
+                        type="button"
+                        disabled={busyAction}
+                        onClick={toggleCancelOptions}
+                        className="flex-1 h-11 rounded-xl border border-gray-200 bg-white hover:bg-red-50 hover:border-red-200 hover:text-red-600 text-[#101b0d] text-sm font-extrabold flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all disabled:opacity-60"
+                    >
+                        {showCancelOptions ? 'Fechar opções' : 'Cancelar pedido'}
+                    </button>
+                </div>
+            </div>
+        );
+    }
+
+    // ---------------------------------------------------------
+    // 2. IN_PROGRESS (Compact bottom card maximizing live map)
+    // ---------------------------------------------------------
+    if (status === 'IN_PROGRESS') {
+        const etaLabel = driverEtaMinutes ? `Faltam ~${driverEtaMinutes} min` : 'A caminho do destino';
+
+        return (
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-white">
+                <div className="shrink-0 px-4 sm:px-5 pt-1 pb-2 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                        <h2 className="text-lg font-black tracking-tight text-[#101b0d] truncate">
+                            Em viagem
+                        </h2>
+                        <p className="text-xs font-semibold text-gray-500 truncate">
+                            Destino: {shortDestination}
+                        </p>
+                    </div>
+                    <span className="shrink-0 bg-[#10d772]/15 text-[#0a9e52] px-2.5 py-1 rounded-full text-xs font-extrabold">
+                        {etaLabel}
+                    </span>
+                </div>
+
+                <div className="px-4 sm:px-5 pb-[max(12px,env(safe-area-inset-bottom))] flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar space-y-2.5">
+                    <div className="rounded-2xl border border-gray-200/80 bg-[#f7f8f6]/80 px-3 py-2.5 flex items-center justify-between gap-2.5">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-10 h-10 bg-white rounded-full overflow-hidden flex items-center justify-center font-bold text-gray-500 shrink-0 ring-2 ring-[#10d772]/40">
+                                {activeDriverProfile?.avatarUrl ? (
+                                    <img src={activeDriverProfile.avatarUrl} alt={activeDriverProfile.name} className="w-full h-full object-cover" />
+                                ) : (
+                                    <User size={18} />
+                                )}
+                            </div>
+                            <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                    <h3 className="font-extrabold text-sm text-[#101b0d] truncate">
+                                        {activeDriverProfile?.name || 'Motorista eLift'}
+                                    </h3>
+                                    {activeDriverProfile?.rating != null && (
+                                        <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-gray-600 shrink-0">
+                                            <Star size={11} className="fill-amber-400 text-amber-400" />
+                                            {activeDriverProfile.rating.toFixed(1)}
+                                        </span>
+                                    )}
+                                </div>
+                                <p className="text-[11px] font-semibold text-gray-500 truncate">
+                                    {[activeDriverProfile?.model || serviceMeta.title, activeDriverProfile?.plate].filter(Boolean).join(' • ')}
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                            <div className="text-right mr-1">
+                                <p className="text-sm font-black text-[#101b0d] leading-tight">
+                                    {tripDetails.price} MT
+                                </p>
+                                <p className="text-[10px] font-semibold text-gray-400">Dinheiro</p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={onChatOpen}
+                                aria-label="Enviar mensagem ao motorista"
+                                title="Mensagem"
+                                className="w-9 h-9 rounded-full bg-white border border-gray-200 text-[#101b0d] flex items-center justify-center hover:border-[#10d772] active:scale-95 transition-all"
+                            >
+                                <MessageSquare size={15} />
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => void handleShareTrip()}
+                                aria-label="Partilhar viagem"
+                                title="Partilhar"
+                                className="w-9 h-9 rounded-full bg-white border border-gray-200 text-[#101b0d] flex items-center justify-center hover:border-[#10d772] active:scale-95 transition-all"
+                            >
+                                <Share2 size={15} />
+                            </button>
+                        </div>
+                    </div>
+
+                    {shareFeedback && <p role="status" className="text-xs font-semibold text-gray-600">{shareFeedback}</p>}
+                </div>
+            </div>
+        );
+    }
+
+    // ---------------------------------------------------------
+    // 3. ACCEPTED & ARRIVED (Compact driver card + circular actions + PIN + 3-col grid)
+    // ---------------------------------------------------------
+    const isArrived = status === 'ARRIVED';
+    const statusHeadline = isArrived
+        ? `${driverFirstName} chegou`
+        : `${driverFirstName} está a caminho`;
+    const statusSubtitle = isArrived
+        ? 'Confirme a matrícula e o código PIN ao embarcar'
+        : driverEtaMinutes
+            ? `Chega em cerca de ${driverEtaMinutes} min`
+            : 'A dirigir-se para o ponto de encontro';
 
     return (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-white">
-            {/* STICKY STATUS HEADER */}
-            <div className="shrink-0 px-4 sm:px-5 pt-2 pb-2.5 flex items-start justify-between gap-2">
+            {/* Header */}
+            <div className="shrink-0 px-4 sm:px-5 pt-1.5 pb-2 flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                    <h2 className="text-lg sm:text-xl font-extrabold tracking-tight text-[#101b0d] leading-tight truncate">
+                    <h2 className="text-lg sm:text-xl font-black tracking-tight text-[#101b0d] leading-tight truncate">
                         {statusHeadline}
                     </h2>
                     <p className="text-xs text-gray-500 font-semibold mt-0.5 truncate">
@@ -404,207 +763,176 @@ export function TripActiveView({
                     </p>
                 </div>
 
-                {driverEtaMinutes && (status === 'ACCEPTED' || status === 'IN_PROGRESS') ? (
+                {!isArrived && driverEtaMinutes ? (
                     <span className="shrink-0 bg-[#10d772]/15 text-[#0a9e52] px-2.5 py-1 rounded-full text-xs font-extrabold">
                         {driverEtaMinutes} min
                     </span>
                 ) : (
-                    <span className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wider ${
-                        status === 'REQUESTING'
-                            ? 'bg-amber-100 text-amber-800 animate-pulse'
-                            : 'bg-[#10d772]/15 text-[#0a9e52]'
-                    }`}>
-                        {status === 'REQUESTING' ? 'À procura' : status === 'ARRIVED' ? 'Chegou' : 'Activa'}
+                    <span className="shrink-0 bg-[#10d772]/15 text-[#0a9e52] px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wider">
+                        {isArrived ? 'Chegou' : 'Confirmado'}
                     </span>
                 )}
             </div>
 
-            {/* SCROLLABLE MIDDLE */}
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar px-4 sm:px-5 space-y-2.5">
-
-            {/* PICKUP / MEETING POINT STRIP */}
-            {(status === 'ACCEPTED' || status === 'ARRIVED') && (
-                <div className="bg-amber-50/90 border border-amber-200/70 rounded-2xl px-3.5 py-2.5 mb-3 flex items-center gap-2.5">
-                    <div className="w-7 h-7 rounded-full bg-amber-200/60 flex items-center justify-center shrink-0">
-                        <MapPin size={14} className="text-amber-900" />
-                    </div>
-                    <div className="min-w-0">
-                        <p className="text-xs font-extrabold text-[#101b0d] truncate">
-                            Ponto de encontro: {tripDetails.origin.split(',')[0]}
-                        </p>
-                        <p className="text-[11px] font-medium text-amber-900/75 truncate">
-                            {tripDetails.origin}
-                        </p>
-                    </div>
-                </div>
-            )}
-
-            {/* DRIVER CARD (SCREEN 3) */}
-            {(status === 'ACCEPTED' || status === 'ARRIVED' || status === 'IN_PROGRESS') && (
-                <div className="bg-white rounded-2xl border border-gray-200/80 shadow-sm p-3.5 mb-3 space-y-3">
-                    <div className="flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-12 h-12 bg-gray-100 rounded-full overflow-hidden flex items-center justify-center font-bold text-gray-500 shrink-0 ring-2 ring-[#10d772]/30">
-                                {activeDriverProfile?.avatarUrl ? (
-                                    <img src={activeDriverProfile.avatarUrl} alt={activeDriverProfile.name} className="w-full h-full object-cover" />
-                                ) : (
-                                    <User size={20} />
-                                )}
-                            </div>
-                            <div className="min-w-0">
+            {/* Scrollable Body */}
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar px-4 sm:px-5 space-y-2.5 pb-1">
+                {/* Compact Driver Card with circular Message & Call actions on the right */}
+                <div className="bg-white rounded-2xl border border-gray-200/80 shadow-sm px-3.5 py-3 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-11 h-11 bg-gray-100 rounded-full overflow-hidden flex items-center justify-center font-bold text-gray-500 shrink-0 ring-2 ring-[#10d772]/35">
+                            {activeDriverProfile?.avatarUrl ? (
+                                <img src={activeDriverProfile.avatarUrl} alt={activeDriverProfile.name} className="w-full h-full object-cover" />
+                            ) : (
+                                <User size={19} />
+                            )}
+                        </div>
+                        <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
                                 <h3 className="font-extrabold text-sm text-[#101b0d] truncate">
                                     {activeDriverProfile?.name || 'A carregar motorista...'}
                                 </h3>
-                                <div className="flex items-center gap-1.5 mt-0.5 text-xs font-bold text-gray-600">
-                                    {activeDriverProfile?.rating != null ? (
-                                        <span className="inline-flex items-center gap-0.5">
-                                            <Star size={12} className="fill-amber-400 text-amber-400" />
-                                            {activeDriverProfile.rating.toFixed(1)}
-                                        </span>
-                                    ) : (
-                                        <span className="text-[11px] text-gray-400">Motorista eLift</span>
-                                    )}
-                                </div>
+                                {activeDriverProfile?.rating != null && (
+                                    <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-gray-600 shrink-0">
+                                        <Star size={11} className="fill-amber-400 text-amber-400" />
+                                        {activeDriverProfile.rating.toFixed(1)}
+                                    </span>
+                                )}
                             </div>
-                        </div>
-
-                        <div className="flex flex-col items-end shrink-0">
-                            <img
-                                src={serviceThumb}
-                                alt="Veículo"
-                                className="h-9 w-auto object-contain mb-1"
-                            />
-                            {activeDriverProfile?.plate && (
-                                <span className="bg-gray-100 border border-gray-200 text-[#101b0d] px-2 py-0.5 rounded-md text-[11px] font-black tracking-wider uppercase">
-                                    {activeDriverProfile.plate}
-                                </span>
-                            )}
-                            {activeDriverProfile?.model && (
-                                <span className="text-[11px] font-medium text-gray-500 mt-0.5 max-w-[140px] truncate">
-                                    {activeDriverProfile.model}
-                                </span>
-                            )}
+                            <p className="text-xs font-medium text-gray-500 truncate mt-0.5">
+                                {activeDriverProfile?.model || serviceMeta.title}
+                            </p>
                         </div>
                     </div>
 
-                    {/* Side-by-Side Message & Call */}
-                    <div className="grid grid-cols-2 gap-2.5">
+                    <div className="flex items-center gap-2 shrink-0">
                         <button
                             type="button"
                             onClick={onChatOpen}
-                            className="h-10 rounded-xl bg-gray-100 hover:bg-gray-200 text-[#101b0d] text-xs font-bold flex items-center justify-center gap-2 transition-colors active:scale-95"
+                            aria-label="Mensagem ao motorista"
+                            title="Mensagem"
+                            className="w-10 h-10 rounded-full bg-[#f7f8f6] border border-gray-200/80 hover:border-[#10d772] text-[#101b0d] flex items-center justify-center active:scale-95 transition-all"
                         >
-                            <MessageSquare size={15} />
-                            Mensagem
+                            <MessageSquare size={17} />
                         </button>
                         {activeDriverProfile?.phone ? (
                             <a
                                 href={`tel:${activeDriverProfile.phone}`}
-                                className="h-10 rounded-xl bg-[#10d772]/15 hover:bg-[#10d772]/25 text-[#0a9e52] text-xs font-extrabold flex items-center justify-center gap-2 transition-colors active:scale-95"
+                                aria-label="Ligar ao motorista"
+                                title="Ligar"
+                                className="w-10 h-10 rounded-full bg-[#10d772]/15 hover:bg-[#10d772]/25 text-[#0a9e52] flex items-center justify-center active:scale-95 transition-all"
                             >
-                                <Phone size={15} />
-                                Ligar
+                                <Phone size={17} />
                             </a>
                         ) : (
                             <button
                                 type="button"
                                 disabled
-                                className="h-10 rounded-xl bg-gray-50 text-gray-400 text-xs font-bold flex items-center justify-center gap-2 cursor-not-allowed"
+                                aria-label="Contacto indisponível"
+                                className="w-10 h-10 rounded-full bg-gray-100 text-gray-400 flex items-center justify-center cursor-not-allowed"
                             >
-                                <Phone size={15} />
-                                Sem contacto
+                                <Phone size={17} />
                             </button>
                         )}
                     </div>
                 </div>
-            )}
 
-            {/* RADAR (REQUESTING) */}
-            {status === 'REQUESTING' && (
-                <div className="flex flex-col items-center justify-center py-4 bg-gray-50/80 border border-gray-100 rounded-2xl mb-3">
-                    {noDriversExhausted ? (
-                        <div className="text-center px-3 space-y-2.5">
-                            <p className="text-xs font-semibold text-gray-500">
-                                Pode tentar procurar novamente ou cancelar o pedido.
-                            </p>
-                            {onRetryDispatch && (
-                                <button
-                                    type="button"
-                                    onClick={onRetryDispatch}
-                                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#101b0d] text-white text-xs font-bold hover:bg-black active:scale-95 transition-all"
-                                >
-                                    <RotateCcw size={13} />
-                                    Procurar novamente
-                                </button>
-                            )}
-                        </div>
-                    ) : (
-                        <>
-                            <div className="relative">
-                                <div className="absolute inset-0 bg-[#10d772]/20 rounded-full animate-radar scale-[2]" />
-                                <div className="w-12 h-12 bg-[#101b0d] rounded-full flex items-center justify-center text-[#10d772] relative z-10 shadow-md">
-                                    <Car size={20} />
-                                </div>
+                {/* ARRIVED: Origin -> Destination Timeline + Security Boarding PIN */}
+                {isArrived ? (
+                    <div className="rounded-2xl bg-[#f7f8f6] border border-gray-200/75 px-3.5 py-2.5 flex items-center justify-between gap-3">
+                        <div className="min-w-0 flex-1 space-y-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                                <span className="w-2.5 h-2.5 rounded-full bg-[#10d772] ring-2 ring-[#10d772]/25 shrink-0" />
+                                <span className="text-xs font-bold text-[#101b0d] truncate">
+                                    {shortOrigin}
+                                </span>
                             </div>
-                            <p className="text-xs font-extrabold mt-3 text-gray-500 uppercase tracking-widest">
-                                {tripDetails.price} MT • Dinheiro
-                            </p>
-                        </>
-                    )}
-                </div>
-            )}
+                            <div className="flex items-center gap-2 min-w-0">
+                                <span className="w-2.5 h-2.5 rounded-full bg-[#101b0d] shrink-0" />
+                                <span className="text-xs font-semibold text-gray-600 truncate">
+                                    {shortDestination}
+                                </span>
+                            </div>
+                        </div>
 
-            {/* Destination summary bar during trip */}
-            {(status === 'ACCEPTED' || status === 'ARRIVED' || status === 'IN_PROGRESS') && (
-                <div className="flex items-center justify-between gap-2 px-1 py-1.5 text-xs text-gray-600 mb-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                        <span className="w-2.5 h-2.5 bg-[#101b0d] rounded-[2px] shrink-0" />
-                        <span className="font-bold text-[#101b0d] truncate">
-                            {tripDetails.destination.split(',')[0]}
+                        <div className="shrink-0 text-right pl-2 border-l border-gray-200">
+                            <p className="text-[9px] font-extrabold uppercase tracking-wider text-gray-400 mb-0.5">
+                                PIN Embarque
+                            </p>
+                            <span className="inline-flex items-center gap-1 bg-[#101b0d] text-[#10d772] font-mono font-black text-xs px-2.5 py-1 rounded-lg tracking-widest">
+                                {boardingPin}
+                            </span>
+                        </div>
+                    </div>
+                ) : (
+                    <div className="rounded-2xl bg-[#f7f8f6] border border-gray-200/75 px-3.5 py-2 flex items-center justify-between gap-2.5">
+                        <div className="flex items-center gap-2 min-w-0">
+                            <MapPin size={14} className="text-[#0a9e52] shrink-0" />
+                            <p className="text-xs font-bold text-[#101b0d] truncate">
+                                Recolha: {shortOrigin}
+                            </p>
+                        </div>
+                        <span className="shrink-0 text-[11px] font-extrabold text-gray-500">
+                            {tripDetails.distance}
                         </span>
                     </div>
-                    <span className="shrink-0 font-extrabold text-[#101b0d]">{tripDetails.price} MT</span>
-                </div>
-            )}
+                )}
 
-            {/* CANCEL OPTIONS PICKER */}
-            {showCancelOptions && (
-                <div ref={cancelSectionRef} className="mb-3 bg-red-50/70 border border-red-100 rounded-2xl p-3 space-y-2">
-                    <div className="flex items-center justify-between">
-                        <p className="text-xs font-bold text-red-700">Motivo do cancelamento:</p>
-                        <button
-                            type="button"
-                            onClick={() => {
-                                setShowCancelOptions(false);
-                                onRequestSheetExpand?.(false);
-                            }}
-                            aria-label="Fechar motivos de cancelamento"
-                            className="text-gray-400 hover:text-gray-700"
-                        >
-                            <X size={16} />
-                        </button>
+                {/* 3-Column Metrics Grid: Fare • Plate • Seats */}
+                <div className="grid grid-cols-3 gap-2 rounded-2xl bg-gray-50 border border-gray-100 px-3 py-2 text-center">
+                    <div className="min-w-0">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Tarifa</p>
+                        <p className="text-xs font-black text-[#101b0d] truncate mt-0.5">{tripDetails.price} MT</p>
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
-                        {CANCEL_REASONS.map((item) => (
+                    <div className="min-w-0 border-x border-gray-200/70 px-1">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Matrícula</p>
+                        <p className="text-xs font-black text-[#101b0d] uppercase tracking-wide truncate mt-0.5">
+                            {activeDriverProfile?.plate || 'A atribuir'}
+                        </p>
+                    </div>
+                    <div className="min-w-0">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Lugares</p>
+                        <p className="text-xs font-black text-[#101b0d] truncate mt-0.5">{serviceMeta.seats}</p>
+                    </div>
+                </div>
+
+                {/* Cancel options picker */}
+                {showCancelOptions && (
+                    <div ref={cancelSectionRef} className="bg-red-50/70 border border-red-100 rounded-2xl p-3 space-y-2">
+                        <div className="flex items-center justify-between">
+                            <p className="text-xs font-bold text-red-700">Motivo do cancelamento:</p>
                             <button
-                                key={item.id}
                                 type="button"
-                                disabled={isActionLoading}
-                                onClick={() => void handleCancel(item.id)}
-                                className="px-3 py-1.5 rounded-xl bg-white border border-red-200 text-xs font-bold text-red-600 hover:bg-red-500 hover:text-white transition-colors disabled:opacity-50"
+                                onClick={() => {
+                                    setShowCancelOptions(false);
+                                    onRequestSheetExpand?.(false);
+                                }}
+                                aria-label="Fechar motivos de cancelamento"
+                                className="text-gray-400 hover:text-gray-700"
                             >
-                                {item.label}
+                                <X size={16} />
                             </button>
-                        ))}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                            {CANCEL_REASONS.map((item) => (
+                                <button
+                                    key={item.id}
+                                    type="button"
+                                    disabled={isActionLoading}
+                                    onClick={() => void handleCancel(item.id)}
+                                    className="px-3 py-1.5 rounded-xl bg-white border border-red-200 text-xs font-bold text-red-600 hover:bg-red-500 hover:text-white transition-colors disabled:opacity-50"
+                                >
+                                    {item.label}
+                                </button>
+                            ))}
+                        </div>
                     </div>
-                </div>
-            )}
+                )}
 
-            {cancelError && <p role="alert" className="mb-2 text-xs font-semibold text-red-600">{cancelError}</p>}
-            {shareFeedback && <p role="status" className="mb-2 text-xs font-semibold text-gray-600">{shareFeedback}</p>}
+                {cancelError && <p role="alert" className="text-xs font-semibold text-red-600">{cancelError}</p>}
+                {shareFeedback && <p role="status" className="text-xs font-semibold text-gray-600">{shareFeedback}</p>}
             </div>
 
-            {/* PINNED FOOTER ACTIONS */}
+            {/* Pinned Footer Actions */}
             <div className="shrink-0 px-4 sm:px-5 pt-2.5 pb-[max(12px,env(safe-area-inset-bottom))] border-t border-gray-100 bg-white flex items-center gap-2">
                 <button
                     type="button"
@@ -628,7 +956,7 @@ export function TripActiveView({
                     type="button"
                     disabled={isActionLoading}
                     onClick={toggleCancelOptions}
-                    className="flex-1 h-11 bg-red-50/70 hover:bg-red-50 text-red-600 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 active:scale-95 transition-all disabled:opacity-60"
+                    className="flex-1 h-11 bg-red-50/75 hover:bg-red-100 text-red-600 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 active:scale-95 transition-all disabled:opacity-60"
                 >
                     <X size={15} />
                     {showCancelOptions ? 'Fechar opções' : 'Cancelar viagem'}

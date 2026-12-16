@@ -190,6 +190,11 @@ export default function HomePassenger() {
             : baseCurrentPickup;
     }, [baseCurrentPickup, resolvedGpsAddress]);
 
+    const userCoords = useMemo(
+        () => (latitude !== null && longitude !== null ? { lat: latitude, lng: longitude } : null),
+        [latitude, longitude]
+    );
+
     const effectivePickup = pickup ?? currentPickup;
     const currentAddress = effectivePickup?.address
         || (isGeolocationLoading ? 'Localizando...' : geolocationError ? 'Localização indisponível — edite a partida' : 'Selecione o local de partida');
@@ -742,6 +747,35 @@ export default function HomePassenger() {
         }
     };
 
+    const handleChangeServiceFromRequesting = async (): Promise<boolean> => {
+        if (!tripDetails?.id || status !== 'REQUESTING') return false;
+        const restoredOrigin =
+            typeof tripDetails.originLat === 'number' && typeof tripDetails.originLng === 'number'
+                ? { lat: tripDetails.originLat, lng: tripDetails.originLng, address: tripDetails.origin }
+                : pickup;
+        const restoredDestination =
+            typeof tripDetails.destLat === 'number' && typeof tripDetails.destLng === 'number'
+                ? { lat: tripDetails.destLat, lng: tripDetails.destLng, address: tripDetails.destination }
+                : destination;
+        const previousService = tripDetails.serviceId || selectedService;
+
+        const cancelled = await useTripStore.getState().cancelTrip(tripDetails.id, 'passenger_changed_mind');
+        if (!cancelled) {
+            return false;
+        }
+
+        if (restoredOrigin) {
+            setPickup(restoredOrigin);
+        }
+        if (restoredDestination) {
+            setDestination(restoredDestination);
+        }
+        setSelectedService(previousService);
+        setActiveInput(null);
+        setSheetSnapIndex(0);
+        return true;
+    };
+
     const handleRequestSheetExpand = useCallback((expanded: boolean) => {
         setSheetSnapIndex(expanded ? 1 : 0);
     }, []);
@@ -867,9 +901,53 @@ export default function HomePassenger() {
     const mapDriverService: 'drive' | 'bike' | 'txopela' | 'carga' =
         rawService === 'bike' || rawService === 'txopela' || rawService === 'carga' ? rawService : 'drive';
 
-    const userCoords = latitude !== null && longitude !== null ? { lat: latitude, lng: longitude } : null;
-
     const showSafetyFloatingButton = ['REQUESTING', 'ACCEPTED', 'ARRIVED', 'IN_PROGRESS'].includes(status);
+
+    const renderFloatingTripOverlay = (desktop: boolean) => {
+        if (!showSafetyFloatingButton) return null;
+        const floatingStatusLabel =
+            status === 'REQUESTING'
+                ? 'A procurar motorista'
+                : status === 'ACCEPTED'
+                    ? 'Motorista a caminho'
+                    : status === 'ARRIVED'
+                        ? 'O motorista chegou'
+                        : 'Viagem em curso';
+        const isInProgress = status === 'IN_PROGRESS';
+        const topOffsetClass = desktop ? 'top-4' : 'top-[max(12px,env(safe-area-inset-top))]';
+        const sideLeftClass = desktop ? 'left-4' : 'left-3 right-16';
+        const sideRightClass = desktop ? 'right-4' : 'right-3';
+
+        return (
+            <>
+                <div className={`absolute ${topOffsetClass} ${sideLeftClass} z-[450] flex flex-col items-start gap-1.5 pointer-events-none`}>
+                    <div className="bg-white/95 backdrop-blur-sm border border-gray-200/80 shadow-md rounded-full px-3.5 py-1.5 flex items-center gap-2 text-xs font-extrabold text-[#101b0d] max-w-full">
+                        <span className="w-2 h-2 rounded-full bg-[#10d772] animate-pulse shrink-0" />
+                        <span className="truncate">{floatingStatusLabel}</span>
+                    </div>
+                    {(status === 'ACCEPTED' || status === 'ARRIVED') && tripDetails && (
+                        <div className="bg-white/95 backdrop-blur-sm border border-gray-200/80 shadow-md rounded-full px-3 py-1 text-[11px] font-bold text-gray-700 max-w-full truncate">
+                            <span className="font-black text-[#101b0d]">{tripDetails.price} MT</span>
+                            <span> • Tarifa estimada</span>
+                        </div>
+                    )}
+                </div>
+                <button
+                    type="button"
+                    onClick={() => navigate('/passenger/report-accident', { state: { tripId: tripDetails?.id } })}
+                    aria-label={isInProgress ? 'SOS emergência da viagem' : 'Segurança da viagem'}
+                    title={isInProgress ? 'SOS Emergência' : 'Segurança'}
+                    className={`absolute ${topOffsetClass} ${sideRightClass} z-[450] w-11 h-11 rounded-full flex items-center justify-center active:scale-95 transition-all ${
+                        isInProgress
+                            ? 'bg-red-600 hover:bg-red-700 text-white shadow-lg ring-4 ring-red-500/20 text-[11px] font-black tracking-wider'
+                            : 'bg-white/95 backdrop-blur-sm border border-gray-200/80 shadow-md text-[#101b0d] hover:border-[#10d772]'
+                    }`}
+                >
+                    {isInProgress ? 'SOS' : <Shield size={19} />}
+                </button>
+            </>
+        );
+    };
 
     const renderMap = () => (
         <MapErrorBoundary>
@@ -1056,6 +1134,7 @@ export default function HomePassenger() {
                                         offeredDriverName={activeOfferedDriverName}
                                         noDriversExhausted={noDriversExhausted}
                                         onRetryDispatch={() => void handleRetryDispatch()}
+                                        onChangeService={handleChangeServiceFromRequesting}
                                         onRequestSheetExpand={handleRequestSheetExpand}
                                     />
                                 </div>
@@ -1064,17 +1143,7 @@ export default function HomePassenger() {
 
                         <div className="flex-1 h-full relative z-0">
                             {renderMap()}
-                            {showSafetyFloatingButton && (
-                                <button
-                                    type="button"
-                                    onClick={() => navigate('/passenger/report-accident', { state: { tripId: tripDetails?.id } })}
-                                    aria-label="Segurança da viagem"
-                                    title="Segurança"
-                                    className="absolute top-4 right-4 z-[450] w-11 h-11 rounded-full bg-white/95 backdrop-blur-sm border border-gray-200/80 shadow-lg flex items-center justify-center text-[#101b0d] hover:border-[#10d772] active:scale-95 transition-all"
-                                >
-                                    <Shield size={19} />
-                                </button>
-                            )}
+                            {renderFloatingTripOverlay(true)}
                         </div>
 
                         {currentSheetState !== 'ACTION' && (
@@ -1130,18 +1199,8 @@ export default function HomePassenger() {
                             </div>
                         )}
 
-                        {/* SCREEN 3 TOP-RIGHT SAFETY BUTTON */}
-                        {showSafetyFloatingButton && (
-                            <button
-                                type="button"
-                                onClick={() => navigate('/passenger/report-accident', { state: { tripId: tripDetails?.id } })}
-                                aria-label="Segurança da viagem"
-                                title="Segurança"
-                                className="absolute top-[max(12px,env(safe-area-inset-top))] right-3 z-[450] w-11 h-11 rounded-full bg-white/95 backdrop-blur-sm border border-gray-200/80 shadow-md flex items-center justify-center text-[#101b0d] active:scale-95 transition-all"
-                            >
-                                <Shield size={19} />
-                            </button>
-                        )}
+                        {/* SCREEN 3 TOP STATUS + ESTIMATED FARE + SOS */}
+                        {renderFloatingTripOverlay(false)}
 
                         {/* CHAT DRAWER */}
                         <ChatDrawer
@@ -1156,11 +1215,12 @@ export default function HomePassenger() {
                                 mapPickTarget ? (configuringPlaceSlot ? [210] : [300, 390]) :
                                     currentSheetState === 'SEARCH' ? [0.92] :
                                         currentSheetState === 'SELECT' ? [0.60, 0.88] :
-                                            status === 'REQUESTING' ? [280, 460] :
-                                                status === 'ACCEPTED' || status === 'ARRIVED' ? [310, 0.76] :
-                                                    status === 'IN_PROGRESS' ? [235, 0.72] :
-                                                        status === 'COMPLETED' ? [0.80, 0.92] :
-                                                            status === 'CANCELLED' ? [290] : [0.55]
+                                            status === 'REQUESTING' ? [415, 0.78] :
+                                                status === 'ACCEPTED' ? [305, 0.74] :
+                                                    status === 'ARRIVED' ? [370, 0.80] :
+                                                        status === 'IN_PROGRESS' ? [164, 0.56] :
+                                                            status === 'COMPLETED' ? [0.80, 0.92] :
+                                                                status === 'CANCELLED' ? [290] : [0.55]
                             }
                             currentIndex={sheetSnapIndex}
                             onSnapChange={(idx) => setSheetSnapIndex(idx)}
@@ -1179,6 +1239,7 @@ export default function HomePassenger() {
                                     offeredDriverName={activeOfferedDriverName}
                                     noDriversExhausted={noDriversExhausted}
                                     onRetryDispatch={() => void handleRetryDispatch()}
+                                    onChangeService={handleChangeServiceFromRequesting}
                                     onRequestSheetExpand={handleRequestSheetExpand}
                                 />
                             )}

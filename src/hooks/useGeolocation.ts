@@ -11,6 +11,8 @@ export interface GeolocationState {
 
 const isGeolocationSupported = () => typeof navigator !== 'undefined' && 'geolocation' in navigator;
 
+const MIN_SIGNIFICANT_MOVE_DEG = 0.00011; // ~12m threshold to avoid jitter-induced re-renders
+
 export const useGeolocation = (enableTracking = false): GeolocationState => {
     const [attempt, setAttempt] = useState(0);
     const [state, setState] = useState<Omit<GeolocationState, 'retry'>>(() => {
@@ -47,12 +49,28 @@ export const useGeolocation = (enableTracking = false): GeolocationState => {
 
         const onSuccess = (position: GeolocationPosition) => {
             if (!active) return;
-            setState({
-                latitude: position.coords.latitude,
-                longitude: position.coords.longitude,
-                speed: position.coords.speed,
-                error: null,
-                loading: false,
+            const nextLat = position.coords.latitude;
+            const nextLng = position.coords.longitude;
+            const nextSpeed = position.coords.speed;
+            setState((prev) => {
+                if (
+                    !prev.loading
+                    && prev.error === null
+                    && prev.latitude !== null
+                    && prev.longitude !== null
+                    && Math.abs(prev.latitude - nextLat) < MIN_SIGNIFICANT_MOVE_DEG
+                    && Math.abs(prev.longitude - nextLng) < MIN_SIGNIFICANT_MOVE_DEG
+                    && prev.speed === nextSpeed
+                ) {
+                    return prev;
+                }
+                return {
+                    latitude: nextLat,
+                    longitude: nextLng,
+                    speed: nextSpeed,
+                    error: null,
+                    loading: false,
+                };
             });
         };
 

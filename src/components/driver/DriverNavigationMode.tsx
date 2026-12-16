@@ -18,6 +18,7 @@ import {
     Clock,
 } from 'lucide-react';
 import type { TripDetails } from '../../types/trip';
+import { EliftIntelligence } from '../../lib/elift-intelligence';
 import { UnifiedBottomSheet } from '../ui/unified-bottom-sheet';
 import type { ManeuverKind, NavigationProgress } from '../../services/navigation-routing.service';
 
@@ -92,6 +93,7 @@ export function DriverNavigationMode({
     });
     const isInProgress = status === 'IN_PROGRESS';
     const isArrived = status === 'ARRIVED';
+    const boardingPin = EliftIntelligence.deriveTripSecurityPin(trip.id, trip.securityPin);
 
     useEffect(() => {
         if (!showCancelOptions) return;
@@ -265,12 +267,27 @@ export function DriverNavigationMode({
                     </div>
                 </div>
 
-                {isArrived && (
-                    <div className="rounded-xl bg-amber-50 border border-amber-200/70 px-3 py-2 flex items-center justify-between text-xs">
-                        <span className="font-bold text-amber-900">
-                            {arrivedSeconds <= 120 ? 'Tempo de espera gratuito (até 2 min)' : 'Tempo de espera excedido (1 MT/min)'}
-                        </span>
-                        <span className="font-mono font-extrabold text-amber-800">{distanceChip}</span>
+                {status === 'ARRIVED' && (
+                    <div className="space-y-2">
+                        <div className="rounded-xl bg-[#10d772]/12 border border-[#10d772]/35 px-3 py-2 flex items-center justify-between gap-2">
+                            <div>
+                                <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#0a9e52]">
+                                    Código de embarque (Passageiro)
+                                </p>
+                                <p className="text-xs font-semibold text-[#101b0d]">
+                                    Confirme estes 4 dígitos com o passageiro
+                                </p>
+                            </div>
+                            <span className="shrink-0 bg-[#101b0d] text-[#10d772] font-mono font-black text-sm px-2.5 py-1 rounded-lg tracking-widest">
+                                PIN {boardingPin}
+                            </span>
+                        </div>
+                        <div className="rounded-xl bg-amber-50 border border-amber-200/70 px-3 py-2 flex items-center justify-between text-xs">
+                            <span className="font-bold text-amber-900">
+                                {arrivedSeconds <= 120 ? 'Tempo de espera gratuito (até 2 min)' : 'Tempo de espera excedido (1 MT/min)'}
+                            </span>
+                            <span className="font-mono font-extrabold text-amber-800">{distanceChip}</span>
+                        </div>
                     </div>
                 )}
 

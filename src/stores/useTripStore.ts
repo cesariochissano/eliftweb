@@ -882,7 +882,7 @@ export const useTripStore = create<TripState>()(
                     waitingTimeMin: typeof trip.waiting_time_minutes === 'number' ? trip.waiting_time_minutes : undefined,
                     waitingTimeCost: typeof trip.waiting_time_cost === 'number' ? trip.waiting_time_cost : undefined,
                     stops: Array.isArray(trip.stops) ? trip.stops : undefined,
-                    securityPin: undefined,
+                    securityPin: EliftIntelligence.deriveTripSecurityPin(String(trip.id ?? ''), trip.security_pin),
                     isCriticalZone: typeof trip.is_critical_zone === 'boolean' ? trip.is_critical_zone : undefined,
                     basePrice: typeof trip.base_price === 'number' ? trip.base_price : undefined,
                     routeAdjustmentCost: typeof trip.route_adjustment_cost === 'number' ? trip.route_adjustment_cost : undefined

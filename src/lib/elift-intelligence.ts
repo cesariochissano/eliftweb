@@ -484,6 +484,23 @@ export class EliftIntelligence {
         return Math.floor(1000 + Math.random() * 9000).toString();
     }
 
+    static deriveTripSecurityPin(tripId?: string | null, persistedPin?: unknown): string {
+        if (typeof persistedPin === 'string' && /^\d{4}$/.test(persistedPin.trim())) {
+            return persistedPin.trim();
+        }
+        const raw = typeof tripId === 'string' ? tripId.trim() : '';
+        if (!raw) {
+            return EliftIntelligence.generateSecurityPin();
+        }
+        let hash = 2166136261;
+        for (let i = 0; i < raw.length; i++) {
+            hash ^= raw.charCodeAt(i);
+            hash = Math.imul(hash, 16777619);
+        }
+        const pin = 1000 + ((hash >>> 0) % 9000);
+        return String(pin);
+    }
+
     static shouldEnforcePin(isCriticalZone: boolean, isNight: boolean): boolean {
         return isCriticalZone || isNight;
     }

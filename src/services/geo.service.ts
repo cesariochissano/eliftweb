@@ -355,6 +355,23 @@ export function dedupeLocationResults(candidates: LocationResult[]): LocationRes
     return deduped;
 }
 
+export function resolveCandidateDistanceKm(
+    item: LocationResult,
+    biasCoords: { lat: number; lng: number } = DEFAULT_MAPUTO_CENTER
+): number | undefined {
+    if (typeof item.distanceKm === 'number' && Number.isFinite(item.distanceKm)) {
+        return item.distanceKm;
+    }
+    if (
+        item.lat !== null
+        && item.lng !== null
+        && GeoService.isValidCoordinates(item.lat, item.lng)
+    ) {
+        return GeoService.calculateHaversineKm(biasCoords.lat, biasCoords.lng, item.lat, item.lng);
+    }
+    return undefined;
+}
+
 export function rankLocationResults(
     results: LocationResult[],
     query: string,
@@ -363,7 +380,7 @@ export function rankLocationResults(
     const normalizedQuery = normalizeSearchText(query);
     const tokens = normalizedQuery.split(/\s+/).filter(Boolean);
 
-    const scoreCandidate = (item: LocationResult): number => {
+    const scoreCandidate = (item: LocationResult, distanceKm?: number): number => {
         const title = normalizeSearchText(item.title || item.address);
         const full = normalizeSearchText(`${item.title || ''} ${item.subtitle || ''} ${item.address}`);
 
@@ -377,16 +394,6 @@ export function rankLocationResults(
 
         const kindScore = getKindScore(item.placeKind, item.category);
         const sourceScore = getSourceBaseScore(item);
-
-        let distanceKm = item.distanceKm;
-        if (
-            distanceKm === undefined
-            && item.lat !== null
-            && item.lng !== null
-            && GeoService.isValidCoordinates(item.lat, item.lng)
-        ) {
-            distanceKm = GeoService.calculateHaversineKm(biasCoords.lat, biasCoords.lng, item.lat, item.lng);
-        }
         const proximityScore =
             typeof distanceKm === 'number' && Number.isFinite(distanceKm)
                 ? Math.max(0, 24 - distanceKm * 0.45)
@@ -395,7 +402,19 @@ export function rankLocationResults(
         return textScore + kindScore + sourceScore + proximityScore;
     };
 
-    return [...results].sort((a, b) => scoreCandidate(b) - scoreCandidate(a));
+    return results
+        .map((item) => {
+            const distanceKm = resolveCandidateDistanceKm(item, biasCoords);
+            const enriched = distanceKm !== undefined && item.distanceKm === undefined
+                ? { ...item, distanceKm }
+                : item;
+            return {
+                item: enriched,
+                score: scoreCandidate(enriched, distanceKm),
+            };
+        })
+        .sort((a, b) => b.score - a.score)
+        .map((entry) => entry.item);
 }
 
 export const GeoService = {

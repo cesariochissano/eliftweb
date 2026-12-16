@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
@@ -91,6 +91,23 @@ const getAddressSafe = (location: { address?: string } | string | null | undefin
     return location.address || '';
 };
 
+const formatSuggestionTitle = (rawTitle: string): string => {
+    const trimmed = rawTitle.trim();
+    if (!trimmed) return rawTitle;
+    return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+};
+
+const formatSuggestionDistance = (distanceKm?: number): string | null => {
+    if (typeof distanceKm !== 'number' || !Number.isFinite(distanceKm) || distanceKm < 0) {
+        return null;
+    }
+    if (distanceKm < 1) {
+        const meters = Math.max(50, Math.round((distanceKm * 1000) / 10) * 10);
+        return `${meters} m`;
+    }
+    return `${distanceKm.toFixed(1)} km`;
+};
+
 export function TripRequestForm({
     currentAddress,
     setDestination,
@@ -144,15 +161,19 @@ export function TripRequestForm({
     const [isConfirmingMapPick, setIsConfirmingMapPick] = useState(false);
     const [showFareDetails, setShowFareDetails] = useState(false);
     const mapboxSessionRef = useRef<string>(createMapboxSessionToken());
-    const [orderSummary, setOrderSummary] = useState<{
-        price: number;
-        originalPrice: number;
-        distance: number;
-        duration: number;
-        serviceId: string;
-        routeSource: 'osrm' | 'fallback';
+    const userCoordsRef = useRef<{ lat: number; lng: number } | null>(userCoords);
+    userCoordsRef.current = userCoords;
+    const [routeQuote, setRouteQuote] = useState<{
+        originLat: number;
+        originLng: number;
+        destLat: number;
+        destLng: number;
+        distanceKm: number;
+        durationMin: number;
+        source: 'osrm' | 'fallback';
     } | null>(null);
-    const [prices, setPrices] = useState<Record<string, { final: number; original: number }>>({});
+    const routeQuoteRef = useRef(routeQuote);
+    routeQuoteRef.current = routeQuote;
 
     useEffect(() => {
         if (!mapPickTarget) {
@@ -205,7 +226,7 @@ export function TripRequestForm({
             setIsSearchingPlaces(true);
             setSearchError(null);
             try {
-                const results = await GeoService.searchPlaces(trimmed, controller.signal, userCoords, {
+                const results = await GeoService.searchPlaces(trimmed, controller.signal, userCoordsRef.current, {
                     sessionToken: mapboxSessionRef.current,
                 });
                 if (!controller.signal.aborted) {
@@ -213,7 +234,6 @@ export function TripRequestForm({
                 }
             } catch (err: unknown) {
                 if (!(err instanceof Error && err.name === 'AbortError') && !controller.signal.aborted) {
-                    setSuggestions([]);
                     setSearchError('Não foi possível pesquisar endereços. Verifique a ligação e tente novamente.');
                 }
             } finally {
@@ -227,7 +247,7 @@ export function TripRequestForm({
             window.clearTimeout(debounceId);
             controller.abort();
         };
-    }, [searchQuery, activeInput, mapPickTarget, userCoords, searchRetryTick]);
+    }, [searchQuery, activeInput, mapPickTarget, searchRetryTick]);
 
     const handleSearchQueryChange = (value: string) => {
         setSearchQuery(value);
@@ -349,50 +369,103 @@ export function TripRequestForm({
             return;
         }
 
+        const existingQuote = routeQuoteRef.current;
+        const originMovedKm = existingQuote
+            ? GeoService.calculateHaversineKm(existingQuote.originLat, existingQuote.originLng, pickupLat, pickupLng)
+            : Number.POSITIVE_INFINITY;
+        const destMovedKm = existingQuote
+            ? GeoService.calculateHaversineKm(existingQuote.destLat, existingQuote.destLng, destLat, destLng)
+            : Number.POSITIVE_INFINITY;
+
+        // Ignore micro-oscillations (< 80m) from live GPS ticks so prices never jitter/flicker
+        if (existingQuote && originMovedKm < 0.08 && destMovedKm < 0.02) {
+            return;
+        }
+
         const controller = new AbortController();
 
         const computeQuote = async () => {
-            setIsCalculating(true);
-            const estimate = await GeoService.getRouteEstimate(
-                { lat: pickupLat, lng: pickupLng },
-                { lat: destLat, lng: destLng },
-                controller.signal
-            );
-            if (controller.signal.aborted) return;
+            const shouldShowSkeleton = !existingQuote || destMovedKm >= 0.08 || originMovedKm >= 0.25;
+            if (shouldShowSkeleton) {
+                setIsCalculating(true);
+            }
+            try {
+                const estimate = await GeoService.getRouteEstimate(
+                    { lat: pickupLat, lng: pickupLng },
+                    { lat: destLat, lng: destLng },
+                    controller.signal
+                );
+                if (controller.signal.aborted) return;
 
-            const newPrices: Record<string, { final: number; original: number }> = {};
-            let currentSummary: typeof orderSummary = null;
-
-            SERVICES.forEach((service) => {
-                const original = EliftIntelligence.calculatePrice({
+                setRouteQuote({
+                    originLat: pickupLat,
+                    originLng: pickupLng,
+                    destLat,
+                    destLng,
                     distanceKm: estimate.distanceKm,
                     durationMin: estimate.durationMin,
-                    serviceType: service.id,
-                    basePrice: 0
+                    source: estimate.source,
                 });
-                const final = EliftIntelligence.applyPromoDiscount(original, activePromo);
-                newPrices[service.id] = { final, original };
-
-                if (service.id === selectedService) {
-                    currentSummary = {
-                        price: final,
-                        originalPrice: original,
-                        distance: estimate.distanceKm,
-                        duration: estimate.durationMin,
-                        serviceId: selectedService,
-                        routeSource: estimate.source
-                    };
+            } finally {
+                if (!controller.signal.aborted) {
+                    setIsCalculating(false);
                 }
-            });
-
-            setPrices(newPrices);
-            setOrderSummary(currentSummary);
-            setIsCalculating(false);
+            }
         };
 
         void computeQuote();
         return () => controller.abort();
-    }, [hasValidRouteCoords, pickupLat, pickupLng, destLat, destLng, selectedService, activePromo]);
+    }, [hasValidRouteCoords, pickupLat, pickupLng, destLat, destLng]);
+
+    const { prices, orderSummary } = useMemo(() => {
+        if (!hasValidRouteCoords || !routeQuote) {
+            return {
+                prices: {} as Record<string, { final: number; original: number }>,
+                orderSummary: null as {
+                    price: number;
+                    originalPrice: number;
+                    distance: number;
+                    duration: number;
+                    serviceId: string;
+                    routeSource: 'osrm' | 'fallback';
+                } | null,
+            };
+        }
+
+        const nextPrices: Record<string, { final: number; original: number }> = {};
+        let nextSummary: {
+            price: number;
+            originalPrice: number;
+            distance: number;
+            duration: number;
+            serviceId: string;
+            routeSource: 'osrm' | 'fallback';
+        } | null = null;
+
+        SERVICES.forEach((service) => {
+            const original = EliftIntelligence.calculatePrice({
+                distanceKm: routeQuote.distanceKm,
+                durationMin: routeQuote.durationMin,
+                serviceType: service.id,
+                basePrice: 0,
+            });
+            const final = EliftIntelligence.applyPromoDiscount(original, activePromo);
+            nextPrices[service.id] = { final, original };
+
+            if (service.id === selectedService) {
+                nextSummary = {
+                    price: final,
+                    originalPrice: original,
+                    distance: routeQuote.distanceKm,
+                    duration: routeQuote.durationMin,
+                    serviceId: selectedService,
+                    routeSource: routeQuote.source,
+                };
+            }
+        });
+
+        return { prices: nextPrices, orderSummary: nextSummary };
+    }, [hasValidRouteCoords, routeQuote, activePromo, selectedService]);
 
     const handleQuickSaveDestination = async (type: 'home' | 'work' | 'other', customName?: string) => {
         if (!destination) return;
@@ -823,7 +896,7 @@ export function TripRequestForm({
                             </div>
                         )}
 
-                        {isSearchingPlaces && (
+                        {isSearchingPlaces && suggestions.length === 0 && (
                             <div className="py-4 text-center text-xs text-gray-500 font-medium">
                                 A procurar moradas em Moçambique...
                             </div>
@@ -843,13 +916,22 @@ export function TripRequestForm({
                             </div>
                         )}
 
-                        {!isSearchingPlaces && !searchError && suggestions.length > 0 && (
+                        {!searchError && suggestions.length > 0 && (
                             <div className="mt-1">
-                                <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400 px-1 mb-1">
-                                    Sugestões em Moçambique
-                                </p>
+                                <div className="flex items-center justify-between px-1 mb-1">
+                                    <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
+                                        Sugestões em Moçambique
+                                    </p>
+                                    {isSearchingPlaces && (
+                                        <span className="text-[10px] font-semibold text-[#0a9e52]">
+                                            A actualizar...
+                                        </span>
+                                    )}
+                                </div>
                                 {suggestions.map((item, idx) => {
                                     const isPoi = item.placeKind === 'poi' || item.source === 'catalog' || item.source === 'mz-catalog';
+                                    const distanceLabel = formatSuggestionDistance(item.distanceKm);
+                                    const displayTitle = formatSuggestionTitle(item.title || item.address.split(',')[0]);
                                     return (
                                         <button
                                             type="button"
@@ -863,20 +945,27 @@ export function TripRequestForm({
                                             }`}>
                                                 {isPoi ? <Store size={16} /> : <MapPin size={17} />}
                                             </div>
-                                            <div className="flex-1 border-b border-gray-100 pb-2.5 min-w-0">
-                                                <div className="flex items-center gap-1.5 min-w-0">
-                                                    <h4 className="font-bold text-gray-900 text-sm truncate">
-                                                        {item.title || item.address.split(',')[0]}
-                                                    </h4>
-                                                    {item.source === 'catalog' && (
-                                                        <span className="shrink-0 text-[9px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#10d772]/15 text-[#0a9e52]">
-                                                            eLift
-                                                        </span>
-                                                    )}
+                                            <div className="flex-1 border-b border-gray-100 pb-2.5 min-w-0 flex items-center justify-between gap-2">
+                                                <div className="min-w-0 flex-1">
+                                                    <div className="flex items-center gap-1.5 min-w-0">
+                                                        <h4 className="font-bold text-gray-900 text-sm truncate">
+                                                            {displayTitle}
+                                                        </h4>
+                                                        {item.source === 'catalog' && (
+                                                            <span className="shrink-0 text-[9px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#10d772]/15 text-[#0a9e52]">
+                                                                eLift
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <p className="text-xs text-gray-500 line-clamp-2">
+                                                        {item.subtitle || item.address}
+                                                    </p>
                                                 </div>
-                                                <p className="text-xs text-gray-500 line-clamp-2">
-                                                    {item.subtitle || item.address}
-                                                </p>
+                                                {distanceLabel && (
+                                                    <span className="shrink-0 text-[11px] font-bold text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full">
+                                                        {distanceLabel}
+                                                    </span>
+                                                )}
                                             </div>
                                         </button>
                                     );
@@ -1013,7 +1102,7 @@ export function TripRequestForm({
                                         </div>
 
                                         <div className="text-right shrink-0">
-                                            {isCalculating ? (
+                                            {isCalculating && !priceObj ? (
                                                 <Skeleton className="h-5 w-14 rounded-md" />
                                             ) : (
                                                 <>

@@ -169,7 +169,8 @@
   border-radius: 9999px;
   background: rgba(16, 215, 114, 0.28);
   border: 1.5px solid rgba(16, 215, 114, 0.55);
-  animation: elift-halo-expand 1.9s cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
+  transform: translate(-50%, -50%) scale(0.45);
+  animation: elift-halo-expand 1.9s cubic-bezier(0.2, 0.7, 0.3, 1) infinite both;
   pointer-events: none;
 }
 

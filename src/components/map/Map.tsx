@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { LocateFixed } from 'lucide-react';
+import maplibreWorkerUrl from './maplibre-worker?worker&url';
 
 import VehicleMarker from './VehicleMarker';
 import type { VehicleServiceType } from './VehicleMarker';
@@ -268,6 +269,13 @@ export default function Map({
             };
         }
         if (isRequesting) {
+            if (isValidCoordPair(destinationLocation) && (isValidCoordPair(pickupLocation) || isValidCoordPair(userLocation))) {
+                return {
+                    start: (isValidCoordPair(pickupLocation) ? pickupLocation : userLocation) ?? null,
+                    end: destinationLocation,
+                    mode: 'trip',
+                };
+            }
             return { start: null, end: null, mode: 'offer' };
         }
         if (isAccepted && isValidCoordPair(driverLocation) && (isValidCoordPair(pickupLocation) || isValidCoordPair(userLocation))) {
@@ -372,6 +380,9 @@ export default function Map({
                     : DEFAULT_MAPUTO_CENTER;
 
             try {
+                if (typeof maplibregl.setWorkerUrl === 'function' && maplibreWorkerUrl) {
+                    maplibregl.setWorkerUrl(maplibreWorkerUrl);
+                }
                 map = new maplibregl.Map({
                     container: containerRef.current,
                     style: style as unknown as maplibregl.StyleSpecification,
@@ -739,19 +750,35 @@ export default function Map({
     ]);
 
     // 7. User Position / Radar Halo Marker (Always clear on Home + Search + Requesting)
+    const userMarkerRequestingRef = useRef<boolean | null>(null);
     useEffect(() => {
-        userMarkerRef.current?.remove();
-        userMarkerRef.current = null;
-        if (!mapInstance) return;
+        if (!mapInstance) {
+            userMarkerRef.current?.remove();
+            userMarkerRef.current = null;
+            userMarkerRequestingRef.current = null;
+            return;
+        }
 
         const targetCoord = isRequesting
             ? (isValidCoordPair(pickupLocation) ? pickupLocation : userLocation)
             : userLocation;
 
-        if (!isValidCoordPair(targetCoord)) return;
+        if (!isValidCoordPair(targetCoord)) {
+            userMarkerRef.current?.remove();
+            userMarkerRef.current = null;
+            userMarkerRequestingRef.current = null;
+            return;
+        }
 
+        if (userMarkerRef.current && userMarkerRequestingRef.current === isRequesting) {
+            userMarkerRef.current.setLngLat([targetCoord.lng, targetCoord.lat]);
+            return;
+        }
+
+        userMarkerRef.current?.remove();
         const el = buildUserPinElement({ isRequesting });
         el.style.zIndex = '4';
+        userMarkerRequestingRef.current = isRequesting;
         userMarkerRef.current = new maplibregl.Marker({
             element: el,
             anchor: 'center',
@@ -760,12 +787,15 @@ export default function Map({
         })
             .setLngLat([targetCoord.lng, targetCoord.lat])
             .addTo(mapInstance);
+    }, [mapInstance, isRequesting, pickupLocation, userLocation]);
 
+    useEffect(() => {
         return () => {
             userMarkerRef.current?.remove();
             userMarkerRef.current = null;
+            userMarkerRequestingRef.current = null;
         };
-    }, [mapInstance, isRequesting, pickupLocation, userLocation]);
+    }, [mapInstance]);
 
     // 8. Pickup Pin (non-square Halo Target)
     useEffect(() => {
@@ -795,7 +825,7 @@ export default function Map({
     useEffect(() => {
         destMarkerRef.current?.remove();
         destMarkerRef.current = null;
-        if (!mapInstance || !isValidCoordPair(destinationLocation) || isRequesting) return;
+        if (!mapInstance || !isValidCoordPair(destinationLocation)) return;
 
         const el = buildDestinationPinElement();
         el.style.zIndex = '4';
