@@ -1143,10 +1143,8 @@ export default function HomePassenger() {
                         />
                     </>
                 ) : currentSheetState === 'ACTION' ? (
-                    <div className="w-full h-full flex justify-center bg-[#f7f8f6] z-10">
-                        <div className="w-full h-full md:max-w-2xl bg-[#f7f8f6]">
-                            {renderIdleDashboard()}
-                        </div>
+                    <div className="w-full h-full flex flex-col bg-[#f7f8f6] z-10 overflow-hidden">
+                        {renderIdleDashboard()}
                     </div>
                 ) : (
                     <>
