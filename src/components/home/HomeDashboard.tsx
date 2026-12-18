@@ -316,7 +316,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             <div className="grid grid-cols-3 gap-[clamp(0.5rem,2vw,0.75rem)]">
                 {/* Card 1: Casa (Elevated dark obsidian on #000000 with safe inner breathing) */}
                 <div
-                    className={`relative rounded-[20px] px-[clamp(0.75rem,3.2vw,1rem)] py-[clamp(0.6rem,1.4dvh,0.95rem)] flex flex-col justify-between min-h-[clamp(4.5rem,9.8dvh,6.35rem)] transition-all border ${
+                    className={`relative rounded-[20px] px-[clamp(0.75rem,3.2vw,1rem)] py-[clamp(0.45rem,0.9dvh,0.85rem)] flex flex-col justify-between min-h-[clamp(3.75rem,7.6dvh,5rem)] md:min-h-[6rem] transition-all border ${
                         homePlace
                             ? 'bg-[#10d772]/15 border-[#10d772]/60'
                             : 'bg-[#151a14] border-white/15 hover:border-[#10d772]/50'
@@ -357,7 +357,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
                 {/* Card 2: Trabalho */}
                 <div
-                    className={`relative rounded-[20px] px-[clamp(0.75rem,3.2vw,1rem)] py-[clamp(0.6rem,1.4dvh,0.95rem)] flex flex-col justify-between min-h-[clamp(4.5rem,9.8dvh,6.35rem)] transition-all border ${
+                    className={`relative rounded-[20px] px-[clamp(0.75rem,3.2vw,1rem)] py-[clamp(0.45rem,0.9dvh,0.85rem)] flex flex-col justify-between min-h-[clamp(3.75rem,7.6dvh,5rem)] md:min-h-[6rem] transition-all border ${
                         workPlace
                             ? 'bg-[#10d772]/15 border-[#10d772]/60'
                             : 'bg-[#151a14] border-white/15 hover:border-[#10d772]/50'
@@ -400,7 +400,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 <button
                     type="button"
                     onClick={() => navigate('/passenger/improve-map')}
-                    className="rounded-[20px] px-[clamp(0.75rem,3.2vw,1rem)] py-[clamp(0.6rem,1.4dvh,0.95rem)] bg-[#10d772] hover:bg-[#0ec267] text-[#101b0d] flex flex-col justify-between gap-1.5 sm:gap-2 min-h-[clamp(4.5rem,9.8dvh,6.35rem)] shadow-[0_6px_20px_rgba(16,215,114,0.25)] text-left active:scale-[0.98] transition-all min-w-0"
+                    className="rounded-[20px] px-[clamp(0.75rem,3.2vw,1rem)] py-[clamp(0.45rem,0.9dvh,0.85rem)] bg-[#10d772] hover:bg-[#0ec267] text-[#101b0d] flex flex-col justify-between gap-1 sm:gap-1.5 min-h-[clamp(3.75rem,7.6dvh,5rem)] md:min-h-[6rem] shadow-[0_6px_20px_rgba(16,215,114,0.25)] text-left active:scale-[0.98] transition-all min-w-0"
                 >
                     <span className="w-8 h-8 rounded-xl bg-[#101b0d] text-[#10d772] flex items-center justify-center shrink-0">
                         <MapPinned size={15} />
@@ -436,26 +436,26 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 type="button"
                 whileTap={{ scale: 0.99 }}
                 onClick={() => onServiceSelect('carga')}
-                className="w-full h-full rounded-[24px] bg-black hover:bg-[#0c100b] border border-black shadow-[0_12px_30px_rgba(16,27,13,0.16)] px-[clamp(0.95rem,4vw,1.35rem)] py-[clamp(0.8rem,1.8dvh,1.25rem)] flex items-center justify-between gap-3 text-left overflow-hidden transition-colors"
+                className="w-full h-full rounded-[24px] bg-black hover:bg-[#0c100b] border border-black shadow-[0_12px_30px_rgba(16,27,13,0.16)] px-[clamp(0.95rem,4vw,1.35rem)] py-[clamp(0.6rem,1.15dvh,1.05rem)] flex items-center justify-between gap-3 text-left overflow-hidden transition-colors"
             >
                 <div className="flex-1 min-w-0 pr-1">
-                    <h3 className="text-[clamp(0.875rem,3.5vw,1.05rem)] font-black text-white leading-[1.2] tracking-tight">
+                    <h3 className="text-[clamp(0.875rem,3.5vw,1.02rem)] font-black text-white leading-[1.16] tracking-tight">
                         Transporte qualquer coisa para onde quiser
                     </h3>
-                    <p className="text-[clamp(0.6875rem,2.6vw,0.78rem)] font-medium text-gray-300 mt-1 sm:mt-1.5 leading-snug">
+                    <p className="text-[clamp(0.6875rem,2.5vw,0.76rem)] font-medium text-gray-300 mt-1 leading-snug">
                         Txopela, Bike ou Carga para envios e encomendas
                     </p>
-                    <span className="mt-2 sm:mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#10d772] text-[#101b0d] text-[11px] font-extrabold shadow-sm">
+                    <span className="mt-1.5 sm:mt-2.5 inline-flex items-center gap-1.5 px-3 py-1 sm:py-1.5 rounded-full bg-[#10d772] text-[#101b0d] text-[11px] font-extrabold shadow-sm">
                         <span>Enviar agora</span>
                         <ArrowRight size={12} strokeWidth={2.7} />
                     </span>
                 </div>
 
-                <div className="w-[clamp(7.25rem,31vw,11.5rem)] shrink-0 flex items-center justify-end -mr-1">
+                <div className="w-[clamp(7rem,30vw,11rem)] shrink-0 flex items-center justify-end -mr-1">
                     <img
                         src={bannerVehiclesImg}
                         alt="Frota 3D eLift Txopela, Bike e Carga"
-                        className="w-full h-auto max-h-[clamp(4.25rem,10.5dvh,6.75rem)] object-contain select-none"
+                        className="w-full h-auto max-h-[clamp(3.75rem,8.5dvh,6.15rem)] object-contain select-none"
                     />
                 </div>
             </motion.button>
@@ -709,25 +709,25 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     return (
         <div className="flex flex-col bg-[#f7f8f6] h-full w-full overflow-hidden">
             {/* Scrollable Mobile / Tablet Canvas: Black Hero Band -> Light Curved Sheet */}
-            <div className="flex-1 overflow-y-auto overscroll-contain no-scrollbar flex flex-col bg-[#f7f8f6]">
+            <div data-home-scroll className="flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar flex flex-col bg-[#f7f8f6]">
                 {/* TOP HERO: Pure Black (#000000) extending cleanly to below Os seus locais */}
-                <section className="w-full bg-black text-white pt-[max(10px,env(safe-area-inset-top))] pb-[clamp(1.65rem,3.3dvh,2.2rem)] px-4 sm:px-6 shrink-0">
-                    <div className="w-full max-w-[540px] md:max-w-2xl mx-auto flex flex-col gap-[clamp(0.5rem,1.6dvh,0.95rem)]">
+                <section className="w-full bg-black text-white pt-[max(14px,env(safe-area-inset-top))] pb-[clamp(1.6rem,2.7dvh,2.2rem)] px-4 sm:px-6 shrink-0">
+                    <div className="w-full max-w-[540px] md:max-w-2xl mx-auto flex flex-col gap-[clamp(0.32rem,1.05dvh,0.8rem)]">
                         {/* 1. Compact Dark Logo + Same-Line Greeting + Larger Fluid Avatar */}
                         <header className="flex items-center justify-between gap-3 pt-0.5">
                             <div className="min-w-0 flex-1">
                                 <Logo
                                     variant="dark"
                                     showRegisteredMark={false}
-                                    className="h-[clamp(1.15rem,3.4vw,1.6rem)]"
+                                    className="h-[clamp(1.1rem,3.2vw,1.5rem)]"
                                 />
-                                <h1 className="mt-[clamp(0.3rem,1dvh,0.75rem)] text-[clamp(1.125rem,4.7vw,1.45rem)] font-black tracking-tight text-white leading-[1.12] whitespace-nowrap truncate">
+                                <h1 className="mt-[clamp(0.2rem,0.6dvh,0.6rem)] text-[clamp(1.1rem,4.5vw,1.4rem)] font-black tracking-tight text-white leading-[1.12] whitespace-nowrap truncate">
                                     {greetingPrefix}, {firstName}
                                 </h1>
                             </div>
 
                             {renderAvatarButton(
-                                'w-[clamp(3.15rem,13vw,3.75rem)] h-[clamp(3.15rem,13vw,3.75rem)]'
+                                'w-[clamp(3rem,12.5vw,3.65rem)] h-[clamp(3rem,12.5vw,3.65rem)]'
                             )}
                         </header>
 
@@ -742,8 +742,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 </section>
 
                 {/* BOTTOM LIGHT CURVED SHEET (Inspired by ImproveMap.tsx rounded-t-[28px] -mt-5) */}
-                <main className="flex-1 bg-[#f7f8f6] rounded-t-[28px] -mt-4 sm:-mt-5 relative z-10 px-4 sm:px-6 pt-[clamp(0.9rem,2.2dvh,1.45rem)] pb-[clamp(0.7rem,1.8dvh,1.15rem)] flex flex-col">
-                    <div className="w-full max-w-[540px] md:max-w-2xl mx-auto flex-1 flex flex-col justify-between gap-[clamp(0.65rem,1.8dvh,1.15rem)]">
+                <main className="flex-1 bg-[#f7f8f6] rounded-t-[28px] -mt-4 relative z-10 px-4 sm:px-6 pt-[clamp(0.6rem,1.35dvh,1.25rem)] pb-[clamp(0.35rem,1dvh,1rem)] flex flex-col">
+                    <div className="w-full max-w-[540px] md:max-w-2xl mx-auto flex-1 flex flex-col justify-evenly gap-[clamp(0.35rem,1.1dvh,1rem)]">
                         {/* 4. Escolha como quer viajar (ServiceGrid intacto) */}
                         {renderServiceSection()}
 
