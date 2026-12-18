@@ -12,6 +12,8 @@ import {
     AlertCircle,
     FileCheck,
     X,
+    Eye,
+    EyeOff,
 } from 'lucide-react';
 import { useTripStore } from '../../stores/useTripStore';
 import { useAuthStore } from '../../stores/useAuthStore';
@@ -23,6 +25,7 @@ import { useGeolocation } from '../../hooks/useGeolocation';
 import { supabase } from '../../lib/supabase';
 import { ChatDrawer } from '../../components/ui/chat-drawer';
 import { AIAssistantDrawer } from '../../components/ui/ai-assistant-drawer';
+import { EmergencySosModal } from '../../components/safety/EmergencySosModal';
 import Map from '../../components/map/Map';
 import { MapErrorBoundary } from '../../components/map/MapErrorBoundary';
 import { DriverRequestCard } from '../../components/driver/DriverRequestCard';
@@ -123,19 +126,30 @@ export default function DriverDashboard() {
         fetchMetrics,
         fetchFleetInfo,
     } = useDriverStore();
+    const submitTripRating = useTripStore((state) => state.submitTripRating);
+    const reconcileActiveTrip = useTripStore((state) => state.reconcileActiveTrip);
 
     const [activeTab, setActiveTab] = useState<'home' | 'earnings' | 'account'>('home');
     const [isChatOpen, setIsChatOpen] = useState(false);
     const [isAiOpen, setIsAiOpen] = useState(false);
+    const [isSosOpen, setIsSosOpen] = useState(false);
+    const [showEarnings, setShowEarnings] = useState(true);
     const [voiceEnabled, setVoiceEnabled] = useState<boolean>(() => VoiceGuidanceService.isEnabled());
     const [requestError, setRequestError] = useState<string | null>(null);
     const [requestConnectionError, setRequestConnectionError] = useState<string | null>(null);
     const [tripActionError, setTripActionError] = useState<string | null>(null);
     const [isLoggingOut, setIsLoggingOut] = useState(false);
     const [openNetworkRequestsCount, setOpenNetworkRequestsCount] = useState(0);
-    const [passengerContact, setPassengerContact] = useState<{ name: string; phone: string | null }>({
+    const [passengerContact, setPassengerContact] = useState<{
+        name: string;
+        phone: string | null;
+        rating?: number | null;
+        ratingCount?: number | null;
+    }>({
         name: 'Passageiro',
         phone: null,
+        rating: null,
+        ratingCount: null,
     });
     const [navigationProgress, setNavigationProgress] = useState<NavigationProgress | null>(null);
     const [driverPose, setDriverPose] = useState<{ lat: number; lng: number; bearing: number } | null>(null);
@@ -226,7 +240,7 @@ export default function DriverDashboard() {
         };
     }, [isOnline, currentCoords, sendHeartbeat]);
 
-    // Load active passenger contact
+    // Load active passenger contact & rating
     useEffect(() => {
         let isCurrent = true;
         const passengerId = tripDetails?.passengerId;
@@ -236,21 +250,63 @@ export default function DriverDashboard() {
             };
         }
 
-        void supabase
-            .from('profiles')
-            .select('first_name, last_name, phone')
-            .eq('id', passengerId)
-            .maybeSingle()
-            .then(({ data }: { data: { first_name?: string | null; last_name?: string | null; phone?: string | null } | null }) => {
-                if (!isCurrent || !data) return;
-                const name = [data.first_name, data.last_name].filter(Boolean).join(' ').trim();
-                setPassengerContact({ name: name || 'Passageiro', phone: data.phone || null });
+        void (async () => {
+            const primary = await supabase
+                .from('profiles')
+                .select('first_name, last_name, phone, rating, rating_count')
+                .eq('id', passengerId)
+                .maybeSingle();
+
+            let row = primary.data as {
+                first_name?: string | null;
+                last_name?: string | null;
+                phone?: string | null;
+                rating?: number | null;
+                rating_count?: number | null;
+            } | null;
+
+            if (primary.error) {
+                const fallback = await supabase
+                    .from('profiles')
+                    .select('first_name, last_name, phone')
+                    .eq('id', passengerId)
+                    .maybeSingle();
+                row = fallback.data as typeof row;
+            }
+
+            if (!isCurrent || !row) return;
+            const name = [row.first_name, row.last_name].filter(Boolean).join(' ').trim();
+            setPassengerContact({
+                name: name || 'Passageiro',
+                phone: row.phone || null,
+                rating: typeof row.rating === 'number' ? row.rating : null,
+                ratingCount: typeof row.rating_count === 'number' ? row.rating_count : null,
             });
+        })();
 
         return () => {
             isCurrent = false;
         };
     }, [tripDetails?.passengerId]);
+
+    // Active-trip reconciliation fallback poll so passenger cancellations or state shifts arrive even if Realtime drops
+    useEffect(() => {
+        if (!['ACCEPTED', 'ARRIVED', 'IN_PROGRESS'].includes(status) || !tripDetails?.id) return;
+        const syncNow = () => {
+            if (navigator.onLine) {
+                void reconcileActiveTrip();
+            }
+        };
+        const intervalId = window.setInterval(syncNow, 5000);
+        const onVisible = () => {
+            if (document.visibilityState === 'visible') syncNow();
+        };
+        document.addEventListener('visibilitychange', onVisible);
+        return () => {
+            window.clearInterval(intervalId);
+            document.removeEventListener('visibilitychange', onVisible);
+        };
+    }, [status, tripDetails?.id, reconcileActiveTrip]);
 
     // Load and synchronize incoming offers while online
     useEffect(() => {
@@ -538,9 +594,11 @@ export default function DriverDashboard() {
                 case 'arrive':
                     await arriveAtPickup(tripDetails.id);
                     break;
-                case 'start':
-                    await startTrip(tripDetails.id);
+                case 'start': {
+                    const enteredPin = typeof payload === 'string' ? payload : undefined;
+                    await startTrip(tripDetails.id, enteredPin);
                     break;
+                }
                 case 'complete':
                     await completeTrip(tripDetails.id);
                     break;
@@ -554,9 +612,16 @@ export default function DriverDashboard() {
                 case 'chat':
                     setIsChatOpen(true);
                     break;
+                case 'sos':
+                    setIsSosOpen(true);
+                    break;
             }
         } catch (error) {
-            setTripActionError(formatSupabaseError(error, 'Não foi possível actualizar o estado da viagem.'));
+            const readable = formatSupabaseError(error, 'Não foi possível actualizar o estado da viagem.');
+            if (action === 'start') {
+                throw new Error(readable);
+            }
+            setTripActionError(readable);
         }
     };
 
@@ -668,6 +733,8 @@ export default function DriverDashboard() {
                     actionError={tripActionError}
                     passengerName={passengerContact.name}
                     passengerPhone={passengerContact.phone}
+                    passengerRating={passengerContact.rating}
+                    passengerRatingCount={passengerContact.ratingCount}
                     unreadMessagesCount={unreadMessagesCount}
                     navigationProgress={navigationProgress}
                     voiceEnabled={voiceEnabled}
@@ -688,10 +755,19 @@ export default function DriverDashboard() {
                     tripsToday={metrics.tripsToday}
                     isFleetDriver={Boolean(accountInfo.fleetId)}
                     onRatePassenger={async (rating) => {
-                        await logEvent(tripDetails.id, 'DRIVER_RATING', {
-                            rating,
-                            passenger_id: tripDetails.passengerId || null,
-                        });
+                        if (tripDetails.passengerId) {
+                            await submitTripRating({
+                                tripId: tripDetails.id,
+                                rateeId: tripDetails.passengerId,
+                                raterRole: 'DRIVER',
+                                stars: rating,
+                            });
+                        } else {
+                            await logEvent(tripDetails.id, 'DRIVER_RATING', {
+                                rating,
+                                passenger_id: null,
+                            });
+                        }
                     }}
                     onFinish={() => {
                         resetTrip();
@@ -786,35 +862,47 @@ export default function DriverDashboard() {
                                 <p className="text-[11px] font-extrabold uppercase tracking-wider text-gray-400">
                                     Turno Desligado
                                 </p>
-                                <h2 className="text-xl font-black text-[#101b0d] mt-0.5">
+                                <h2 className="text-2xl font-black text-[#101b0d] mt-0.5 leading-tight">
                                     Olá, {driverDisplayName.split(' ')[0]}
                                 </h2>
                                 <p className="text-xs text-gray-500 mt-0.5">
                                     Active o turno para receber viagens na sua zona.
                                 </p>
                             </div>
-                            <div className="w-11 h-11 rounded-2xl bg-[#f7f8f6] border border-gray-200/80 flex items-center justify-center shrink-0">
-                                <Power size={20} className="text-gray-500" />
+                            <div className="w-11 h-11 rounded-full bg-[#101b0d] text-[#10d772] ring-2 ring-[#10d772] flex items-center justify-center shrink-0 font-black text-base">
+                                {driverDisplayName.charAt(0).toUpperCase()}
                             </div>
                         </div>
 
-                        {/* Real Snapshot Metrics */}
-                        <div className="grid grid-cols-3 gap-2">
-                            <div className="rounded-2xl bg-[#f7f8f6] border border-gray-200/60 p-2.5">
-                                <p className="text-[10px] font-extrabold uppercase text-gray-400">Hoje</p>
-                                <p className="text-sm font-black text-[#101b0d] mt-0.5">
-                                    {metrics.earningsToday.toLocaleString('pt-MZ')} MT
-                                </p>
+                        {/* Contrast by Intent Dark Card: Ganhos de Hoje + Eye Toggle */}
+                        <div className="rounded-[24px] bg-[#101b0d] text-white p-4 shadow-md space-y-3">
+                            <div className="flex items-center justify-between">
+                                <span className="text-[11px] font-extrabold uppercase tracking-wider text-white/60">
+                                    Ganhos de Hoje
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowEarnings((v) => !v)}
+                                    aria-label={showEarnings ? 'Ocultar ganhos' : 'Mostrar ganhos'}
+                                    className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/80 transition-colors"
+                                >
+                                    {showEarnings ? <Eye size={15} /> : <EyeOff size={15} />}
+                                </button>
                             </div>
-                            <div className="rounded-2xl bg-[#f7f8f6] border border-gray-200/60 p-2.5">
-                                <p className="text-[10px] font-extrabold uppercase text-gray-400">Corridas</p>
-                                <p className="text-sm font-black text-[#101b0d] mt-0.5">{metrics.tripsToday}</p>
-                            </div>
-                            <div className="rounded-2xl bg-[#f7f8f6] border border-gray-200/60 p-2.5">
-                                <p className="text-[10px] font-extrabold uppercase text-gray-400">Carteira</p>
-                                <p className="text-sm font-black text-[#0a9e52] mt-0.5">
-                                    {walletBalance === null ? '—' : `${walletBalance.toLocaleString('pt-MZ')} MT`}
+
+                            <div className="flex items-baseline justify-between gap-2">
+                                <p className="text-2xl font-black text-[#10d772] tabular-nums-elift">
+                                    {showEarnings ? `${metrics.earningsToday.toLocaleString('pt-MZ')} MT` : '•••• MT'}
                                 </p>
+                                <div className="flex items-center gap-3 text-xs font-bold text-white/80 tabular-nums-elift">
+                                    <span>{metrics.tripsToday} {metrics.tripsToday === 1 ? 'corrida' : 'corridas'}</span>
+                                    <span className="text-white/30">•</span>
+                                    <span>
+                                        {showEarnings
+                                            ? (walletBalance === null ? 'Carteira —' : `${walletBalance.toLocaleString('pt-MZ')} MT`)
+                                            : 'Carteira •••'}
+                                    </span>
+                                </div>
                             </div>
                         </div>
 
@@ -869,7 +957,7 @@ export default function DriverDashboard() {
 
                         <Button
                             type="button"
-                            className="w-full h-13 bg-[#101b0d] hover:bg-black text-white rounded-2xl font-extrabold text-base shadow-lg"
+                            className="w-full h-[52px] bg-[#101b0d] hover:bg-black text-white rounded-full font-extrabold text-base shadow-lg"
                             onClick={() => void handleToggleOnline(true)}
                         >
                             FICAR ONLINE
@@ -1181,6 +1269,14 @@ export default function DriverDashboard() {
 
             {/* DRAWERS */}
             <ChatDrawer isOpen={isChatOpen} onClose={() => setIsChatOpen(false)} receiverName={passengerContact.name} />
+            <EmergencySosModal
+                isOpen={isSosOpen}
+                onClose={() => setIsSosOpen(false)}
+                trip={tripDetails}
+                userRole="DRIVER"
+                currentCoords={currentCoords}
+                counterpartInfo={`${passengerContact.name}${vehicleLabel ? ` · ${vehicleLabel}` : ''}`}
+            />
             <AIAssistantDrawer
                 isOpen={isAiOpen}
                 onClose={() => setIsAiOpen(false)}

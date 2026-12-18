@@ -25,28 +25,28 @@ export const PaymentMethodsList = ({
 }: PaymentMethodsListProps) => {
     return (
         <div>
-            <h2 className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-3 px-2">Métodos de Pagamento</h2>
-            <div className="bg-white rounded-2xl border border-gray-100 divide-y divide-gray-50 shadow-sm overflow-hidden">
+            <h2 className="text-xs font-extrabold text-gray-500 uppercase tracking-wider mb-3 px-1">Métodos de Pagamento</h2>
+            <div className="bg-white rounded-3xl border border-gray-200/80 divide-y divide-gray-100 shadow-sm overflow-hidden">
                 {/* Cash - Active MVP payment method */}
                 <button
                     type="button"
                     onClick={() => onSelectDefault('CASH')}
-                    className="w-full flex items-center gap-4 p-4 hover:bg-gray-50 transition-colors text-left relative"
+                    className="w-full flex items-center gap-4 p-4 hover:bg-[#f7f8f6] transition-colors text-left relative"
                 >
-                    <div className={`w-10 h-10 rounded-full flex items-center justify-center ${defaultMethod === 'CASH' ? 'bg-[#3ae012]/10 text-[#3ae012]' : 'bg-gray-50 text-gray-400'}`}>
+                    <div className={`w-10 h-10 rounded-full flex items-center justify-center ${defaultMethod === 'CASH' ? 'bg-[#10d772]/15 text-[#0a9e52]' : 'bg-[#f7f8f6] text-gray-400'}`}>
                         <Banknote size={20} />
                     </div>
                     <div className="flex-1">
                         <div className="flex items-center gap-2">
-                            <p className="font-bold text-black">Dinheiro</p>
-                            <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-green-100 text-green-700">
+                            <p className="font-bold text-[#101b0d]">Dinheiro</p>
+                            <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-[#10d772]/15 text-[#0a9e52]">
                                 Ativo
                             </span>
                         </div>
-                        <p className="text-xs text-gray-400">Pagar diretamente ao motorista</p>
+                        <p className="text-xs text-gray-500">Pagar diretamente ao motorista</p>
                     </div>
                     {defaultMethod === 'CASH' && (
-                        <div className="w-4 h-4 rounded-full border-[3px] border-[#3ae012]" />
+                        <div className="w-4 h-4 rounded-full border-[4px] border-[#10d772]" />
                     )}
                 </button>
 
@@ -93,7 +93,7 @@ export const PaymentMethodsList = ({
 
             <Button
                 variant="outline"
-                className="w-full mt-4 h-12 rounded-xl font-bold border-dashed border-2 text-gray-500 hover:text-gray-700"
+                className="w-full mt-4 h-12 rounded-full font-bold border-dashed border text-gray-500 hover:text-[#101b0d]"
                 onClick={onAddCard}
             >
                 <Plus size={18} className="mr-2" /> Cartões (Em breve)

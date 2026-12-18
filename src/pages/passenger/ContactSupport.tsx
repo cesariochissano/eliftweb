@@ -17,6 +17,8 @@ export default function ContactSupport() {
 
     const [subject, setSubject] = useState(initialSubject || '');
     const [message, setMessage] = useState('');
+    const [hasInjuries, setHasInjuries] = useState<'no' | 'yes' | null>(null);
+    const [incidentLocation, setIncidentLocation] = useState('');
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [success, setSuccess] = useState(false);
@@ -38,6 +40,20 @@ export default function ContactSupport() {
         const cleanSubject = subject.trim() || 'Suporte Geral';
         if (!cleanMessage) return;
 
+        const structuredAccidentPrefix =
+            reportType === 'accident'
+                ? [
+                      hasInjuries !== null ? `Feridos: ${hasInjuries === 'yes' ? 'Sim' : 'Não'}` : null,
+                      incidentLocation.trim() ? `Local do ocorrido: ${incidentLocation.trim()}` : null,
+                  ]
+                      .filter(Boolean)
+                      .join(' | ')
+                : '';
+
+        const finalTicketMessage = structuredAccidentPrefix
+            ? `${structuredAccidentPrefix}\n\n${cleanMessage}`
+            : cleanMessage;
+
         setLoading(true);
         setError(null);
 
@@ -48,7 +64,7 @@ export default function ContactSupport() {
             const basePayload = {
                 user_id: user.id,
                 subject: cleanSubject,
-                message: cleanMessage,
+                message: finalTicketMessage,
                 trip_id: tripId || null,
                 status: 'OPEN'
             };
@@ -80,8 +96,8 @@ export default function ContactSupport() {
     if (success) {
         return (
             <div className="min-h-dvh bg-white flex flex-col items-center justify-center p-6 pb-screen-safe text-center animate-in fade-in duration-300">
-                <div className="w-20 h-20 bg-green-100 rounded-full flex items-center justify-center mb-6">
-                    <Send size={32} className="text-[#3ae012]" />
+                <div className="w-20 h-20 bg-[#10d772]/15 rounded-full flex items-center justify-center mb-6">
+                    <Send size={32} className="text-[#0a9e52]" />
                 </div>
                 <h2 className="text-2xl font-bold mb-2">Mensagem Enviada!</h2>
                 <p className="text-gray-500 mb-8 max-w-xs mx-auto">
@@ -125,6 +141,52 @@ export default function ContactSupport() {
                     </div>
                 )}
 
+                {reportType === 'accident' && (
+                    <div className="mb-6 rounded-2xl bg-red-50/70 border border-red-200/80 p-4 space-y-3">
+                        <div>
+                            <h2 className="text-base font-extrabold text-red-900">Registo de Acidente / Incidente</h2>
+                            <p className="text-xs text-red-800/80 mt-0.5 leading-relaxed">
+                                Documente o que aconteceu nesta viagem para análise prioritária da equipa de segurança eLift. Em caso de risco imediato no local, ligue para o 112.
+                            </p>
+                        </div>
+
+                        <div>
+                            <p className="text-[11px] font-bold uppercase text-gray-700 mb-1.5">Houve feridos?</p>
+                            <div className="flex gap-2">
+                                {([
+                                    { id: 'no', label: 'Não houve feridos' },
+                                    { id: 'yes', label: 'Sim, houve feridos' },
+                                ] as const).map((opt) => (
+                                    <button
+                                        key={opt.id}
+                                        type="button"
+                                        onClick={() => setHasInjuries(opt.id)}
+                                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
+                                            hasInjuries === opt.id
+                                                ? 'bg-[#101b0d] text-white border-[#101b0d]'
+                                                : 'bg-white text-gray-700 border-gray-200'
+                                        }`}
+                                    >
+                                        {opt.label}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+
+                        <div>
+                            <label className="block text-[11px] font-bold uppercase text-gray-700 mb-1">
+                                Local / Referência aproximada
+                            </label>
+                            <Input
+                                value={incidentLocation}
+                                onChange={(e) => setIncidentLocation(e.target.value)}
+                                placeholder="Ex.: Av. Julius Nyerere, perto da rotunda..."
+                                className="bg-white"
+                            />
+                        </div>
+                    </div>
+                )}
+
                 <div className="mb-6 space-y-4">
                     <div>
                         <label className="block text-xs font-bold text-gray-900 uppercase tracking-wider mb-2">
@@ -143,7 +205,7 @@ export default function ContactSupport() {
                             Descrição
                         </label>
                         <textarea
-                            className="w-full h-40 bg-gray-50 border border-transparent focus:border-[#3ae012] focus:bg-white rounded-2xl p-4 text-sm resize-none transition-all outline-none"
+                            className="w-full h-40 bg-gray-50 border border-transparent focus:border-[#10d772] focus:bg-white rounded-2xl p-4 text-sm resize-none transition-all outline-none"
                             placeholder="Explique o que aconteceu..."
                             value={message}
                             onChange={(e) => setMessage(e.target.value)}
@@ -161,7 +223,7 @@ export default function ContactSupport() {
 
             <div className="p-5 sm:p-6 pb-screen-safe bg-white border-t border-gray-50 max-w-lg mx-auto w-full">
                 <Button
-                    className="w-full h-14 rounded-2xl bg-[#3ae012] text-white hover:bg-[#2db50e] font-bold shadow-lg shadow-green-500/20 text-lg"
+                    className="w-full h-14 rounded-2xl bg-[#101b0d] text-white hover:bg-black font-bold shadow-lg text-base"
                     disabled={!message.trim() || loading}
                     onClick={() => void handleSubmit()}
                 >

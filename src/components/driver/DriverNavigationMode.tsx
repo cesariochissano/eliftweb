@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
     MessageSquare,
     Navigation,
@@ -16,6 +17,9 @@ import {
     MapPin,
     ExternalLink,
     Clock,
+    Star,
+    Lock,
+    X,
 } from 'lucide-react';
 import type { TripDetails } from '../../types/trip';
 import { EliftIntelligence } from '../../lib/elift-intelligence';
@@ -29,11 +33,13 @@ interface DriverNavigationModeProps {
     actionError?: string | null;
     passengerName?: string;
     passengerPhone?: string | null;
+    passengerRating?: number | null;
+    passengerRatingCount?: number | null;
     unreadMessagesCount?: number;
     navigationProgress?: NavigationProgress | null;
     voiceEnabled?: boolean;
     onToggleVoice?: () => void;
-    onAction: (action: string, payload?: unknown) => void;
+    onAction: (action: string, payload?: unknown) => Promise<void> | void;
     onNavigate: () => void;
     isDesktop?: boolean;
 }
@@ -75,6 +81,8 @@ export function DriverNavigationMode({
     actionError,
     passengerName = 'Passageiro',
     passengerPhone,
+    passengerRating = null,
+    passengerRatingCount = null,
     unreadMessagesCount = 0,
     navigationProgress = null,
     voiceEnabled = true,
@@ -85,6 +93,10 @@ export function DriverNavigationMode({
 }: DriverNavigationModeProps) {
     const [snapIndex, setSnapIndex] = useState(0);
     const [showCancelOptions, setShowCancelOptions] = useState(false);
+    const [isPinModalOpen, setIsPinModalOpen] = useState(false);
+    const [pinInput, setPinInput] = useState('');
+    const [pinError, setPinError] = useState<string | null>(null);
+    const [verifyingPin, setVerifyingPin] = useState(false);
     const cancelSectionRef = useRef<HTMLDivElement | null>(null);
     const errorRef = useRef<HTMLParagraphElement | null>(null);
     const [arrivedTimer, setArrivedTimer] = useState<{ tripId: string; seconds: number }>({
@@ -93,7 +105,32 @@ export function DriverNavigationMode({
     });
     const isInProgress = status === 'IN_PROGRESS';
     const isArrived = status === 'ARRIVED';
-    const boardingPin = EliftIntelligence.deriveTripSecurityPin(trip.id, trip.securityPin);
+    const passengerRatingDisplay = EliftIntelligence.formatUserRatingDisplay(passengerRating, passengerRatingCount);
+
+    useEffect(() => {
+        if (!isArrived) {
+            setIsPinModalOpen(false);
+            setPinInput('');
+            setPinError(null);
+        }
+    }, [isArrived]);
+
+    const handleConfirmPinStart = async () => {
+        const cleanPin = pinInput.replace(/\D/g, '').slice(0, 4);
+        if (cleanPin.length !== 4) {
+            setPinError('Introduza os 4 dígitos informados pelo passageiro.');
+            return;
+        }
+        setVerifyingPin(true);
+        setPinError(null);
+        try {
+            await onAction('start', cleanPin);
+        } catch (err) {
+            setPinError(err instanceof Error ? err.message : 'Código PIN incorrecto.');
+        } finally {
+            setVerifyingPin(false);
+        }
+    };
 
     useEffect(() => {
         if (!showCancelOptions) return;
@@ -203,7 +240,11 @@ export function DriverNavigationMode({
                     <div className="min-w-0">
                         <div className="flex items-center gap-2">
                             <h3 className="font-extrabold text-base text-[#101b0d] truncate">{passengerName}</h3>
-                            <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-[#10d772]/15 text-[#0a9e52]">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#101b0d] bg-[#f7f8f6] border border-gray-200/80 px-2 py-0.5 rounded-full shrink-0">
+                                <Star size={11} className={passengerRatingDisplay.isNew ? 'text-gray-400' : 'fill-[#10d772] text-[#10d772]'} />
+                                {passengerRatingDisplay.label}
+                            </span>
+                            <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-[#10d772]/15 text-[#0a9e52] shrink-0">
                                 {status === 'ACCEPTED' ? 'A caminho' : status === 'ARRIVED' ? 'No local' : 'Em viagem'}
                             </span>
                         </div>
@@ -269,18 +310,18 @@ export function DriverNavigationMode({
 
                 {status === 'ARRIVED' && (
                     <div className="space-y-2">
-                        <div className="rounded-xl bg-[#10d772]/12 border border-[#10d772]/35 px-3 py-2 flex items-center justify-between gap-2">
-                            <div>
+                        <div className="rounded-xl bg-[#10d772]/10 border border-[#10d772]/35 px-3 py-2 flex items-center gap-2.5">
+                            <div className="w-8 h-8 rounded-lg bg-[#101b0d] text-[#10d772] flex items-center justify-center shrink-0">
+                                <Lock size={14} />
+                            </div>
+                            <div className="min-w-0">
                                 <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#0a9e52]">
-                                    Código de embarque (Passageiro)
+                                    Verificação de embarque
                                 </p>
                                 <p className="text-xs font-semibold text-[#101b0d]">
-                                    Confirme estes 4 dígitos com o passageiro
+                                    Solicite o PIN de 4 dígitos ao passageiro ao clicar em Iniciar Viagem.
                                 </p>
                             </div>
-                            <span className="shrink-0 bg-[#101b0d] text-[#10d772] font-mono font-black text-sm px-2.5 py-1 rounded-lg tracking-widest">
-                                PIN {boardingPin}
-                            </span>
                         </div>
                         <div className="rounded-xl bg-amber-50 border border-amber-200/70 px-3 py-2 flex items-center justify-between text-xs">
                             <span className="font-bold text-amber-900">
@@ -344,13 +385,14 @@ export function DriverNavigationMode({
                             <AlertTriangle size={14} />
                             Cancelar viagem
                         </button>
-                        <a
-                            href="tel:112"
-                            className="h-10 rounded-xl bg-red-50 text-red-600 font-bold text-xs flex items-center justify-center gap-1.5 border border-red-100"
+                        <button
+                            type="button"
+                            onClick={() => void onAction('sos')}
+                            className="h-10 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 font-bold text-xs flex items-center justify-center gap-1.5 border border-red-100"
                         >
                             <Shield size={14} />
                             SOS · 112
-                        </a>
+                        </button>
                     </div>
                 )}
             </div>
@@ -361,12 +403,16 @@ export function DriverNavigationMode({
                     type="button"
                     disabled={isActionLoading}
                     onClick={() => {
-                        if (status === 'ACCEPTED') onAction('arrive');
-                        else if (status === 'ARRIVED') onAction('start');
-                        else if (status === 'IN_PROGRESS') onAction('complete');
+                        if (status === 'ACCEPTED') void onAction('arrive');
+                        else if (status === 'ARRIVED') {
+                            setPinError(null);
+                            setPinInput('');
+                            setIsPinModalOpen(true);
+                        }
+                        else if (status === 'IN_PROGRESS') void onAction('complete');
                     }}
                     className={`
-                        h-13 py-3.5 w-full rounded-2xl font-extrabold text-white text-base shadow-lg
+                        h-[52px] py-3.5 w-full rounded-full font-extrabold text-white text-base shadow-lg
                         active:scale-[0.99] transition-all flex items-center justify-center gap-2
                         disabled:opacity-60 disabled:cursor-not-allowed
                         ${status === 'ACCEPTED'
@@ -388,12 +434,86 @@ export function DriverNavigationMode({
         </div>
     );
 
+    const pinModal = isPinModalOpen && (
+        <div className="fixed inset-0 z-[2100] flex items-end sm:items-center justify-center">
+            <div
+                className="absolute inset-0 bg-black/55 backdrop-blur-sm"
+                onClick={() => !verifyingPin && setIsPinModalOpen(false)}
+            />
+            <div className="relative z-10 w-full sm:max-w-sm bg-white rounded-t-[2rem] sm:rounded-3xl p-6 pb-[max(24px,env(safe-area-inset-bottom))] shadow-2xl space-y-4">
+                <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2.5">
+                        <div className="w-10 h-10 rounded-full bg-[#10d772]/15 text-[#0a9e52] flex items-center justify-center">
+                            <Lock size={18} />
+                        </div>
+                        <div>
+                            <h3 className="font-black text-base text-[#101b0d]">PIN de Embarque</h3>
+                            <p className="text-xs text-gray-500">Peça o código de 4 dígitos a {passengerName.split(' ')[0]}</p>
+                        </div>
+                    </div>
+                    <button
+                        type="button"
+                        disabled={verifyingPin}
+                        onClick={() => setIsPinModalOpen(false)}
+                        aria-label="Fechar janela de PIN"
+                        className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-gray-500"
+                    >
+                        <X size={16} />
+                    </button>
+                </div>
+
+                <div>
+                    <input
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        maxLength={4}
+                        autoFocus
+                        placeholder="0000"
+                        value={pinInput}
+                        onChange={(e) => {
+                            setPinError(null);
+                            setPinInput(e.target.value.replace(/\D/g, '').slice(0, 4));
+                        }}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter' && pinInput.length === 4) {
+                                void handleConfirmPinStart();
+                            }
+                        }}
+                        className="w-full h-14 text-center font-mono font-black text-2xl tracking-[0.5em] rounded-2xl bg-[#f7f8f6] border-2 border-gray-200 focus:border-[#10d772] focus:bg-white outline-none text-[#101b0d]"
+                    />
+                    {pinError && (
+                        <p role="alert" className="text-xs font-bold text-red-600 mt-2 text-center">
+                            {pinError}
+                        </p>
+                    )}
+                </div>
+
+                <button
+                    type="button"
+                    disabled={verifyingPin || pinInput.length !== 4}
+                    onClick={() => void handleConfirmPinStart()}
+                    className="w-full h-[52px] rounded-2xl bg-[#0a9e52] hover:bg-[#088a47] text-white font-extrabold text-sm shadow-lg disabled:opacity-50 transition-all"
+                >
+                    {verifyingPin ? 'A validar PIN...' : 'Confirmar PIN e Iniciar Viagem'}
+                </button>
+            </div>
+        </div>
+    );
+
+    const modalPortal = typeof document !== 'undefined' && pinModal
+        ? createPortal(pinModal, document.body)
+        : pinModal;
+
     if (isDesktop) {
         return (
-            <div className="flex-1 min-h-0 flex flex-col bg-white">
-                <div className="px-4 pt-2 pb-1 shrink-0">{topDirectionBanner}</div>
-                {sheetInner}
-            </div>
+            <>
+                <div className="flex-1 min-h-0 flex flex-col bg-white">
+                    <div className="px-4 pt-2 pb-1 shrink-0">{topDirectionBanner}</div>
+                    {sheetInner}
+                </div>
+                {modalPortal}
+            </>
         );
     }
 
@@ -411,6 +531,7 @@ export function DriverNavigationMode({
             >
                 {sheetInner}
             </UnifiedBottomSheet>
+            {modalPortal}
         </>
     );
 }

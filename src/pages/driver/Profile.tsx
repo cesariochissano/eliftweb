@@ -8,14 +8,14 @@ export default function DriverProfile() {
 
     return (
         <div className="min-h-dvh bg-[#f7f8f6] flex flex-col font-sans">
-            <header className="bg-white px-4 py-3.5 pt-safe border-b border-gray-200/80 flex items-center gap-3 sticky top-0 z-10">
+            <header className="bg-white px-4 pb-3.5 pt-header-safe border-b border-gray-200/80 flex items-center gap-3 sticky top-0 z-10">
                 <Button variant="ghost" size="icon" onClick={() => navigate(-1)} aria-label="Voltar">
                     <ArrowLeft size={22} />
                 </Button>
                 <h1 className="text-lg font-extrabold text-[#101b0d]">Conta do Motorista</h1>
             </header>
 
-            <main className="flex-1 p-4 pb-safe max-w-xl w-full mx-auto">
+            <main className="flex-1 p-4 pb-screen-safe max-w-xl w-full mx-auto">
                 <DriverAccountPanel />
             </main>
         </div>

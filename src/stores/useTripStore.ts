@@ -2,8 +2,9 @@ import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { supabase } from '../lib/supabase';
 import { EliftIntelligence } from '../lib/elift-intelligence';
+import type { TripDbRow, SubmitTripRatingInput } from '../services/trip.service';
 import { TripService } from '../services/trip.service';
-import { isTerminalTripStatus } from '../services/trip-realtime';
+import { isTerminalTripStatus, shouldAcceptTripSyncUpdate } from '../services/trip-realtime';
 import { parseTripDistance, parseTripDuration, parseTripMoney, validateTripRequest } from '../services/trip-request.validation';
 import { createOrRecoverActiveTrip } from '../services/trip-request.resilience';
 import { GeoService } from '../services/geo.service';
@@ -45,6 +46,7 @@ interface TripState {
     activePromo: PromoCode | null; // New
     savedPlaces: SavedPlace[]; // New (Favorites)
     isSyncing: boolean;
+    tripsConnectionIssue: boolean;
     isActionLoading: boolean;
     isSimulatingArrival: boolean;
     isWaitingActive: boolean; // Bloco 7.4
@@ -58,10 +60,11 @@ interface TripState {
     updateOfferState: (offer: { offeredDriverId: string | null; offerExpiresAt: string | null; rejectedDriverIds: string[] }) => void;
     acceptTrip: (tripId: string) => Promise<void>;
     arriveAtPickup: (tripId: string) => Promise<void>;
-    startTrip: (tripId: string) => Promise<void>;
+    startTrip: (tripId: string, pin?: string) => Promise<void>;
     completeTrip: (tripId: string) => Promise<void>;
     cancelTrip: (tripId: string, reason: string) => Promise<boolean>;
     syncOfflineQueue: () => Promise<void>; // New: Sync Action
+    reconcileActiveTrip: () => Promise<void>;
     resetTrip: () => void;
     sendMessage: (trip_id: string, content: string) => Promise<void>;
     markMessagesAsRead: (trip_id: string) => Promise<void>;
@@ -80,18 +83,25 @@ interface TripState {
     // Saved Places Actions
     fetchSavedPlaces: () => Promise<void>;
     savePlace: (place: Omit<SavedPlace, 'id'>) => Promise<void>;
+    updateSavedPlace: (id: string, place: Omit<SavedPlace, 'id'>) => Promise<void>;
     deleteSavedPlace: (id: string) => Promise<void>;
 
     // Feedback
     submitDriverRating: (tripId: string, rating: number, comment?: string) => Promise<void>;
+    submitTripRating: (input: SubmitTripRatingInput) => Promise<void>;
 
     // Realtime
     subscribeToTrips: () => void;
-    mapTripToDetails: (trip: Record<string, unknown>) => TripDetails;
+    mapTripToDetails: (trip: Record<string, unknown> | TripDbRow) => TripDetails;
 
     // Auth
     logout: () => Promise<void>;
 }
+
+let activeTripsChannel: ReturnType<typeof supabase.channel> | null = null;
+let activeMessagesChannel: ReturnType<typeof supabase.channel> | null = null;
+let subscribeGeneration = 0;
+let isOfflineSyncRunning = false;
 
 export const useTripStore = create<TripState>()(
     persist(
@@ -107,6 +117,7 @@ export const useTripStore = create<TripState>()(
             activePromo: null, // New
             savedPlaces: [],
             isSyncing: false,
+            tripsConnectionIssue: false,
             isActionLoading: false,
             isSimulatingArrival: false,
             isWaitingActive: false,
@@ -228,13 +239,74 @@ export const useTripStore = create<TripState>()(
                 }));
             },
 
+            updateSavedPlace: async (id, place) => {
+                const { data: { user } } = await supabase.auth.getUser();
+                if (!user) throw new Error('Sessão inválida. Inicie sessão novamente.');
+                const cleanName = place.name.trim();
+                const cleanAddress = place.address.trim();
+                if (!cleanName || !cleanAddress) {
+                    throw new Error('Nome e endereço são obrigatórios.');
+                }
+
+                // Enforce unique 'home' / 'work' slots when changing type
+                if (place.type === 'home' || place.type === 'work') {
+                    await supabase
+                        .from('saved_places')
+                        .delete()
+                        .eq('user_id', user.id)
+                        .eq('type', place.type)
+                        .neq('id', id);
+                }
+
+                const { data, error } = await supabase
+                    .from('saved_places')
+                    .update({
+                        name: cleanName,
+                        address: cleanAddress,
+                        lat: place.lat,
+                        lng: place.lng,
+                        type: place.type,
+                    })
+                    .eq('id', id)
+                    .eq('user_id', user.id)
+                    .select()
+                    .single();
+
+                if (error) throw error;
+
+                set((state) => ({
+                    savedPlaces: state.savedPlaces
+                        .filter((p) => {
+                            if (p.id === id) return true;
+                            if (place.type === 'home' || place.type === 'work') return p.type !== place.type;
+                            return true;
+                        })
+                        .map((p) => (p.id === id ? data : p)),
+                }));
+                void get().fetchSavedPlaces();
+            },
+
             submitDriverRating: async (tripId, rating, comment) => {
-                const clampedRating = Math.max(1, Math.min(5, Math.round(rating)));
                 const trip = get().tripDetails;
-                await get().logEvent(tripId, 'PASSENGER_RATING', {
-                    rating: clampedRating,
-                    comment: comment?.trim() || null,
-                    driver_id: trip?.driverId || null
+                if (!trip?.driverId) {
+                    throw new Error('Motorista não associado à viagem.');
+                }
+                await get().submitTripRating({
+                    tripId,
+                    rateeId: trip.driverId,
+                    raterRole: 'PASSENGER',
+                    stars: rating,
+                    comment,
+                });
+            },
+
+            submitTripRating: async (input) => {
+                await TripService.submitTripRating(input);
+                await get().logEvent(input.tripId, input.raterRole === 'PASSENGER' ? 'PASSENGER_RATING' : 'DRIVER_RATING', {
+                    rating: Math.max(1, Math.min(5, Math.round(input.stars))),
+                    tags: input.tags || [],
+                    comment: input.comment?.trim() || null,
+                    ratee_id: input.rateeId,
                 });
             },
 
@@ -265,6 +337,55 @@ export const useTripStore = create<TripState>()(
                     });
                 } catch {
                     console.warn('[Audit Log] Failed to save event (table likely missing):', eventType);
+                }
+            },
+
+            reconcileActiveTrip: async () => {
+                const state = get();
+                const currentTripId = state.tripDetails?.id;
+                const { data: { user } } = await supabase.auth.getUser();
+                if (!user) return;
+
+                try {
+                    if (currentTripId && !['IDLE', 'COMPLETED', 'CANCELLED'].includes(state.status)) {
+                        const latest = await TripService.getTripById(currentTripId);
+                        if (!latest) {
+                            get().resetTrip();
+                            return;
+                        }
+                        const nextStatus = latest.status;
+                        const nextVersion = typeof latest.trip_version === 'number' ? latest.trip_version : 0;
+                        if (shouldAcceptTripSyncUpdate(state.status, state.tripVersion, nextStatus, nextVersion)) {
+                            const statusChanged = nextStatus !== state.status;
+                            const versionChanged = nextVersion > state.tripVersion;
+                            if (statusChanged || versionChanged) {
+                                set({
+                                    status: nextStatus,
+                                    tripDetails: get().mapTripToDetails(latest),
+                                    tripVersion: Math.max(state.tripVersion, nextVersion),
+                                    cancellationReason: typeof latest.cancellation_reason === 'string'
+                                        ? latest.cancellation_reason
+                                        : null,
+                                });
+                            }
+                        }
+                        return;
+                    }
+
+                    if (state.status === 'IDLE') {
+                        const role = state.userRole === 'DRIVER' ? 'DRIVER' : 'PASSENGER';
+                        const active = await TripService.getActiveTrip(user.id, role);
+                        if (active) {
+                            set({
+                                status: active.status,
+                                tripDetails: get().mapTripToDetails(active),
+                                tripVersion: active.trip_version || 0,
+                            });
+                            get().subscribeToTrips();
+                        }
+                    }
+                } catch (err) {
+                    console.warn('[Trip Reconcile] Poll check warning:', err);
                 }
             },
 
@@ -331,6 +452,7 @@ export const useTripStore = create<TripState>()(
                     const finalPrice = EliftIntelligence.applyPromoDiscount(details.price, promo);
 
                     // Prepare payload for Service
+                    const securityPin = EliftIntelligence.generateSecurityPin();
                     const tripPayload = {
                         passenger_id: user.id,
                         origin_address: details.origin,
@@ -347,6 +469,7 @@ export const useTripStore = create<TripState>()(
                         origin_lng: details.originLng,
                         dest_lat: details.destLat,
                         dest_lng: details.destLng,
+                        security_pin: securityPin,
                         trip_version: 1,
                     };
 
@@ -367,6 +490,10 @@ export const useTripStore = create<TripState>()(
                         });
                         get().subscribeToTrips();
                         if (recovered) return;
+
+                        if (promo?.id) {
+                            void TripService.recordPromoUsage(promo.id, String(data.id));
+                        }
 
                         if (
                             typeof details.originLat === 'number'
@@ -447,16 +574,23 @@ export const useTripStore = create<TripState>()(
                 }
             },
 
-            startTrip: async (tripId) => {
+            startTrip: async (tripId, pin) => {
                 if (get().isActionLoading) return;
                 set({ isActionLoading: true });
                 try {
                     const { data: { user } } = await supabase.auth.getUser();
                     if (!user) throw new Error('User not authenticated');
                     const newVersion = (get().tripVersion || 0) + 1;
-                    const updatedTrip = await TripService.startTrip(tripId, user.id, newVersion);
+                    const updatedTrip = await TripService.startTrip(tripId, user.id, newVersion, pin);
 
-                    set({ status: updatedTrip.status, tripDetails: get().mapTripToDetails(updatedTrip), tripVersion: updatedTrip.trip_version || newVersion, isWaitingActive: false, waitingStartTime: null, stopArrivalTime: null });
+                    set({
+                        status: updatedTrip.status,
+                        tripDetails: get().mapTripToDetails(updatedTrip),
+                        tripVersion: updatedTrip.trip_version || newVersion,
+                        isWaitingActive: false,
+                        waitingStartTime: null,
+                        stopArrivalTime: null
+                    });
                     get().logEvent(tripId, 'STARTED');
                 } catch (error) {
                     console.error('Start Error:', error);
@@ -534,32 +668,35 @@ export const useTripStore = create<TripState>()(
 
             syncOfflineQueue: async () => {
                 const queue = get().offlineQueue;
-                if (queue.length === 0 || !navigator.onLine) return;
+                if (isOfflineSyncRunning || queue.length === 0 || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
 
+                isOfflineSyncRunning = true;
                 set({ isSyncing: true });
                 const failedItems: typeof queue = [];
 
-                for (const item of queue) {
-                    try {
-                        console.log('[Sync] Processing:', item.action);
-                        if (item.action === 'completeTrip') {
-                            await TripService.completeTrip(item.payload.tripId, item.payload.version, item.payload.driverId);
-                            // Transaction logic logic would need to be here or Service-side
-                            // For MVP, assuming Service handles critical data or we duplicate transaction here?
-                            // Ideally Service should handle "Complete Trip + Transaction" atomically.
-                            // Leaving as is for now: The offline queue mainly ensures the STATUS update reaches server.
-                        } else if (item.action === 'cancelTrip') {
-                            await TripService.cancelTrip(item.payload.tripId, item.payload.reason || 'cancelled', item.payload.version);
+                try {
+                    for (const item of queue) {
+                        try {
+                            console.log('[Sync] Processing:', item.action);
+                            if (item.action === 'completeTrip') {
+                                await TripService.completeTrip(item.payload.tripId, item.payload.version, item.payload.driverId);
+                            } else if (item.action === 'cancelTrip') {
+                                await TripService.cancelTrip(item.payload.tripId, item.payload.reason || 'cancelled', item.payload.version);
+                            }
+                        } catch (e) {
+                            console.error('[Sync] Failed item:', item, e);
+                            failedItems.push(item);
                         }
-                    } catch (e) {
-                        console.error('[Sync] Failed item:', item, e);
-                        failedItems.push(item);
                     }
-                }
 
-                set({ offlineQueue: failedItems, isSyncing: false });
-                if (failedItems.length === 0) {
-                    console.log('[Sync] All offline items synced.');
+                    set({ offlineQueue: failedItems, isSyncing: false });
+                    if (failedItems.length === 0) {
+                        console.log('[Sync] All offline items synced.');
+                    }
+                    await get().reconcileActiveTrip();
+                } finally {
+                    isOfflineSyncRunning = false;
+                    set({ isSyncing: false });
                 }
             },
 
@@ -653,9 +790,15 @@ export const useTripStore = create<TripState>()(
                 status: 'IDLE',
                 tripDetails: null,
                 tripVersion: 0,
+                driverLocation: null,
                 cancellationReason: null,
                 messages: [],
                 activePromo: null,
+                isActionLoading: false,
+                isSyncing: false,
+                isSimulatingArrival: false,
+                isWaitingActive: false,
+                waitingStartTime: null,
                 stopArrivalTime: null
             }),
 
@@ -719,11 +862,21 @@ export const useTripStore = create<TripState>()(
             },
 
             subscribeToTrips: () => {
-                // Remove existing subscriptions if any
-                supabase.channel('trips-channel').unsubscribe();
+                const gen = ++subscribeGeneration;
+                const prevTrips = activeTripsChannel;
+                activeTripsChannel = null;
+                if (prevTrips) {
+                    void supabase.removeChannel(prevTrips);
+                }
 
-                supabase
-                    .channel('trips-channel')
+                const prevMessages = activeMessagesChannel;
+                activeMessagesChannel = null;
+                if (prevMessages) {
+                    void supabase.removeChannel(prevMessages);
+                }
+
+                const tripsChannel = supabase
+                    .channel(`trips-sync-${gen}`)
                     .on(
                         'postgres_changes',
                         { event: '*', schema: 'public', table: 'trips' },
@@ -739,22 +892,21 @@ export const useTripStore = create<TripState>()(
 
                             const newTrip = payload.new;
                             const oldTrip = payload.old;
+                            if (!newTrip && payload.eventType !== 'DELETE') return;
+
+                            const nextStatus = typeof newTrip?.status === 'string' ? (newTrip.status as TripStatus) : null;
                             const dbVersion = typeof newTrip?.trip_version === 'number' ? newTrip.trip_version : 0;
 
-                            // Deep Sync: Versioning logic
-                            if (dbVersion < state.tripVersion && payload.eventType === 'UPDATE') {
+                            if (
+                                nextStatus
+                                && payload.eventType === 'UPDATE'
+                                && !shouldAcceptTripSyncUpdate(state.status, state.tripVersion, nextStatus, dbVersion)
+                            ) {
                                 console.log('[Realtime] Ignored stale update:', dbVersion, '<', state.tripVersion);
                                 return;
                             }
 
-                            console.log(`[Realtime Trip Update] Role: ${role}, Event: ${payload.eventType}, New Status: ${newTrip?.status}`);
-
-                            if (!newTrip && payload.eventType !== 'DELETE') return;
-
-                            const nextStatus = typeof newTrip?.status === 'string' ? (newTrip.status as TripStatus) : null;
-
-                            // Ignore late terminal events when IDLE, but keep completed/cancelled passenger trips
-                            // visible briefly so TripActiveView can show the receipt, rating, or cancellation notice.
+                            // Ignore late terminal events when IDLE, but keep completed/cancelled trips visible for receipts/ratings.
                             if (newTrip && nextStatus && isTerminalTripStatus(nextStatus)) {
                                 if (state.status === 'IDLE' || !state.tripDetails) {
                                     return;
@@ -763,19 +915,22 @@ export const useTripStore = create<TripState>()(
                                     set({
                                         status: nextStatus,
                                         tripDetails: get().mapTripToDetails(newTrip),
-                                        tripVersion: dbVersion,
+                                        tripVersion: Math.max(state.tripVersion, dbVersion),
                                         cancellationReason: typeof newTrip.cancellation_reason === 'string' ? newTrip.cancellation_reason : null
                                     });
                                 }
                                 return;
                             }
 
-                            // DRIVER LOGIC: See new 'REQUESTING' trips or trips assigned to them
+                            // DRIVER LOGIC: See trips assigned to them
                             if (role === 'DRIVER' && newTrip && nextStatus) {
                                 if (newTrip.driver_id === userId) {
-                                    set({ status: nextStatus, tripDetails: get().mapTripToDetails(newTrip), tripVersion: dbVersion });
-                                }
-                                else if (oldTrip && !newTrip?.driver_id && get().tripDetails?.id === oldTrip.id && nextStatus !== 'REQUESTING') {
+                                    set({
+                                        status: nextStatus,
+                                        tripDetails: get().mapTripToDetails(newTrip),
+                                        tripVersion: Math.max(state.tripVersion, dbVersion)
+                                    });
+                                } else if (oldTrip && !newTrip?.driver_id && get().tripDetails?.id === oldTrip.id && nextStatus !== 'REQUESTING') {
                                     set({ status: 'IDLE', tripDetails: null, tripVersion: 0 });
                                 }
                             }
@@ -784,16 +939,32 @@ export const useTripStore = create<TripState>()(
                                 const currentTripId = state.tripDetails?.id;
 
                                 if (newTrip.id === currentTripId || newTrip.passenger_id === userId) {
-                                    set({ status: nextStatus, tripDetails: get().mapTripToDetails(newTrip), tripVersion: dbVersion });
+                                    set({
+                                        status: nextStatus,
+                                        tripDetails: get().mapTripToDetails(newTrip),
+                                        tripVersion: Math.max(state.tripVersion, dbVersion)
+                                    });
                                 }
                             }
                         }
                     )
-                    .subscribe();
+                    .subscribe((channelStatus: string) => {
+                        if (activeTripsChannel !== tripsChannel) return;
+                        if (channelStatus === 'SUBSCRIBED') {
+                            set({ tripsConnectionIssue: false });
+                        } else if (channelStatus === 'CHANNEL_ERROR' || channelStatus === 'TIMED_OUT' || channelStatus === 'CLOSED') {
+                            const state = get();
+                            const needsLiveSync = state.userRole === 'DRIVER' || state.status !== 'IDLE';
+                            if (needsLiveSync) {
+                                set({ tripsConnectionIssue: true });
+                            }
+                        }
+                    });
 
-                supabase.channel('messages-channel').unsubscribe();
-                supabase
-                    .channel('messages-channel')
+                activeTripsChannel = tripsChannel;
+
+                const messagesChannel = supabase
+                    .channel(`messages-sync-${gen}`)
                     .on(
                         'postgres_changes',
                         { event: '*', schema: 'public', table: 'messages' }, // Listen to all events (INSERT/UPDATE)
@@ -836,6 +1007,8 @@ export const useTripStore = create<TripState>()(
                         }
                     )
                     .subscribe();
+
+                activeMessagesChannel = messagesChannel;
 
                 // Initial fetch of messages if there is a trip
                 const currentTrip = get().tripDetails;
@@ -885,7 +1058,13 @@ export const useTripStore = create<TripState>()(
                     securityPin: EliftIntelligence.deriveTripSecurityPin(String(trip.id ?? ''), trip.security_pin),
                     isCriticalZone: typeof trip.is_critical_zone === 'boolean' ? trip.is_critical_zone : undefined,
                     basePrice: typeof trip.base_price === 'number' ? trip.base_price : undefined,
-                    routeAdjustmentCost: typeof trip.route_adjustment_cost === 'number' ? trip.route_adjustment_cost : undefined
+                    routeAdjustmentCost: typeof trip.route_adjustment_cost === 'number' ? trip.route_adjustment_cost : undefined,
+                    paymentMethod: trip.payment_method === 'WALLET' ? 'WALLET' : 'CASH',
+                    promoCodeId: typeof trip.promo_code_id === 'string' ? trip.promo_code_id : null,
+                    tipAmount: typeof trip.tip_amount === 'number' ? trip.tip_amount : undefined,
+                    completedAt: typeof trip.completed_at === 'string'
+                        ? trip.completed_at
+                        : (typeof trip.updated_at === 'string' ? trip.updated_at : null),
                 };
             },
 
@@ -924,6 +1103,7 @@ export const useTripStore = create<TripState>()(
                 userRole: state.userRole,
                 userId: state.userId,
                 tripVersion: state.tripVersion,
+                activePromo: state.activePromo,
                 offlineQueue: state.offlineQueue
             }),
         }
@@ -933,6 +1113,9 @@ export const useTripStore = create<TripState>()(
 // Global Listener for Online Status to Trigger Sync
 if (typeof window !== 'undefined') {
     window.addEventListener('online', () => {
-        useTripStore.getState().syncOfflineQueue();
+        const store = useTripStore.getState();
+        void store.syncOfflineQueue();
+        store.subscribeToTrips();
+        void store.reconcileActiveTrip();
     });
 }

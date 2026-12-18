@@ -17,6 +17,7 @@ import { useNavigate } from 'react-router-dom';
 import { useTripStore } from '../../stores/useTripStore';
 import { supabase } from '../../lib/supabase';
 import { EliftIntelligence } from '../../lib/elift-intelligence';
+import { StarRatingSelector } from '../ui/StarRatingSelector';
 
 import car3d from '../../assets/3d/car_3d.png';
 import bike3d from '../../assets/3d/bike_3d.png';
@@ -25,6 +26,7 @@ import truck3d from '../../assets/3d/truck_3d.png';
 
 interface TripActiveViewProps {
     onChatOpen: () => void;
+    onSosOpen?: () => void;
     onTripEnded: () => void;
     driverEtaMinutes?: number | null;
     offeredDriverName?: string | null;
@@ -82,6 +84,7 @@ const formatCompactAddress = (rawAddress: string): string => {
 
 export function TripActiveView({
     onChatOpen,
+    onSosOpen,
     onTripEnded,
     driverEtaMinutes = null,
     offeredDriverName = null,
@@ -96,7 +99,7 @@ export function TripActiveView({
         tripDetails,
         cancellationReason,
         cancelTrip,
-        submitDriverRating,
+        submitTripRating,
         isActionLoading,
         offlineQueue,
         resetTrip,
@@ -112,12 +115,13 @@ export function TripActiveView({
         phone: string | null;
         avatarUrl: string | null;
         rating: number | null;
+        ratingCount: number | null;
         model: string | null;
         plate: string | null;
     } | null>(null);
     const [shareFeedback, setShareFeedback] = useState<string | null>(null);
 
-    const [rating, setRating] = useState<number>(5);
+    const [rating, setRating] = useState<number>(0);
     const [selectedCompliments, setSelectedCompliments] = useState<string[]>([]);
     const [ratingComment, setRatingComment] = useState('');
     const [submittingRating, setSubmittingRating] = useState(false);
@@ -130,20 +134,38 @@ export function TripActiveView({
         let isCurrent = true;
 
         const loadDriverProfile = async () => {
-            const [{ data: profile }, { data: assignment }] = await Promise.all([
-                supabase
+            const primaryProfilePromise = supabase
+                .from('profiles')
+                .select('first_name, last_name, phone, avatar_url, rating, rating_count')
+                .eq('id', assignedDriverId)
+                .maybeSingle();
+
+            const assignmentPromise = supabase
+                .from('assignments')
+                .select('vehicles(model, plate)')
+                .eq('driver_id', assignedDriverId)
+                .eq('status', 'ACTIVE')
+                .limit(1)
+                .maybeSingle();
+
+            const [primaryRes, { data: assignment }] = await Promise.all([primaryProfilePromise, assignmentPromise]);
+            let profile = primaryRes.data as {
+                first_name?: string | null;
+                last_name?: string | null;
+                phone?: string | null;
+                avatar_url?: string | null;
+                rating?: number | null;
+                rating_count?: number | null;
+            } | null;
+
+            if (primaryRes.error) {
+                const fallbackRes = await supabase
                     .from('profiles')
                     .select('first_name, last_name, phone, avatar_url, rating')
                     .eq('id', assignedDriverId)
-                    .maybeSingle(),
-                supabase
-                    .from('assignments')
-                    .select('vehicles(model, plate)')
-                    .eq('driver_id', assignedDriverId)
-                    .eq('status', 'ACTIVE')
-                    .limit(1)
-                    .maybeSingle(),
-            ]);
+                    .maybeSingle();
+                profile = fallbackRes.data as typeof profile;
+            }
             if (!isCurrent) return;
 
             const name = [profile?.first_name, profile?.last_name].filter(Boolean).join(' ').trim();
@@ -156,6 +178,7 @@ export function TripActiveView({
                 phone: profile?.phone || null,
                 avatarUrl: profile?.avatar_url || null,
                 rating: Number.isFinite(Number(profile?.rating)) && profile?.rating != null ? Number(profile.rating) : null,
+                ratingCount: typeof profile?.rating_count === 'number' ? profile.rating_count : null,
                 model: vehicle?.model || null,
                 plate: vehicle?.plate || null,
             });
@@ -249,18 +272,30 @@ export function TripActiveView({
 
     const handleFinishWithRating = async () => {
         if (!tripDetails) return;
-        setSubmittingRating(true);
-        setRatingError(null);
-        const combinedComment = [
-            selectedCompliments.join(' • '),
-            ratingComment.trim(),
-        ].filter(Boolean).join(' — ');
-        try {
-            await submitDriverRating(tripDetails.id, rating, combinedComment);
+        if (rating < 1) {
+            setRatingError('Toque nas estrelas verdes para classificar o motorista ou opte por voltar ao início.');
+            return;
+        }
+        if (!tripDetails.driverId) {
             resetTrip();
             onTripEnded();
-        } catch {
-            setRatingError('Não foi possível guardar a avaliação agora. Pode voltar ao início.');
+            return;
+        }
+        setSubmittingRating(true);
+        setRatingError(null);
+        try {
+            await submitTripRating({
+                tripId: tripDetails.id,
+                rateeId: tripDetails.driverId,
+                raterRole: 'PASSENGER',
+                stars: rating,
+                tags: selectedCompliments,
+                comment: ratingComment.trim(),
+            });
+            resetTrip();
+            onTripEnded();
+        } catch (err) {
+            setRatingError(err instanceof Error ? err.message : 'Não foi possível guardar a avaliação agora. Pode voltar ao início.');
         } finally {
             setSubmittingRating(false);
         }
@@ -286,33 +321,33 @@ export function TripActiveView({
                 </div>
 
                 <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar px-4 sm:px-5 space-y-4 pb-2">
-                    <div className="bg-gray-50 rounded-2xl p-4 space-y-2.5 border border-gray-100">
+                    <div className="bg-[#101b0d] text-white rounded-3xl p-4 space-y-2.5 shadow-sm">
                         <div className="flex items-baseline justify-between">
-                            <span className="text-xs font-bold uppercase tracking-wider text-gray-400">Total a pagar (Dinheiro)</span>
-                            <span className="text-2xl font-black text-[#101b0d]">{totalFare.toFixed(0)} MT</span>
+                            <span className="text-xs font-bold uppercase tracking-wider text-white/65">Total a pagar (Dinheiro)</span>
+                            <span className="text-2xl font-black text-[#10d772] tabular-nums-elift">{totalFare.toFixed(0)} MT</span>
                         </div>
-                        <div className="text-xs text-gray-600 space-y-1 pt-2 border-t border-gray-200/60">
+                        <div className="text-xs text-white/80 space-y-1 pt-2 border-t border-white/10">
                             <div className="flex justify-between gap-2">
-                                <span className="text-gray-400 shrink-0">Partida:</span>
+                                <span className="text-white/55 shrink-0">Partida:</span>
                                 <span className="font-medium text-right truncate">{tripDetails.origin}</span>
                             </div>
                             <div className="flex justify-between gap-2">
-                                <span className="text-gray-400 shrink-0">Destino:</span>
+                                <span className="text-white/55 shrink-0">Destino:</span>
                                 <span className="font-medium text-right truncate">{tripDetails.destination}</span>
                             </div>
                             <div className="flex justify-between gap-2">
-                                <span className="text-gray-400">Trajeto:</span>
+                                <span className="text-white/55">Trajeto:</span>
                                 <span className="font-medium">{tripDetails.distance} • {tripDetails.duration}</span>
                             </div>
                             {waitingCost > 0 && (
                                 <div className="flex justify-between gap-2">
-                                    <span className="text-gray-400">Tempo de espera:</span>
+                                    <span className="text-white/55">Tempo de espera:</span>
                                     <span className="font-medium">+{waitingCost} MT</span>
                                 </div>
                             )}
                             {routeAdjustment > 0 && (
                                 <div className="flex justify-between gap-2">
-                                    <span className="text-gray-400">Paragens/Ajuste:</span>
+                                    <span className="text-white/55">Paragens/Ajuste:</span>
                                     <span className="font-medium">+{routeAdjustment} MT</span>
                                 </div>
                             )}
@@ -320,24 +355,22 @@ export function TripActiveView({
                     </div>
 
                     <div>
-                        <p className="text-xs font-bold uppercase tracking-wider text-gray-500 text-center mb-2">
+                        <p className="text-xs font-bold uppercase tracking-wider text-gray-500 text-center mb-1">
                             Como foi a viagem com {activeDriverProfile?.name || 'o motorista'}?
                         </p>
-                        <div className="flex items-center justify-center gap-2 mb-3">
-                            {[1, 2, 3, 4, 5].map((star) => (
-                                <button
-                                    key={star}
-                                    type="button"
-                                    onClick={() => setRating(star)}
-                                    aria-label={`Avaliar ${star} estrela${star > 1 ? 's' : ''}`}
-                                    className="p-1.5 transition-transform active:scale-90"
-                                >
-                                    <Star
-                                        size={28}
-                                        className={star <= rating ? 'fill-amber-400 text-amber-400' : 'text-gray-300'}
-                                    />
-                                </button>
-                            ))}
+                        <p className="text-[11px] text-gray-400 text-center mb-2">
+                            Disponível até 2 horas após a conclusão
+                        </p>
+                        <div className="mb-3">
+                            <StarRatingSelector
+                                value={rating}
+                                onChange={(nextStars) => {
+                                    setRating(nextStars);
+                                    setRatingError(null);
+                                }}
+                                size={30}
+                                disabled={submittingRating}
+                            />
                         </div>
 
                         <div className="flex flex-wrap items-center justify-center gap-1.5 mb-3">
@@ -374,11 +407,11 @@ export function TripActiveView({
                 <div className="shrink-0 px-4 sm:px-5 pt-2.5 pb-[max(12px,env(safe-area-inset-bottom))] border-t border-gray-100 bg-white flex flex-col gap-2">
                     <button
                         type="button"
-                        disabled={submittingRating}
+                        disabled={submittingRating || rating < 1}
                         onClick={() => void handleFinishWithRating()}
-                        className="h-12 w-full rounded-2xl bg-[#101b0d] text-white font-bold disabled:opacity-60"
+                        className="h-12 w-full rounded-full bg-[#101b0d] text-white font-bold disabled:opacity-50"
                     >
-                        {submittingRating ? 'A enviar avaliação...' : 'Enviar avaliação e concluir'}
+                        {submittingRating ? 'A enviar avaliação...' : rating < 1 ? 'Seleccione 1 a 5 estrelas' : 'Enviar avaliação e concluir'}
                     </button>
                     <button
                         type="button"
@@ -386,7 +419,7 @@ export function TripActiveView({
                             resetTrip();
                             onTripEnded();
                         }}
-                        className="h-10 w-full rounded-xl text-xs font-bold text-gray-500 hover:bg-gray-100"
+                        className="h-10 w-full rounded-full text-xs font-bold text-gray-500 hover:bg-gray-100"
                     >
                         Voltar ao início sem avaliar
                     </button>
@@ -624,10 +657,10 @@ export function TripActiveView({
                 <div className="shrink-0 px-4 sm:px-5 pt-2.5 pb-[max(12px,env(safe-area-inset-bottom))] border-t border-gray-100 bg-white flex items-center gap-2">
                     <button
                         type="button"
-                        onClick={() => navigate('/passenger/report-accident', { state: { tripId: tripDetails.id } })}
-                        aria-label="Ajuda de segurança"
-                        title="Segurança"
-                        className="w-11 h-11 bg-gray-100 rounded-xl flex items-center justify-center text-[#101b0d] hover:bg-gray-200 active:scale-90 transition-all shrink-0"
+                        onClick={() => onSosOpen ? onSosOpen() : navigate('/passenger/report-accident', { state: { tripId: tripDetails.id } })}
+                        aria-label="Central SOS e segurança"
+                        title="Segurança / SOS"
+                        className="w-11 h-11 bg-[#f7f8f6] border border-gray-200/80 rounded-full flex items-center justify-center text-[#101b0d] hover:bg-gray-200/70 active:scale-90 transition-all shrink-0"
                     >
                         <Shield size={18} />
                     </button>
@@ -636,7 +669,7 @@ export function TripActiveView({
                         onClick={() => void handleShareTrip()}
                         aria-label="Partilhar viagem"
                         title="Partilhar viagem"
-                        className="w-11 h-11 bg-gray-100 rounded-xl flex items-center justify-center text-[#101b0d] hover:bg-gray-200 active:scale-90 transition-all shrink-0"
+                        className="w-11 h-11 bg-[#f7f8f6] border border-gray-200/80 rounded-full flex items-center justify-center text-[#101b0d] hover:bg-gray-200/70 active:scale-90 transition-all shrink-0"
                     >
                         <Share2 size={18} />
                     </button>
@@ -644,7 +677,7 @@ export function TripActiveView({
                         type="button"
                         disabled={busyAction}
                         onClick={toggleCancelOptions}
-                        className="flex-1 h-11 rounded-xl border border-gray-200 bg-white hover:bg-red-50 hover:border-red-200 hover:text-red-600 text-[#101b0d] text-sm font-extrabold flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all disabled:opacity-60"
+                        className="flex-1 h-11 rounded-full border border-gray-200 bg-[#f7f8f6] hover:bg-gray-200/70 text-[#101b0d] text-sm font-extrabold flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all disabled:opacity-60"
                     >
                         {showCancelOptions ? 'Fechar opções' : 'Cancelar pedido'}
                     </button>
@@ -690,12 +723,18 @@ export function TripActiveView({
                                     <h3 className="font-extrabold text-sm text-[#101b0d] truncate">
                                         {activeDriverProfile?.name || 'Motorista eLift'}
                                     </h3>
-                                    {activeDriverProfile?.rating != null && (
-                                        <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-gray-600 shrink-0">
-                                            <Star size={11} className="fill-amber-400 text-amber-400" />
-                                            {activeDriverProfile.rating.toFixed(1)}
-                                        </span>
-                                    )}
+                                    {(() => {
+                                        const ratingDisp = EliftIntelligence.formatUserRatingDisplay(
+                                            activeDriverProfile?.rating,
+                                            activeDriverProfile?.ratingCount
+                                        );
+                                        return (
+                                            <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-gray-600 shrink-0">
+                                                <Star size={11} className={ratingDisp.isNew ? 'text-gray-400' : 'fill-[#10d772] text-[#10d772]'} />
+                                                {ratingDisp.label}
+                                            </span>
+                                        );
+                                    })()}
                                 </div>
                                 <p className="text-[11px] font-semibold text-gray-500 truncate">
                                     {[activeDriverProfile?.model || serviceMeta.title, activeDriverProfile?.plate].filter(Boolean).join(' • ')}
@@ -791,12 +830,18 @@ export function TripActiveView({
                                 <h3 className="font-extrabold text-sm text-[#101b0d] truncate">
                                     {activeDriverProfile?.name || 'A carregar motorista...'}
                                 </h3>
-                                {activeDriverProfile?.rating != null && (
-                                    <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-gray-600 shrink-0">
-                                        <Star size={11} className="fill-amber-400 text-amber-400" />
-                                        {activeDriverProfile.rating.toFixed(1)}
-                                    </span>
-                                )}
+                                {(() => {
+                                    const ratingDisp = EliftIntelligence.formatUserRatingDisplay(
+                                        activeDriverProfile?.rating,
+                                        activeDriverProfile?.ratingCount
+                                    );
+                                    return (
+                                        <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-gray-600 shrink-0">
+                                            <Star size={11} className={ratingDisp.isNew ? 'text-gray-400' : 'fill-[#10d772] text-[#10d772]'} />
+                                            {ratingDisp.label}
+                                        </span>
+                                    );
+                                })()}
                             </div>
                             <p className="text-xs font-medium text-gray-500 truncate mt-0.5">
                                 {activeDriverProfile?.model || serviceMeta.title}
@@ -936,10 +981,10 @@ export function TripActiveView({
             <div className="shrink-0 px-4 sm:px-5 pt-2.5 pb-[max(12px,env(safe-area-inset-bottom))] border-t border-gray-100 bg-white flex items-center gap-2">
                 <button
                     type="button"
-                    onClick={() => navigate('/passenger/report-accident', { state: { tripId: tripDetails.id } })}
-                    aria-label="Ajuda de segurança"
-                    title="Segurança"
-                    className="w-11 h-11 bg-gray-100 rounded-xl flex items-center justify-center text-[#101b0d] hover:bg-gray-200 active:scale-90 transition-all shrink-0"
+                    onClick={() => onSosOpen ? onSosOpen() : navigate('/passenger/report-accident', { state: { tripId: tripDetails.id } })}
+                    aria-label="Central SOS e segurança"
+                    title="Segurança / SOS"
+                    className="w-11 h-11 bg-[#f7f8f6] border border-gray-200/80 rounded-full flex items-center justify-center text-[#101b0d] hover:bg-gray-200/70 active:scale-90 transition-all shrink-0"
                 >
                     <Shield size={18} />
                 </button>
@@ -948,7 +993,7 @@ export function TripActiveView({
                     onClick={() => void handleShareTrip()}
                     aria-label="Partilhar viagem"
                     title="Partilhar viagem"
-                    className="w-11 h-11 bg-gray-100 rounded-xl flex items-center justify-center text-[#101b0d] hover:bg-gray-200 active:scale-90 transition-all shrink-0"
+                    className="w-11 h-11 bg-[#f7f8f6] border border-gray-200/80 rounded-full flex items-center justify-center text-[#101b0d] hover:bg-gray-200/70 active:scale-90 transition-all shrink-0"
                 >
                     <Share2 size={18} />
                 </button>
@@ -956,7 +1001,7 @@ export function TripActiveView({
                     type="button"
                     disabled={isActionLoading}
                     onClick={toggleCancelOptions}
-                    className="flex-1 h-11 bg-red-50/75 hover:bg-red-100 text-red-600 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 active:scale-95 transition-all disabled:opacity-60"
+                    className="flex-1 h-11 bg-red-50/75 border border-red-200/80 hover:bg-red-100 text-red-700 rounded-full text-xs font-extrabold flex items-center justify-center gap-1.5 active:scale-95 transition-all disabled:opacity-60"
                 >
                     <X size={15} />
                     {showCancelOptions ? 'Fechar opções' : 'Cancelar viagem'}

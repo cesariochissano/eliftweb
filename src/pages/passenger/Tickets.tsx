@@ -152,7 +152,7 @@ export default function PassengerTickets() {
 
                 {loading ? (
                     <div className="flex justify-center py-12">
-                        <div className="animate-spin w-8 h-8 border-4 border-[#3ae012] border-t-transparent rounded-full" />
+                        <div className="animate-spin w-8 h-8 border-4 border-[#10d772] border-t-transparent rounded-full" />
                     </div>
                 ) : tickets.length === 0 ? (
                     <div className="bg-white rounded-3xl border border-dashed border-gray-200 p-10 text-center text-gray-500 mt-4">
@@ -163,7 +163,7 @@ export default function PassengerTickets() {
                         </p>
                         <Button
                             onClick={() => navigate('/passenger/contact')}
-                            className="rounded-2xl bg-[#101b0d] text-white hover:bg-black"
+                            className="rounded-full bg-[#101b0d] text-white hover:bg-black"
                         >
                             Contactar Suporte
                         </Button>
@@ -175,7 +175,7 @@ export default function PassengerTickets() {
                         const replies = repliesByTicket[ticket.id] || [];
 
                         return (
-                            <div key={ticket.id} className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
+                            <div key={ticket.id} className="bg-white rounded-3xl border border-gray-200/80 shadow-sm overflow-hidden">
                                 <button
                                     type="button"
                                     onClick={() => toggleExpand(ticket.id)}
@@ -246,13 +246,13 @@ export default function PassengerTickets() {
                                                         if (e.key === 'Enter') void handleSendReply(ticket.id);
                                                     }}
                                                     placeholder="Adicionar resposta..."
-                                                    className="flex-1 bg-white border border-gray-200 rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-[#3ae012]"
+                                                    className="flex-1 bg-white border border-gray-200 rounded-full px-4 py-2.5 text-sm outline-none focus:border-[#10d772]"
                                                 />
                                                 <Button
                                                     size="icon"
                                                     disabled={!(replyDraft[ticket.id] || '').trim() || sendingId === ticket.id}
                                                     onClick={() => void handleSendReply(ticket.id)}
-                                                    className="rounded-xl w-11 h-11 bg-[#101b0d] text-white shrink-0"
+                                                    className="rounded-full w-11 h-11 bg-[#101b0d] text-white shrink-0"
                                                     aria-label="Enviar resposta"
                                                 >
                                                     <Send size={16} />

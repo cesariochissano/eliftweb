@@ -1,12 +1,13 @@
 import { useState, useEffect } from 'react';
-import { WifiOff } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { AnimatePresence } from 'framer-motion';
 import { BrowserRouter, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { supabase } from './lib/supabase';
 import { getDefaultRouteForRole, needsRoleSelection, useAuthStore, type AuthUser } from './stores/useAuthStore';
+import { useTripStore } from './stores/useTripStore';
 import ProtectedRoute from './components/auth/ProtectedRoute';
 import PwaUpdateBanner from './components/pwa/PwaUpdateBanner';
 import BrandSplashScreen from './components/ui/BrandSplashScreen';
+import { SyncStatusPill } from './components/ui/SyncStatusPill';
 
 // Pages
 import LoginPhone from './pages/auth/LoginPhone';
@@ -116,6 +117,9 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
 
 export default function App() {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
+  const isSyncing = useTripStore((state) => state.isSyncing);
+  const tripsConnectionIssue = useTripStore((state) => state.tripsConnectionIssue);
+  const offlineQueueCount = useTripStore((state) => state.offlineQueue.length);
   const [bootSplashDone, setBootSplashDone] = useState<boolean>(() => {
     try {
       return window.sessionStorage.getItem('elift_boot_splash_done') === '1';
@@ -156,18 +160,14 @@ export default function App() {
         {!bootSplashDone && <BrandSplashScreen />}
       </AnimatePresence>
 
-      <AnimatePresence>
-        {!isOnline && (
-          <motion.div
-            initial={{ opacity: 0, y: -50 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -50 }}
-            className="fixed top-0 left-0 right-0 z-[9999] bg-gray-900 text-white p-2 pt-safe text-center text-xs font-bold flex items-center justify-center gap-2 shadow-md"
-          >
-            <WifiOff size={14} /> Você está offline.
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <div className="fixed top-[max(10px,env(safe-area-inset-top))] lg:top-[68px] left-1/2 -translate-x-1/2 z-[9990] pointer-events-none">
+        <SyncStatusPill
+          isOnline={isOnline}
+          isSyncing={isSyncing}
+          hasConnectionIssue={tripsConnectionIssue}
+          pendingCount={offlineQueueCount}
+        />
+      </div>
 
       <PwaUpdateBanner />
 

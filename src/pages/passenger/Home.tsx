@@ -14,6 +14,7 @@ import { ChatDrawer } from '../../components/ui/chat-drawer';
 import { UnifiedBottomSheet } from '../../components/ui/unified-bottom-sheet';
 import { TripNotification } from '../../components/ui/trip-notification';
 import type { NotificationType } from '../../components/ui/trip-notification';
+import { EmergencySosModal } from '../../components/safety/EmergencySosModal';
 
 import { useTripStore } from '../../stores/useTripStore';
 import { useAuthStore } from '../../stores/useAuthStore';
@@ -75,7 +76,7 @@ export default function HomePassenger() {
         status,
         tripDetails,
         savedPlaces,
-        isSyncing
+        reconcileActiveTrip,
     } = useTripStore();
 
     const { user, profile, initialized } = useAuthStore();
@@ -124,11 +125,11 @@ export default function HomePassenger() {
         firstName: string | null;
         location: { lat: number; lng: number } | null;
     } | null>(null);
-    const [realtimeIssue, setRealtimeIssue] = useState(false);
     const prevDriverLocationRef = useRef<{ lat: number; lng: number } | null>(null);
 
     // Drawers & Notifications
     const [isChatOpen, setIsChatOpen] = useState(false);
+    const [isSosOpen, setIsSosOpen] = useState(false);
     const isChatOpenRef = useRef(false);
     const [toast, setToast] = useState<{ visible: boolean; message: string; subMessage?: string; type: NotificationType }>({
         visible: false,
@@ -138,7 +139,6 @@ export default function HomePassenger() {
 
     // UI Feedback State
     const [globalError, setGlobalError] = useState<string | null>(null);
-    const [isOnline, setIsOnline] = useState(navigator.onLine);
 
     useEffect(() => {
         isChatOpenRef.current = isChatOpen;
@@ -239,6 +239,34 @@ export default function HomePassenger() {
         setActiveInput(null);
     };
 
+    const handleRepeatRecentTrip = (trip: RepeatTripPayload) => {
+        if (trip.serviceType) {
+            setSelectedService(trip.serviceType);
+        }
+        if (
+            typeof trip.originLat === 'number' &&
+            typeof trip.originLng === 'number' &&
+            GeoService.isValidCoordinates(trip.originLat, trip.originLng)
+        ) {
+            setPickup({ lat: trip.originLat, lng: trip.originLng, address: trip.origin });
+        }
+        setConfiguringPlaceSlot(null);
+        setMapPickTarget(null);
+        setMapPickPreview(null);
+        setMapPickSuggestedName('');
+        if (
+            typeof trip.destLat === 'number' &&
+            typeof trip.destLng === 'number' &&
+            GeoService.isValidCoordinates(trip.destLat, trip.destLng)
+        ) {
+            selectDestination({ lat: trip.destLat, lng: trip.destLng, address: trip.destination });
+            setActiveInput(null);
+        } else {
+            setSheetSnapIndex(0);
+            setActiveInput('destination');
+        }
+    };
+
     const handleDismiss = () => {
         setConfiguringPlaceSlot(null);
         setMapPickTarget(null);
@@ -259,14 +287,8 @@ export default function HomePassenger() {
 
     // --- EFFECT: Init ---
     useEffect(() => {
-        const handleOnline = () => setIsOnline(true);
-        const handleOffline = () => setIsOnline(false);
-
         const initHome = async () => {
             try {
-                window.addEventListener('online', handleOnline);
-                window.addEventListener('offline', handleOffline);
-
                 await useTripStore.getState().setUserRole('PASSENGER');
                 useTripStore.getState().subscribeToTrips();
                 void useTripStore.getState().fetchSavedPlaces();
@@ -284,45 +306,64 @@ export default function HomePassenger() {
         };
 
         void initHome();
-
-        return () => {
-            window.removeEventListener('online', handleOnline);
-            window.removeEventListener('offline', handleOffline);
-        };
     }, [initialized, navigate]);
 
-    // --- EFFECT: Store Subscription for Notifications (respects settings_notifications) ---
+    // --- EFFECT: Active Trip Reconciliation Fallback (Guaranteed PASSENGER <-> DRIVER transition sync) ---
+    useEffect(() => {
+        if (!['REQUESTING', 'ACCEPTED', 'ARRIVED', 'IN_PROGRESS'].includes(status) || !tripDetails?.id) {
+            return;
+        }
+        const syncNow = () => {
+            if (navigator.onLine) {
+                void reconcileActiveTrip();
+            }
+        };
+        const intervalId = window.setInterval(syncNow, 4500);
+        const onVisible = () => {
+            if (document.visibilityState === 'visible') syncNow();
+        };
+        document.addEventListener('visibilitychange', onVisible);
+        window.addEventListener('focus', syncNow);
+        return () => {
+            window.clearInterval(intervalId);
+            document.removeEventListener('visibilitychange', onVisible);
+            window.removeEventListener('focus', syncNow);
+        };
+    }, [status, tripDetails?.id, reconcileActiveTrip]);
+
+    // --- EFFECT: Store Subscription for Modo Viagem & Notifications ---
     useEffect(() => {
         let prevStatus = useTripStore.getState().status;
         let prevMsgCount = useTripStore.getState().messages.length;
 
         return useTripStore.subscribe((state) => {
             const notificationsEnabled = localStorage.getItem('settings_notifications') !== 'false';
-            if (!notificationsEnabled) {
-                prevStatus = state.status;
-                prevMsgCount = state.messages.length;
-                return;
-            }
 
             if (state.status !== prevStatus) {
                 prevStatus = state.status;
-                if (state.status === 'ACCEPTED') {
-                    setToast({ visible: true, message: 'Motorista encontrado!', subMessage: 'O seu motorista está a caminho.', type: 'info' });
-                } else if (state.status === 'ARRIVED') {
-                    setToast({ visible: true, message: 'Motorista chegou!', subMessage: 'Encontre o veículo no ponto de partida.', type: 'arrival' });
-                } else if (state.status === 'IN_PROGRESS') {
-                    setToast({ visible: true, message: 'Viagem iniciada', subMessage: 'Boa viagem!', type: 'success' });
-                } else if (state.status === 'COMPLETED') {
-                    setToast({ visible: true, message: 'Chegou ao destino!', subMessage: 'Confira o recibo e avalie a viagem.', type: 'success' });
-                } else if (state.status === 'CANCELLED') {
-                    setToast({ visible: true, message: 'Viagem cancelada', type: 'default' });
+                if (['ACCEPTED', 'ARRIVED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'].includes(state.status)) {
+                    setSheetSnapIndex(0);
+                }
+
+                if (notificationsEnabled) {
+                    if (state.status === 'ACCEPTED') {
+                        setToast({ visible: true, message: 'Motorista encontrado!', subMessage: 'O seu motorista está a caminho.', type: 'info' });
+                    } else if (state.status === 'ARRIVED') {
+                        setToast({ visible: true, message: 'Motorista chegou!', subMessage: 'Encontre o veículo no ponto de partida.', type: 'arrival' });
+                    } else if (state.status === 'IN_PROGRESS') {
+                        setToast({ visible: true, message: 'Viagem iniciada', subMessage: 'Boa viagem!', type: 'success' });
+                    } else if (state.status === 'COMPLETED') {
+                        setToast({ visible: true, message: 'Chegou ao destino!', subMessage: 'Confira o recibo e avalie a viagem.', type: 'success' });
+                    } else if (state.status === 'CANCELLED') {
+                        setToast({ visible: true, message: 'Viagem cancelada', type: 'default' });
+                    }
                 }
             }
 
             if (state.messages.length > prevMsgCount) {
                 const newest = state.messages[state.messages.length - 1];
                 prevMsgCount = state.messages.length;
-                if (!isChatOpenRef.current && newest && newest.sender_id !== user?.id) {
+                if (notificationsEnabled && !isChatOpenRef.current && newest && newest.sender_id !== user?.id) {
                     setToast({
                         visible: true,
                         message: 'Nova mensagem do motorista',
@@ -339,16 +380,8 @@ export default function HomePassenger() {
     // --- EFFECT: Online Nearby Drivers Realtime ---
     useEffect(() => {
         let isMounted = true;
-        let issueTimerId: number | null = null;
         let channel: ReturnType<typeof supabase.channel> | undefined;
         const channelName = `home-drivers-visual-${Math.random().toString(36).slice(2, 8)}`;
-
-        const clearIssueTimer = () => {
-            if (issueTimerId !== null) {
-                window.clearTimeout(issueTimerId);
-                issueTimerId = null;
-            }
-        };
 
         const fetchDrivers = async () => {
             const primary = await supabase.from('drivers').select('id, lat, lng, is_online, last_seen').eq('is_online', true);
@@ -411,19 +444,7 @@ export default function HomePassenger() {
                         });
                     }
                 )
-                .subscribe((channelStatus: string) => {
-                    if (!isMounted) return;
-                    if (channelStatus === 'SUBSCRIBED') {
-                        clearIssueTimer();
-                        setRealtimeIssue(false);
-                    } else if (channelStatus === 'CHANNEL_ERROR' || channelStatus === 'TIMED_OUT') {
-                        if (issueTimerId === null) {
-                            issueTimerId = window.setTimeout(() => {
-                                if (isMounted) setRealtimeIssue(true);
-                            }, 4500);
-                        }
-                    }
-                });
+                .subscribe();
         };
 
         fetchDrivers().catch(console.error);
@@ -435,7 +456,6 @@ export default function HomePassenger() {
 
         return () => {
             isMounted = false;
-            clearIssueTimer();
             window.clearInterval(staleSweepId);
             if (channel) void supabase.removeChannel(channel);
         };
@@ -934,7 +954,7 @@ export default function HomePassenger() {
                 </div>
                 <button
                     type="button"
-                    onClick={() => navigate('/passenger/report-accident', { state: { tripId: tripDetails?.id } })}
+                    onClick={() => setIsSosOpen(true)}
                     aria-label={isInProgress ? 'SOS emergência da viagem' : 'Segurança da viagem'}
                     title={isInProgress ? 'SOS Emergência' : 'Segurança'}
                     className={`absolute ${topOffsetClass} ${sideRightClass} z-[450] w-11 h-11 rounded-full flex items-center justify-center active:scale-95 transition-all ${
@@ -972,6 +992,8 @@ export default function HomePassenger() {
 
     const renderIdleDashboard = () => (
         <HomeDashboard
+            userName={displayName}
+            userAvatar={displayAvatar}
             currentAddress={currentAddress}
             userCoords={userCoords}
             isGeolocationLoading={isGeolocationLoading}
@@ -987,6 +1009,7 @@ export default function HomePassenger() {
             onRequestClick={() => openSearchFlow()}
             savedPlaces={savedPlaces}
             onSavedPlaceSelect={handleSavedPlaceSelect}
+            onRepeatTrip={handleRepeatRecentTrip}
             onConfigurePlace={(slot) => {
                 setConfiguringPlaceSlot(slot);
                 setMapPickTarget(null);
@@ -1053,28 +1076,6 @@ export default function HomePassenger() {
 
     return (
         <div className="mobile-view-container bg-[#f7f8f6] relative h-dvh w-full overflow-hidden flex flex-col">
-            {!isOnline && (
-                <div className="shrink-0 w-full bg-red-600 text-white text-xs font-bold py-1.5 px-4 text-center z-[3000]">
-                    Sem conexão.
-                </div>
-            )}
-
-            {isOnline && realtimeIssue && (
-                <div className="shrink-0 w-full bg-amber-500 text-white text-xs font-bold py-1.5 px-4 flex items-center justify-between gap-2 z-[3000]">
-                    <span className="truncate flex-1 text-center">
-                        Ligação em tempo real instável — a sincronizar por verificação periódica.
-                    </span>
-                    <button
-                        type="button"
-                        onClick={() => setRealtimeIssue(false)}
-                        aria-label="Fechar aviso de ligação"
-                        className="shrink-0 p-0.5 rounded hover:bg-amber-600"
-                    >
-                        <X size={14} />
-                    </button>
-                </div>
-            )}
-
             <div className="flex-1 min-h-0 relative w-full overflow-hidden flex flex-col lg:flex-row">
                 <TripNotification
                     isVisible={toast.visible}
@@ -1083,20 +1084,6 @@ export default function HomePassenger() {
                     type={toast.type}
                     onClose={() => setToast((t) => ({ ...t, visible: false }))}
                 />
-
-                <AnimatePresence>
-                    {isSyncing && (
-                        <motion.div
-                            initial={{ y: -20, opacity: 0 }}
-                            animate={{ y: 0, opacity: 1 }}
-                            exit={{ y: -20, opacity: 0 }}
-                            className="fixed top-4 left-1/2 -translate-x-1/2 bg-black/80 backdrop-blur-md text-white px-4 py-2 rounded-full z-[5000] flex items-center gap-2 shadow-lg"
-                        >
-                            <div className="w-3 h-3 border-2 border-green-500 border-t-transparent rounded-full animate-spin" />
-                            <span className="text-xs font-medium">Sincronizando...</span>
-                        </motion.div>
-                    )}
-                </AnimatePresence>
 
                 <AnimatePresence>
                     {globalError && (
@@ -1116,12 +1103,14 @@ export default function HomePassenger() {
                 </AnimatePresence>
 
                 {/* LAYOUT SWITCHER */}
-                {isDesktop ? (
+                {isDesktop && currentSheetState === 'ACTION' ? (
+                    <div className="flex-1 h-full w-full overflow-hidden bg-[#f7f8f6] z-10 flex flex-col">
+                        {renderIdleDashboard()}
+                    </div>
+                ) : isDesktop ? (
                     <>
                         <aside className="w-[420px] xl:w-[440px] shrink-0 h-full bg-[#f7f8f6] border-r border-gray-200/80 z-20 shadow-xl flex flex-col overflow-hidden">
-                            {currentSheetState === 'ACTION' ? (
-                                renderIdleDashboard()
-                            ) : status === 'IDLE' ? (
+                            {status === 'IDLE' ? (
                                 <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-white pt-3">
                                     {renderTripRequestForm()}
                                 </div>
@@ -1129,6 +1118,7 @@ export default function HomePassenger() {
                                 <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-white pt-3">
                                     <TripActiveView
                                         onChatOpen={() => setIsChatOpen(true)}
+                                        onSosOpen={() => setIsSosOpen(true)}
                                         onTripEnded={handleTripEnded}
                                         driverEtaMinutes={driverEtaMinutes}
                                         offeredDriverName={activeOfferedDriverName}
@@ -1146,17 +1136,15 @@ export default function HomePassenger() {
                             {renderFloatingTripOverlay(true)}
                         </div>
 
-                        {currentSheetState !== 'ACTION' && (
-                            <ChatDrawer
-                                isOpen={isChatOpen}
-                                onClose={() => setIsChatOpen(false)}
-                                receiverName={activeDriverName}
-                            />
-                        )}
+                        <ChatDrawer
+                            isOpen={isChatOpen}
+                            onClose={() => setIsChatOpen(false)}
+                            receiverName={activeDriverName}
+                        />
                     </>
                 ) : currentSheetState === 'ACTION' ? (
                     <div className="w-full h-full flex justify-center bg-[#f7f8f6] z-10">
-                        <div className="w-full h-full md:max-w-[540px] bg-[#f7f8f6] md:shadow-sm">
+                        <div className="w-full h-full md:max-w-2xl bg-[#f7f8f6]">
                             {renderIdleDashboard()}
                         </div>
                     </div>
@@ -1234,6 +1222,7 @@ export default function HomePassenger() {
                             ) : (
                                 <TripActiveView
                                     onChatOpen={() => setIsChatOpen(true)}
+                                    onSosOpen={() => setIsSosOpen(true)}
                                     onTripEnded={handleTripEnded}
                                     driverEtaMinutes={driverEtaMinutes}
                                     offeredDriverName={activeOfferedDriverName}
@@ -1246,6 +1235,14 @@ export default function HomePassenger() {
                         </UnifiedBottomSheet>
                     </>
                 )}
+
+                <EmergencySosModal
+                    isOpen={isSosOpen}
+                    onClose={() => setIsSosOpen(false)}
+                    trip={tripDetails}
+                    userRole="PASSENGER"
+                    currentCoords={userCoords}
+                />
             </div>
         </div>
     );

@@ -9,13 +9,13 @@ const badgeVariants = cva(
         variants: {
             variant: {
                 default:
-                    "border-transparent bg-primary text-primary-foreground hover:bg-primary/80",
+                    "border-transparent bg-[#10d772]/15 text-[#0a9e52]",
                 secondary:
-                    "border-transparent bg-secondary text-secondary-foreground hover:bg-secondary/80",
+                    "border-transparent bg-[#101b0d] text-white",
                 destructive:
-                    "border-transparent bg-destructive text-destructive-foreground hover:bg-destructive/80",
-                outline: "text-foreground",
-                success: "text-green-700 bg-green-100 ring-green-600/20",
+                    "border-transparent bg-red-50 text-red-700",
+                outline: "border-gray-200 text-[#101b0d]",
+                success: "border-transparent text-[#0a9e52] bg-[#10d772]/15",
             },
         },
         defaultVariants: {
@@ -34,4 +34,4 @@ function Badge({ className, variant, ...props }: BadgeProps) {
     )
 }
 
-export { Badge, badgeVariants }
+export { Badge }

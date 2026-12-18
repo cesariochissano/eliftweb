@@ -22,6 +22,7 @@ import { supabase } from '../../lib/supabase';
 import { useAuthStore } from '../../stores/useAuthStore';
 import { useDriverStore } from '../../stores/useDriverStore';
 import { PwaInstallCard } from '../pwa/PwaInstallCard';
+import { EmergencyContactsCard } from '../safety/EmergencyContactsCard';
 
 interface DriverAccountPanelProps {
     voiceEnabled?: boolean;
@@ -149,7 +150,7 @@ export function DriverAccountPanel({
                     <h2 className="text-lg font-black text-[#101b0d] truncate">{fullName}</h2>
                     <div className="flex flex-wrap items-center gap-2 mt-1 text-xs font-bold text-gray-600">
                         <span className="inline-flex items-center gap-1">
-                            <Star size={14} className={metrics.rating ? 'text-amber-500 fill-amber-500' : 'text-gray-400'} />
+                            <Star size={14} className={metrics.rating ? 'text-[#10d772] fill-[#10d772]' : 'text-gray-400'} />
                             {metrics.rating !== null ? metrics.rating.toFixed(2) : 'Novo motorista'}
                         </span>
                         <span className="text-gray-300">•</span>
@@ -330,6 +331,9 @@ export function DriverAccountPanel({
                     )}
                 </div>
             </section>
+
+            {/* Emergency Contacts */}
+            <EmergencyContactsCard userId={user?.id} compact />
 
             {/* Fleet Association */}
             <section className="space-y-2.5">

@@ -1,4 +1,4 @@
-import { Download, Smartphone, CheckCircle2, Share } from 'lucide-react';
+import { Download, Smartphone, Share } from 'lucide-react';
 import { usePwaInstall } from '../../hooks/usePwaInstall';
 
 interface PwaInstallCardProps {
@@ -9,12 +9,7 @@ export function PwaInstallCard({ compact = false }: PwaInstallCardProps) {
     const { canInstall, isInstalled, isIos, promptInstall } = usePwaInstall();
 
     if (isInstalled) {
-        return (
-            <div className="rounded-2xl bg-[#10d772]/10 border border-[#10d772]/30 px-3.5 py-2.5 flex items-center gap-2.5 text-xs font-bold text-[#0a9e52]">
-                <CheckCircle2 size={16} className="shrink-0" />
-                <span>App eLift instalada neste dispositivo</span>
-            </div>
-        );
+        return null;
     }
 
     if (canInstall) {

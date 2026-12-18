@@ -34,21 +34,21 @@ export default function FAQ() {
     };
 
     return (
-        <div className="min-h-dvh bg-white font-sans flex flex-col">
+        <div className="min-h-dvh bg-[#f7f8f6] font-sans flex flex-col">
             {/* Header */}
-            <div className="bg-white pt-header-safe pb-3.5 px-4 flex items-center justify-between sticky top-0 z-10 shadow-sm">
-                <button onClick={() => navigate(-1)} className="w-10 h-10 rounded-full bg-gray-50 flex items-center justify-center hover:bg-gray-100 transition-colors">
-                    <ChevronLeft size={24} className="text-black" />
+            <div className="bg-white pt-header-safe pb-3.5 px-4 border-b border-gray-200/80 flex items-center justify-between sticky top-0 z-10">
+                <button type="button" onClick={() => navigate(-1)} aria-label="Voltar" className="w-10 h-10 rounded-full bg-[#f7f8f6] flex items-center justify-center hover:bg-gray-100 transition-colors">
+                    <ChevronLeft size={22} className="text-[#101b0d]" />
                 </button>
-                <h1 className="text-lg font-bold text-black">FAQ's</h1>
+                <h1 className="text-base font-extrabold text-[#101b0d]">Perguntas Frequentes</h1>
                 <div className="w-10" />
             </div>
 
             {/* Content */}
-            <div className="flex-1 px-5 sm:px-6 pt-6 pb-screen-safe overflow-y-auto">
+            <div className="flex-1 px-4 sm:px-6 pt-5 pb-screen-safe overflow-y-auto max-w-lg mx-auto w-full space-y-5">
                 {FAQ_DATA.map((cat, catIndex) => (
-                    <div key={catIndex} className="mb-8">
-                        <h2 className="text-xl font-bold text-[#101b0d] mb-4">{cat.category}</h2>
+                    <div key={catIndex} className="bg-white rounded-3xl border border-gray-200/80 p-4 shadow-sm">
+                        <h2 className="text-base font-extrabold text-[#101b0d] mb-3">{cat.category}</h2>
                         <div className="flex flex-col gap-3">
                             {cat.items.map((item, itemIndex) => {
                                 const isOpen = openIndex?.cat === catIndex && openIndex?.item === itemIndex;

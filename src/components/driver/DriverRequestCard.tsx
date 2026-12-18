@@ -171,7 +171,7 @@ export function DriverRequestCard({
                     type="button"
                     onClick={onReject}
                     disabled={isLoading}
-                    className="h-12 rounded-2xl bg-gray-100 font-bold text-sm text-gray-700 hover:bg-gray-200 active:scale-95 transition-all disabled:opacity-60"
+                    className="h-12 rounded-full bg-gray-100 font-bold text-sm text-gray-700 hover:bg-gray-200 active:scale-95 transition-all disabled:opacity-60"
                 >
                     Ignorar
                 </button>
@@ -180,7 +180,7 @@ export function DriverRequestCard({
                     type="button"
                     onClick={onAccept}
                     disabled={isLoading}
-                    className="h-12 rounded-2xl bg-[#101b0d] hover:bg-black text-white font-extrabold text-base shadow-lg active:scale-95 transition-all flex items-center justify-center gap-2 disabled:opacity-60"
+                    className="h-12 rounded-full bg-[#101b0d] hover:bg-black text-white font-extrabold text-base shadow-lg active:scale-95 transition-all flex items-center justify-center gap-2 disabled:opacity-60"
                 >
                     {isLoading ? 'A ACEITAR…' : 'ACEITAR'}
                     <Navigation size={18} className="text-[#10d772]" />

@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { CheckCircle2, Star, Banknote, ArrowRight } from 'lucide-react';
+import { CheckCircle2, Banknote, ArrowRight } from 'lucide-react';
 import type { TripDetails } from '../../types/trip';
 import { EliftIntelligence } from '../../lib/elift-intelligence';
+import { StarRatingSelector } from '../ui/StarRatingSelector';
 
 interface DriverCompletionSummaryProps {
     trip: TripDetails;
@@ -24,7 +25,7 @@ export function DriverCompletionSummary({
     onFinish,
     isDesktop = false,
 }: DriverCompletionSummaryProps) {
-    const [selectedRating, setSelectedRating] = useState<number>(5);
+    const [selectedRating, setSelectedRating] = useState<number>(0);
     const [hasSubmittedRating, setHasSubmittedRating] = useState(false);
     const [submitting, setSubmitting] = useState(false);
 
@@ -46,10 +47,12 @@ export function DriverCompletionSummary({
         if (submitting) return;
         setSubmitting(true);
         try {
-            if (onRatePassenger && !hasSubmittedRating) {
+            if (onRatePassenger && selectedRating >= 1 && !hasSubmittedRating) {
                 await onRatePassenger(selectedRating);
                 setHasSubmittedRating(true);
             }
+        } catch (err) {
+            console.warn('Could not submit passenger rating:', err);
         } finally {
             setSubmitting(false);
             onFinish();
@@ -94,31 +97,33 @@ export function DriverCompletionSummary({
                 <p className="text-xs font-extrabold text-[#101b0d]">
                     Como foi a viagem com {passengerName}?
                 </p>
-                <div className="flex items-center justify-center gap-2">
-                    {[1, 2, 3, 4, 5].map((star) => (
-                        <button
-                            key={star}
-                            type="button"
-                            onClick={() => setSelectedRating(star)}
-                            aria-label={`Avaliar passageiro com ${star} estrelas`}
-                            className="p-1.5 rounded-xl hover:bg-gray-100 transition-colors"
-                        >
-                            <Star
-                                size={24}
-                                className={star <= selectedRating ? 'text-amber-500 fill-amber-500' : 'text-gray-300'}
-                            />
-                        </button>
-                    ))}
-                </div>
+                <StarRatingSelector
+                    value={selectedRating}
+                    onChange={setSelectedRating}
+                    size={26}
+                    disabled={submitting}
+                    labelPrefix="Avaliar passageiro com"
+                />
+                <p className="text-[11px] text-gray-400">
+                    {selectedRating > 0
+                        ? `${selectedRating} de 5 estrelas selecionadas`
+                        : 'Toque nas estrelas para avaliar (opcional)'}
+                </p>
             </div>
 
             <button
                 type="button"
                 disabled={submitting}
                 onClick={() => void handleCompleteAction()}
-                className="w-full h-13 py-3.5 rounded-2xl bg-[#101b0d] hover:bg-black text-white font-extrabold text-sm shadow-lg flex items-center justify-center gap-2 active:scale-[0.99] transition-all disabled:opacity-60"
+                className="w-full h-[52px] py-3.5 rounded-full bg-[#101b0d] hover:bg-black text-white font-extrabold text-sm shadow-lg flex items-center justify-center gap-2 active:scale-[0.99] transition-all disabled:opacity-60"
             >
-                <span>{submitting ? 'A finalizar…' : 'Concluir e Voltar ao Radar'}</span>
+                <span>
+                    {submitting
+                        ? 'A finalizar…'
+                        : selectedRating > 0
+                            ? 'Enviar avaliação e voltar ao Radar'
+                            : 'Concluir e Voltar ao Radar'}
+                </span>
                 <ArrowRight size={17} className="text-[#10d772]" />
             </button>
         </div>

@@ -136,7 +136,7 @@ export default function AdminTickets() {
             <main className="p-6 max-w-5xl mx-auto space-y-4">
                 {loading ? (
                     <div className="flex justify-center py-12">
-                        <div className="animate-spin w-8 h-8 border-4 border-[#3ae012] border-t-transparent rounded-full" />
+                        <div className="animate-spin w-8 h-8 border-4 border-[#10d772] border-t-transparent rounded-full" />
                     </div>
                 ) : filteredTickets.length === 0 ? (
                     <div className="text-center py-12 text-gray-500 bg-white rounded-3xl border border-dashed border-gray-200">

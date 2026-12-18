@@ -39,6 +39,7 @@ export interface RouteLayerVisualSpec {
 export const OPENFREEMAP_POSITRON_STYLE_URL = 'https://tiles.openfreemap.org/styles/positron';
 export const OPENFREEMAP_PLANET_SOURCE_URL = 'https://tiles.openfreemap.org/planet';
 
+const STYLE_SESSION_CACHE_KEY = 'elift_vector_style_v1';
 let cachedVectorStyle: MapLibreStyleLike | null = null;
 
 function readEnvValue(key: string): string {
@@ -233,14 +234,36 @@ export async function loadEliftMapStyle(): Promise<MapLibreStyleLike> {
         return cachedVectorStyle;
     }
 
+    if (typeof sessionStorage !== 'undefined') {
+        try {
+            const stored = sessionStorage.getItem(STYLE_SESSION_CACHE_KEY);
+            if (stored) {
+                const parsed = JSON.parse(stored) as MapLibreStyleLike;
+                if (parsed && parsed.version === 8 && Array.isArray(parsed.layers)) {
+                    cachedVectorStyle = parsed;
+                    return parsed;
+                }
+            }
+        } catch {
+            // Ignore malformed or blocked storage entries.
+        }
+    }
+
     const controller = new AbortController();
-    const timeoutId = globalThis.setTimeout(() => controller.abort(), 5000);
+    const timeoutId = globalThis.setTimeout(() => controller.abort(), 3500);
     try {
         const resp = await fetch(OPENFREEMAP_POSITRON_STYLE_URL, { signal: controller.signal });
         if (resp.ok) {
             const raw = (await resp.json()) as MapLibreStyleLike;
             const themed = applyEliftLightThemeToStyle(raw);
             cachedVectorStyle = themed;
+            if (typeof sessionStorage !== 'undefined') {
+                try {
+                    sessionStorage.setItem(STYLE_SESSION_CACHE_KEY, JSON.stringify(themed));
+                } catch {
+                    // Ignore quota errors in private mode.
+                }
+            }
             return themed;
         }
     } catch {
@@ -255,64 +278,36 @@ export async function loadEliftMapStyle(): Promise<MapLibreStyleLike> {
 export function getRoutePaintSpec(mode: RouteVisualMode): RouteLayerVisualSpec {
     if (mode === 'offer') {
         return {
-            shadowColor: 'rgba(16, 215, 114, 0.20)',
-            shadowWidth: 10,
-            casingColor: '#065f36',
-            casingWidth: 6.5,
-            coreGradient: [
-                'interpolate',
-                ['linear'],
-                ['line-progress'],
-                0,
-                '#10d772',
-                1,
-                '#059649',
-            ],
+            shadowColor: 'transparent',
+            shadowWidth: 0,
+            casingColor: '#0b7a40',
+            casingWidth: 6,
+            coreGradient: ['literal', '#10d772'],
             coreColor: '#10d772',
-            coreWidth: 4.5,
+            coreWidth: 4,
             dashArray: [2, 2],
         };
     }
 
     if (mode === 'pickup') {
         return {
-            shadowColor: 'rgba(16, 215, 114, 0.24)',
-            shadowWidth: 12,
-            casingColor: '#064e29',
-            casingWidth: 8,
-            coreGradient: [
-                'interpolate',
-                ['linear'],
-                ['line-progress'],
-                0,
-                '#34f58f',
-                0.5,
-                '#10d772',
-                1,
-                '#0a9e52',
-            ],
+            shadowColor: 'transparent',
+            shadowWidth: 0,
+            casingColor: '#0b7a40',
+            casingWidth: 6.5,
+            coreGradient: ['literal', '#10d772'],
             coreColor: '#10d772',
-            coreWidth: 5.5,
+            coreWidth: 4.5,
         };
     }
 
     return {
-        shadowColor: 'rgba(6, 95, 54, 0.22)',
-        shadowWidth: 13,
-        casingColor: '#065f36',
-        casingWidth: 8.5,
-        coreGradient: [
-            'interpolate',
-            ['linear'],
-            ['line-progress'],
-            0,
-            '#00f274',
-            0.5,
-            '#10d772',
-            1,
-            '#059649',
-        ],
+        shadowColor: 'transparent',
+        shadowWidth: 0,
+        casingColor: '#0b7a40',
+        casingWidth: 7,
+        coreGradient: ['literal', '#10d772'],
         coreColor: '#10d772',
-        coreWidth: 5.5,
+        coreWidth: 5,
     };
 }

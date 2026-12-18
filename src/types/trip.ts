@@ -1,5 +1,24 @@
 export type TripStatus = 'IDLE' | 'REQUESTING' | 'ACCEPTED' | 'ARRIVED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
 
+export type EmergencyContact = {
+    id: string;
+    name: string;
+    phone: string;
+    relationship?: string;
+};
+
+export type TripRating = {
+    id: string;
+    trip_id: string;
+    rater_id: string;
+    ratee_id: string;
+    rater_role: 'PASSENGER' | 'DRIVER';
+    stars: number;
+    tags: string[];
+    comment?: string | null;
+    created_at: string;
+};
+
 export type TripDetails = {
     id: string;
     serviceId: string;
@@ -15,18 +34,20 @@ export type TripDetails = {
     offerExpiresAt?: string | null;
     rejectedDriverIds?: string[];
     paymentMethod?: 'CASH' | 'WALLET';
+    promoCodeId?: string | null;
     originLat?: number;
     originLng?: number;
     destLat?: number;
     destLng?: number;
     waitingTimeMin?: number;
     waitingTimeCost?: number;
-    stops?: any[];
+    stops?: Record<string, unknown>[];
     securityPin?: string;
     isCriticalZone?: boolean;
     basePrice?: number;
     routeAdjustmentCost?: number;
     tipAmount?: number;
+    completedAt?: string | null;
     guestName?: string;
     guestPhone?: string;
     notes?: string;

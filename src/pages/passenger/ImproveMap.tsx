@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
     ArrowLeft,
     ChevronRight,
@@ -17,9 +17,11 @@ import {
     Clock,
     XCircle,
     Info,
+    Bookmark,
 } from 'lucide-react';
 import Map from '../../components/map/Map';
 import { MapErrorBoundary } from '../../components/map/MapErrorBoundary';
+import { MyPrivatePlacesSection } from '../../components/map/MyPrivatePlacesSection';
 import { useGeolocation } from '../../hooks/useGeolocation';
 import { GeoService, type LocationResult } from '../../services/geo.service';
 import {
@@ -65,6 +67,8 @@ const SLIDES = [
 
 export default function ImproveMap() {
     const navigate = useNavigate();
+    const location = useLocation();
+    const openMyPlacesInitial = Boolean((location.state as { openMyPlaces?: boolean } | null)?.openMyPlaces);
     const { latitude, longitude } = useGeolocation();
     const userCoords = useMemo(
         () =>
@@ -78,6 +82,7 @@ export default function ImproveMap() {
 
     const [slideIndex, setSlideIndex] = useState(0);
     const [selectedAction, setSelectedAction] = useState<ContributionType | null>(null);
+    const [showMyPlaces, setShowMyPlaces] = useState(openMyPlacesInitial);
     const [stats, setStats] = useState<MapContributionStats>({
         totalSubmitted: 0,
         approvedCount: 0,
@@ -241,14 +246,18 @@ export default function ImproveMap() {
                 <div className="flex items-center justify-between max-w-xl mx-auto">
                     <button
                         type="button"
-                        onClick={() => (selectedAction ? setSelectedAction(null) : navigate(-1))}
+                        onClick={() => {
+                            if (selectedAction) setSelectedAction(null);
+                            else if (showMyPlaces) setShowMyPlaces(false);
+                            else navigate(-1);
+                        }}
                         aria-label="Voltar"
                         className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors"
                     >
                         <ArrowLeft size={20} />
                     </button>
 
-                    {!selectedAction ? (
+                    {!selectedAction && !showMyPlaces ? (
                         <div className="flex items-center gap-1.5" role="tablist" aria-label="Destaques de melhoria do mapa">
                             {SLIDES.map((s, idx) => (
                                 <button
@@ -264,7 +273,7 @@ export default function ImproveMap() {
                         </div>
                     ) : (
                         <span className="text-xs font-extrabold uppercase tracking-wider text-[#10d772]">
-                            Melhorar o Mapa
+                            {showMyPlaces ? 'Meus Locais' : 'Melhorar o Mapa'}
                         </span>
                     )}
 
@@ -274,7 +283,7 @@ export default function ImproveMap() {
                     </div>
                 </div>
 
-                {!selectedAction ? (
+                {!selectedAction && !showMyPlaces ? (
                     <div className="max-w-xl mx-auto mt-5 flex flex-col items-center text-center">
                         <div className="flex items-center justify-between w-full gap-2">
                             <button
@@ -338,6 +347,13 @@ export default function ImproveMap() {
                             )}
                         </div>
                     </div>
+                ) : showMyPlaces ? (
+                    <div className="max-w-xl mx-auto mt-4">
+                        <h1 className="text-xl font-black tracking-tight">Meus Locais (Privados)</h1>
+                        <p className="text-xs text-gray-300 mt-0.5">
+                            Adicione, edite ou remova a sua Casa, Trabalho e outros pontos pessoais.
+                        </p>
+                    </div>
                 ) : (
                     <div className="max-w-xl mx-auto mt-4">
                         <h1 className="text-xl font-black tracking-tight">{selectedMeta?.title}</h1>
@@ -356,9 +372,11 @@ export default function ImproveMap() {
                         </div>
                     )}
 
-                    {!selectedAction ? (
+                    {showMyPlaces ? (
+                        <MyPrivatePlacesSection userCoords={userCoords} onBack={() => setShowMyPlaces(false)} />
+                    ) : !selectedAction ? (
                         <>
-                            {/* 6 Yango-style Contribution Options */}
+                            {/* 6 Yango-style Contribution Options + Meus Locais Privados */}
                             <section aria-label="Opções de melhoria do mapa" className="divide-y divide-gray-100">
                                 {CONTRIBUTION_ACTIONS.map((action) => {
                                     const Icon = ACTION_ICONS[action.type];
@@ -386,6 +404,27 @@ export default function ImproveMap() {
                                         </button>
                                     );
                                 })}
+
+                                <button
+                                    type="button"
+                                    onClick={() => setShowMyPlaces(true)}
+                                    className="w-full flex items-center justify-between gap-3.5 py-3.5 hover:bg-gray-50/80 rounded-2xl px-2 transition-colors text-left"
+                                >
+                                    <div className="flex items-center gap-3.5 min-w-0">
+                                        <div className="w-11 h-11 rounded-full bg-[#101b0d] flex items-center justify-center shrink-0 text-[#10d772]">
+                                            <Bookmark size={19} />
+                                        </div>
+                                        <div className="min-w-0">
+                                            <p className="font-extrabold text-[15px] text-[#101b0d] leading-snug">
+                                                Meus locais (privados)
+                                            </p>
+                                            <p className="text-xs text-gray-500 truncate mt-0.5">
+                                                Gerir Casa, Trabalho e favoritos guardados só para si
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <ChevronRight size={18} className="text-gray-300 shrink-0" />
+                                </button>
                             </section>
 
                             {/* User contribution history */}

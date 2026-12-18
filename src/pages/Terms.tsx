@@ -14,7 +14,7 @@ export default function Terms() {
                 <h1 className="text-lg font-bold">Termos e Condições</h1>
             </header>
 
-            <div className="p-6 prose prose-sm max-w-none text-text-main">
+            <div className="p-6 prose prose-sm max-w-lg mx-auto w-full text-text-main">
                 <p className="text-xs text-text-muted mb-4">Última atualização: 27.12.2025</p>
 
                 <p>

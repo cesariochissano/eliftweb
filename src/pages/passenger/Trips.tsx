@@ -1,10 +1,13 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../../lib/supabase';
-import { ArrowLeft, MapPin, Clock, Calendar, ChevronRight, AlertCircle, User, RotateCcw } from 'lucide-react';
+import { ArrowLeft, MapPin, Clock, Calendar, ChevronRight, AlertCircle, User, RotateCcw, Star } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '../../components/ui/button';
 import Map from '../../components/map/Map';
 import { GeoService } from '../../services/geo.service';
+import { TripService } from '../../services/trip.service';
+import { EliftIntelligence } from '../../lib/elift-intelligence';
+import { StarRatingDisplay, StarRatingSelector } from '../../components/ui/StarRatingSelector';
 import { PassengerBottomNav } from '../../components/navigation/PassengerBottomNav';
 
 const STATUS_BADGE: Record<string, { label: string; className: string }> = {
@@ -22,11 +25,14 @@ interface TripHistoryDriverProfile {
     last_name?: string | null;
     avatar_url?: string | null;
     rating?: number | null;
+    rating_count?: number | null;
 }
 
 interface TripHistoryRow {
     id: string;
     created_at: string;
+    updated_at?: string | null;
+    completed_at?: string | null;
     status: string;
     price?: number | string | null;
     payment_method?: string | null;
@@ -58,6 +64,13 @@ export default function PassengerTrips() {
     const [error, setError] = useState<string | null>(null);
     const [reportTrip, setReportTrip] = useState<TripHistoryRow | null>(null);
     const [viewTrip, setViewTrip] = useState<TripHistoryRow | null>(null);
+    const [tripFilter, setTripFilter] = useState<'all' | 'month' | 'completed' | 'cancelled'>('all');
+    const [submittedRatings, setSubmittedRatings] = useState<Record<string, number>>({});
+    const [ratingModalTrip, setRatingModalTrip] = useState<TripHistoryRow | null>(null);
+    const [modalStars, setModalStars] = useState(0);
+    const [modalComment, setModalComment] = useState('');
+    const [modalSaving, setModalSaving] = useState(false);
+    const [modalError, setModalError] = useState<string | null>(null);
 
     const fetchTrips = useCallback(async () => {
         setLoading(true);
@@ -80,7 +93,8 @@ export default function PassengerTrips() {
                             first_name,
                             last_name,
                             avatar_url,
-                            rating
+                            rating,
+                            rating_count
                         )
                     )
                 `)
@@ -98,10 +112,18 @@ export default function PassengerTrips() {
 
                 const driverIds = [...new Set(rows.map((r) => r.driver_id).filter(Boolean))];
                 if (driverIds.length > 0) {
-                    const { data: driverProfiles } = await supabase
+                    const primaryProfiles = await supabase
                         .from('profiles')
-                        .select('id, first_name, last_name, avatar_url, rating')
+                        .select('id, first_name, last_name, avatar_url, rating, rating_count')
                         .in('id', driverIds);
+                    let driverProfiles = primaryProfiles.data;
+                    if (primaryProfiles.error) {
+                        const fallbackProfiles = await supabase
+                            .from('profiles')
+                            .select('id, first_name, last_name, avatar_url, rating')
+                            .in('id', driverIds);
+                        driverProfiles = fallbackProfiles.data;
+                    }
                     const profileMap = new globalThis.Map<string, TripHistoryDriverProfile>(
                         ((driverProfiles || []) as TripHistoryDriverProfile[])
                             .filter((p): p is TripHistoryDriverProfile & { id: string } => Boolean(p.id))
@@ -121,6 +143,19 @@ export default function PassengerTrips() {
                 (trip.status === 'CANCELLED' && trip.driver_id !== null)
             );
             setTrips(relevantTrips);
+
+            const { data: userRatings, error: ratingsErr } = await supabase
+                .from('trip_ratings')
+                .select('trip_id, stars')
+                .eq('rater_id', user.id);
+
+            if (!ratingsErr && userRatings) {
+                const map: Record<string, number> = {};
+                userRatings.forEach((r: { trip_id: string; stars: number }) => {
+                    map[r.trip_id] = r.stars;
+                });
+                setSubmittedRatings(map);
+            }
         } catch (err) {
             console.error('Failed to load trips:', err);
             setError('Não foi possível carregar o seu histórico de viagens.');
@@ -136,18 +171,46 @@ export default function PassengerTrips() {
     const handleReport = (type: string) => {
         if (!reportTrip) return;
 
-        if (type === 'accident') {
-            navigate('/passenger/report-accident', { state: { tripId: reportTrip.id } });
-        } else {
-            navigate('/passenger/contact', {
-                state: {
-                    tripId: reportTrip.id,
-                    reportType: type,
-                    initialSubject: type === 'forgot_item' ? 'Esqueci um item' : 'Problema com viagem'
-                }
-            });
-        }
+        navigate('/passenger/contact', {
+            state: {
+                tripId: reportTrip.id,
+                reportType: type,
+                initialSubject:
+                    type === 'accident'
+                        ? 'Relato de Acidente em Viagem'
+                        : type === 'forgot_item'
+                            ? 'Esqueci um item'
+                            : 'Problema com viagem'
+            }
+        });
         setReportTrip(null);
+    };
+
+    const handleSubmitHistoryRating = async () => {
+        if (!ratingModalTrip || !ratingModalTrip.driver_id) return;
+        if (modalStars < 1) {
+            setModalError('Seleccione de 1 a 5 estrelas verdes para enviar.');
+            return;
+        }
+        setModalSaving(true);
+        setModalError(null);
+        try {
+            await TripService.submitTripRating({
+                tripId: ratingModalTrip.id,
+                rateeId: ratingModalTrip.driver_id,
+                raterRole: 'PASSENGER',
+                stars: modalStars,
+                comment: modalComment.trim(),
+            });
+            setSubmittedRatings((prev) => ({ ...prev, [ratingModalTrip.id]: modalStars }));
+            setRatingModalTrip(null);
+            setModalStars(0);
+            setModalComment('');
+        } catch (err) {
+            setModalError(err instanceof Error ? err.message : 'Não foi possível enviar a avaliação.');
+        } finally {
+            setModalSaving(false);
+        }
     };
 
     const handleRepeat = (trip: TripHistoryRow) => {
@@ -175,13 +238,24 @@ export default function PassengerTrips() {
         );
     };
 
+    const filteredTrips = trips.filter((trip) => {
+        if (tripFilter === 'completed') return trip.status === 'COMPLETED';
+        if (tripFilter === 'cancelled') return trip.status === 'CANCELLED';
+        if (tripFilter === 'month') {
+            const d = new Date(trip.created_at);
+            const now = new Date();
+            return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+        }
+        return true;
+    });
+
     return (
-        <div className="min-h-dvh bg-gray-50 flex flex-col font-sans">
-            <header className="bg-white px-4 pb-3.5 pt-header-safe shadow-sm flex items-center gap-4 sticky top-0 z-10">
+        <div className="min-h-dvh bg-[#f7f8f6] flex flex-col font-sans">
+            <header className="bg-white px-4 pb-3.5 pt-header-safe border-b border-gray-200/80 flex items-center gap-3 sticky top-0 z-10">
                 <Button variant="ghost" size="icon" onClick={() => navigate(-1)} aria-label="Voltar">
-                    <ArrowLeft size={24} />
+                    <ArrowLeft size={22} />
                 </Button>
-                <h1 className="text-xl font-bold">Minhas Viagens</h1>
+                <h1 className="text-lg font-extrabold text-[#101b0d]">Minhas Viagens</h1>
             </header>
 
             <main className="flex-1 p-4 pb-nav-safe space-y-4 max-w-lg mx-auto w-full">
@@ -194,21 +268,48 @@ export default function PassengerTrips() {
                     </div>
                 )}
 
+                {!loading && trips.length > 0 && (
+                    <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                        {([
+                            { id: 'all', label: 'Todas' },
+                            { id: 'month', label: 'Este mês' },
+                            { id: 'completed', label: 'Concluídas' },
+                            { id: 'cancelled', label: 'Canceladas' },
+                        ] as const).map((pill) => {
+                            const active = tripFilter === pill.id;
+                            return (
+                                <button
+                                    key={pill.id}
+                                    type="button"
+                                    onClick={() => setTripFilter(pill.id)}
+                                    className={`px-3.5 py-1.5 rounded-full text-xs font-extrabold whitespace-nowrap transition-all border ${
+                                        active
+                                            ? 'bg-[#101b0d] text-white border-[#101b0d]'
+                                            : 'bg-white text-gray-600 border-gray-200/80 hover:border-[#10d772]'
+                                    }`}
+                                >
+                                    {pill.label}
+                                </button>
+                            );
+                        })}
+                    </div>
+                )}
+
                 {loading ? (
                     <div className="flex justify-center p-8">
-                        <div className="animate-spin w-8 h-8 border-4 border-[#3ae012] border-t-transparent rounded-full" />
+                        <div className="animate-spin w-8 h-8 border-4 border-[#10d772] border-t-transparent rounded-full" />
                     </div>
-                ) : trips.length === 0 ? (
+                ) : filteredTrips.length === 0 ? (
                     <div className="text-center py-20 text-gray-400">
                         <Calendar size={48} className="mx-auto mb-4 opacity-50" />
-                        <p>Ainda não realizou nenhuma viagem.</p>
+                        <p>{trips.length === 0 ? 'Ainda não realizou nenhuma viagem.' : 'Sem viagens neste filtro.'}</p>
                     </div>
                 ) : (
-                    <div className="space-y-4">
-                        {trips.map((trip) => {
+                    <div className="space-y-3.5">
+                        {filteredTrips.map((trip) => {
                             const driverProfile = trip.driver?.profiles;
                             return (
-                                <div key={trip.id} className="bg-white rounded-2xl p-4 shadow-sm border border-gray-100 cursor-pointer" onClick={() => setViewTrip(trip)}>
+                                <div key={trip.id} className="bg-white rounded-3xl p-4 shadow-sm border border-gray-200/80 cursor-pointer hover:border-[#10d772]/40 transition-colors" onClick={() => setViewTrip(trip)}>
                                     <div className="flex justify-between items-start mb-4 gap-2">
                                         <div>
                                             <div className="text-xs text-gray-500 font-medium mb-1">
@@ -223,14 +324,23 @@ export default function PassengerTrips() {
                                             {renderStatusBadge(trip.status)}
                                         </div>
                                         <div className="text-right">
-                                            <div className="font-bold text-lg">{parseTripPrice(trip.price)} MZN</div>
+                                            <div className="font-bold text-lg">{parseTripPrice(trip.price)} MT</div>
                                             {driverProfile && (
                                                 <div className="flex items-center justify-end gap-2 mt-2">
                                                     <div className="text-xs text-right text-gray-500">
                                                         <div>{driverProfile.first_name || 'Motorista'}</div>
-                                                        {driverProfile.rating != null && (
-                                                            <div className="flex justify-end text-yellow-500">{'★'.repeat(Math.round(Number(driverProfile.rating) || 5))}</div>
-                                                        )}
+                                                        {(() => {
+                                                            const disp = EliftIntelligence.formatUserRatingDisplay(
+                                                                driverProfile.rating,
+                                                                driverProfile.rating_count
+                                                            );
+                                                            return (
+                                                                <div className="flex items-center justify-end gap-1 text-[11px] font-bold text-[#101b0d]">
+                                                                    <Star size={11} className={disp.isNew ? 'text-gray-400' : 'fill-[#10d772] text-[#10d772]'} />
+                                                                    <span>{disp.label}</span>
+                                                                </div>
+                                                            );
+                                                        })()}
                                                     </div>
                                                     <div className="w-8 h-8 rounded-full border border-gray-100 overflow-hidden bg-gray-100 flex items-center justify-center text-gray-400 shrink-0">
                                                         {driverProfile.avatar_url ? (
@@ -256,18 +366,47 @@ export default function PassengerTrips() {
                                         </div>
                                     </div>
 
-                                    <div className="pt-4 border-t border-gray-50 flex justify-between items-center text-xs text-gray-500">
+                                    <div className="pt-4 border-t border-gray-50 flex flex-wrap justify-between items-center gap-2 text-xs text-gray-500">
                                         <div className="flex gap-4">
                                             <span className="flex items-center gap-1"><Clock size={14} /> {trip.duration_min ?? '—'} min</span>
                                             <span className="flex items-center gap-1"><MapPin size={14} /> {trip.distance_km ?? '—'} km</span>
                                         </div>
-                                        <Button
-                                            variant="ghost" size="sm"
-                                            className="text-gray-500 hover:text-gray-800 font-medium h-8"
-                                            onClick={(e) => { e.stopPropagation(); setReportTrip(trip); }}
-                                        >
-                                            Relatar Problema
-                                        </Button>
+                                        <div className="flex items-center gap-2 ml-auto">
+                                            {trip.status === 'COMPLETED' && (() => {
+                                                const ratedStars = submittedRatings[trip.id] ?? 0;
+                                                const completedRef = trip.completed_at || trip.updated_at || trip.created_at;
+                                                const canRateNow = ratedStars === 0 && Boolean(trip.driver_id) && EliftIntelligence.isTripRatingWindowOpen(completedRef);
+
+                                                if (ratedStars > 0) {
+                                                    return <StarRatingDisplay stars={ratedStars} size={13} />;
+                                                }
+                                                if (canRateNow) {
+                                                    return (
+                                                        <button
+                                                            type="button"
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                setModalStars(0);
+                                                                setModalComment('');
+                                                                setModalError(null);
+                                                                setRatingModalTrip(trip);
+                                                            }}
+                                                            className="px-3 py-1 rounded-full bg-[#101b0d] text-white font-bold text-[11px] hover:bg-black"
+                                                        >
+                                                            Avaliar motorista
+                                                        </button>
+                                                    );
+                                                }
+                                                return <StarRatingDisplay stars={0} size={13} />;
+                                            })()}
+                                            <Button
+                                                variant="ghost" size="sm"
+                                                className="text-gray-500 hover:text-gray-800 font-medium h-8"
+                                                onClick={(e) => { e.stopPropagation(); setReportTrip(trip); }}
+                                            >
+                                                Relatar Problema
+                                            </Button>
+                                        </div>
                                     </div>
                                 </div>
                             );
@@ -306,7 +445,7 @@ export default function PassengerTrips() {
                         <div className="p-6 space-y-6 flex-1">
                             <div className="flex justify-between items-center">
                                 <div>
-                                    <h2 className="text-2xl font-bold">{parseTripPrice(viewTrip.price)} MZN</h2>
+                                    <h2 className="text-2xl font-bold">{parseTripPrice(viewTrip.price)} MT</h2>
                                     <p className="text-sm text-gray-500">{viewTrip.payment_method === 'WALLET' ? 'Carteira eLift' : 'Dinheiro'}</p>
                                 </div>
                                 {renderStatusBadge(viewTrip.status)}
@@ -330,20 +469,20 @@ export default function PassengerTrips() {
                             </div>
 
                             <div className="flex flex-col gap-3 pt-2">
-                                <Button
-                                    className="w-full h-12 rounded-2xl bg-[#101b0d] text-white hover:bg-black font-bold gap-2"
-                                    onClick={() => handleRepeat(viewTrip)}
-                                >
-                                    <RotateCcw size={16} />
-                                    Pedir esta viagem novamente
-                                </Button>
-                                <Button
-                                    className="w-full h-12 rounded-2xl bg-gray-100 text-gray-900 hover:bg-gray-200 font-bold"
-                                    onClick={() => setReportTrip(viewTrip)}
-                                >
-                                    <AlertCircle className="mr-2 h-4 w-4" />
-                                    Relatar Problema
-                                </Button>
+                                    <Button
+                                        className="w-full h-12 rounded-full bg-[#101b0d] text-white hover:bg-black font-bold gap-2"
+                                        onClick={() => handleRepeat(viewTrip)}
+                                    >
+                                        <RotateCcw size={16} />
+                                        Pedir esta viagem novamente
+                                    </Button>
+                                    <Button
+                                        className="w-full h-12 rounded-full bg-[#f7f8f6] text-[#101b0d] hover:bg-gray-200 font-bold"
+                                        onClick={() => setReportTrip(viewTrip)}
+                                    >
+                                        <AlertCircle className="mr-2 h-4 w-4" />
+                                        Relatar Problema
+                                    </Button>
                             </div>
                         </div>
                     </div>
@@ -354,7 +493,7 @@ export default function PassengerTrips() {
             {reportTrip && (
                 <div className="fixed inset-0 z-[60] flex items-end justify-center">
                     <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setReportTrip(null)} />
-                    <div className="bg-white w-full rounded-t-[2rem] p-6 z-10 animate-in slide-in-from-bottom duration-300 pb-safe">
+                    <div className="bg-white w-full rounded-t-[2rem] p-6 z-10 animate-in slide-in-from-bottom duration-300 pb-screen-safe">
                         <div className="w-12 h-1 bg-gray-200 rounded-full mx-auto mb-6" />
                         <h2 className="text-xl font-bold mb-4 px-2">Relatar um problema</h2>
                         <div className="space-y-2">
@@ -379,6 +518,56 @@ export default function PassengerTrips() {
                         <Button variant="ghost" className="w-full mt-4 font-bold h-12 rounded-xl" onClick={() => setReportTrip(null)}>
                             Cancelar
                         </Button>
+                    </div>
+                </div>
+            )}
+
+            {/* Delayed History Rating Modal (2h user rule + silent nocturnal grace) */}
+            {ratingModalTrip && (
+                <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center">
+                    <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => !modalSaving && setRatingModalTrip(null)} />
+                    <div className="relative bg-white w-full sm:max-w-md rounded-t-[2rem] sm:rounded-3xl p-6 pb-[max(24px,env(safe-area-inset-bottom))] z-10 space-y-4">
+                        <div className="text-center space-y-1">
+                            <h3 className="text-lg font-extrabold text-[#101b0d]">Avaliar viagem</h3>
+                            <p className="text-xs text-gray-500">
+                                {ratingModalTrip.origin_address.split(',')[0]} → {ratingModalTrip.destination_address.split(',')[0]}
+                            </p>
+                            <p className="text-[11px] font-semibold text-[#0a9e52]">
+                                Disponível durante 2 horas após a conclusão
+                            </p>
+                        </div>
+
+                        <StarRatingSelector value={modalStars} onChange={(s) => { setModalStars(s); setModalError(null); }} size={32} disabled={modalSaving} />
+
+                        <input
+                            type="text"
+                            value={modalComment}
+                            onChange={(e) => setModalComment(e.target.value)}
+                            placeholder="Comentário opcional..."
+                            className="w-full h-11 px-4 rounded-xl bg-gray-50 border border-gray-200 text-sm outline-none focus:border-[#10d772]"
+                        />
+
+                        {modalError && <p role="alert" className="text-xs font-semibold text-red-600 text-center">{modalError}</p>}
+
+                        <div className="flex gap-2">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                className="flex-1 h-12 rounded-full font-bold"
+                                onClick={() => setRatingModalTrip(null)}
+                                disabled={modalSaving}
+                            >
+                                Fechar
+                            </Button>
+                            <Button
+                                type="button"
+                                className="flex-1 h-12 rounded-full bg-[#101b0d] hover:bg-black text-white font-bold"
+                                onClick={() => void handleSubmitHistoryRating()}
+                                disabled={modalSaving || modalStars < 1}
+                            >
+                                {modalSaving ? 'A guardar...' : 'Enviar avaliação'}
+                            </Button>
+                        </div>
                     </div>
                 </div>
             )}

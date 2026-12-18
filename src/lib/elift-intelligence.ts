@@ -510,4 +510,106 @@ export class EliftIntelligence {
         const dist = Math.sqrt(Math.pow(passengerLoc.lat - driverLoc.lat, 2) + Math.pow(passengerLoc.lng - driverLoc.lng, 2));
         return dist > 0.0005; // ~50m apart in lat/lng units (simplified)
     }
+
+    /**
+     * Calcula o prazo limite da janela de avaliação da viagem.
+     * Regra exibida ao utilizador: 2 horas após conclusão.
+     * Extensão silenciosa nocturna (22:00 - 06:00 em Africa/Maputo, UTC+2):
+     * viagens concluídas de madrugada permanecem avaliáveis até às 09:00 da manhã.
+     */
+    static computeTripRatingDeadline(completedAt: string | Date): { deadline: Date; isOvernightExtended: boolean } {
+        const completedMs = completedAt instanceof Date ? completedAt.getTime() : Date.parse(completedAt);
+        if (!Number.isFinite(completedMs)) {
+            return { deadline: new Date(0), isOvernightExtended: false };
+        }
+
+        const twoHoursMs = completedMs + 2 * 60 * 60 * 1000;
+        const MAPUTO_OFFSET_MS = 2 * 60 * 60 * 1000;
+        const maputoDate = new Date(completedMs + MAPUTO_OFFSET_MS);
+        const maputoHour = maputoDate.getUTCHours();
+
+        let morningCutoffMs: number | null = null;
+        if (maputoHour >= 22) {
+            morningCutoffMs =
+                Date.UTC(
+                    maputoDate.getUTCFullYear(),
+                    maputoDate.getUTCMonth(),
+                    maputoDate.getUTCDate() + 1,
+                    9,
+                    0,
+                    0,
+                    0
+                ) - MAPUTO_OFFSET_MS;
+        } else if (maputoHour < 6) {
+            morningCutoffMs =
+                Date.UTC(
+                    maputoDate.getUTCFullYear(),
+                    maputoDate.getUTCMonth(),
+                    maputoDate.getUTCDate(),
+                    9,
+                    0,
+                    0,
+                    0
+                ) - MAPUTO_OFFSET_MS;
+        }
+
+        if (morningCutoffMs !== null && morningCutoffMs > twoHoursMs) {
+            return { deadline: new Date(morningCutoffMs), isOvernightExtended: true };
+        }
+        return { deadline: new Date(twoHoursMs), isOvernightExtended: false };
+    }
+
+    static isTripRatingWindowOpen(completedAt?: string | Date | null, nowMs: number = Date.now()): boolean {
+        if (!completedAt) return false;
+        const { deadline } = EliftIntelligence.computeTripRatingDeadline(completedAt);
+        return deadline.getTime() >= nowMs;
+    }
+
+    static formatUserRatingDisplay(
+        rating?: number | null,
+        ratingCount?: number | null,
+        minReviewsForScore: number = 3
+    ): { label: string; isNew: boolean; numericValue: number | null } {
+        const numeric = typeof rating === 'number' && Number.isFinite(rating) && rating > 0 ? rating : null;
+        const count = typeof ratingCount === 'number' && Number.isFinite(ratingCount) ? ratingCount : null;
+
+        if (numeric === null || (count !== null && count < minReviewsForScore)) {
+            return { label: 'Novo', isNew: true, numericValue: null };
+        }
+
+        return {
+            label: numeric.toFixed(1),
+            isNew: false,
+            numericValue: Number(numeric.toFixed(2)),
+        };
+    }
+
+    static getEditorialGreeting(now: Date = new Date()): string {
+        const hour = now.getHours();
+        if (hour >= 5 && hour < 12) return 'Bom dia';
+        if (hour >= 12 && hour < 19) return 'Boa tarde';
+        return 'Boa noite';
+    }
+
+    /**
+     * Determina o título dinâmico acima dos inputs da Home:
+     * - 1.ª abertura do dia no dispositivo -> "Para onde quer ir hoje?"
+     * - Regressos/aberturas seguintes no mesmo dia -> "Para onde quer ir agora?"
+     */
+    static resolveDailyDestinationPrompt(
+        lastVisitDateKey: string | null | undefined,
+        now: Date = new Date()
+    ): { prompt: 'Para onde quer ir hoje?' | 'Para onde quer ir agora?'; todayKey: string; isFirstVisitToday: boolean } {
+        const yyyy = now.getFullYear();
+        const mm = String(now.getMonth() + 1).padStart(2, '0');
+        const dd = String(now.getDate()).padStart(2, '0');
+        const todayKey = `${yyyy}-${mm}-${dd}`;
+        const isFirstVisitToday = lastVisitDateKey !== todayKey;
+
+        return {
+            prompt: isFirstVisitToday ? 'Para onde quer ir hoje?' : 'Para onde quer ir agora?',
+            todayKey,
+            isFirstVisitToday,
+        };
+    }
 }

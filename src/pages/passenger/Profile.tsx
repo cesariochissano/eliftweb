@@ -4,6 +4,7 @@ import { ArrowLeft, User, Mail, Phone, Camera, Save, Users } from 'lucide-react'
 import { useNavigate } from 'react-router-dom';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
+import { EmergencyContactsCard } from '../../components/safety/EmergencyContactsCard';
 import { useAuthStore, type AuthProfile } from '../../stores/useAuthStore';
 
 interface EditableProfile extends AuthProfile {
@@ -95,25 +96,25 @@ export default function PassengerProfile() {
     }
 
     return (
-        <div className="min-h-dvh bg-white flex flex-col">
-            <header className="bg-white px-4 pb-3.5 pt-header-safe shadow-sm flex items-center gap-4 sticky top-0 z-10">
+        <div className="min-h-dvh bg-[#f7f8f6] flex flex-col">
+            <header className="bg-white px-4 pb-3.5 pt-header-safe border-b border-gray-200/80 flex items-center gap-3 sticky top-0 z-10">
                 <Button variant="ghost" size="icon" onClick={() => navigate(-1)} aria-label="Voltar">
-                    <ArrowLeft size={24} />
+                    <ArrowLeft size={22} />
                 </Button>
-                <h1 className="text-xl font-bold">Meu Perfil</h1>
+                <h1 className="text-lg font-extrabold text-[#101b0d]">Meu Perfil</h1>
             </header>
 
             <main className="flex-1 p-5 sm:p-6 pb-screen-safe">
-                <div className="flex flex-col items-center mb-8">
+                <div className="flex flex-col items-center mb-7">
                     <div className="relative group cursor-pointer">
-                        <div className="w-24 h-24 bg-gray-100 rounded-full flex items-center justify-center overflow-hidden border-4 border-white shadow-lg">
+                        <div className="w-24 h-24 bg-[#101b0d] rounded-full flex items-center justify-center overflow-hidden border-2 border-[#10d772] shadow-lg">
                             {profile?.avatar_url ? (
                                 <img src={profile.avatar_url} alt="Profile" className="w-full h-full object-cover" />
                             ) : (
-                                <User size={40} className="text-gray-400" />
+                                <User size={40} className="text-[#10d772]" />
                             )}
                         </div>
-                        <label htmlFor="file-upload" className="absolute bottom-0 right-0 p-2 bg-primary text-white rounded-full shadow-md hover:bg-green-600 transition-colors cursor-pointer">
+                        <label htmlFor="file-upload" className="absolute bottom-0 right-0 p-2 bg-[#10d772] text-[#101b0d] rounded-full shadow-md hover:bg-[#0ec266] transition-colors cursor-pointer">
                             <Camera size={16} />
                         </label>
                         <input
@@ -215,6 +216,8 @@ export default function PassengerProfile() {
                             <Mail size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                         </div>
                     </div>
+
+                    {profile?.id && <EmergencyContactsCard userId={profile.id} />}
 
                     {isAdmin && (
                         <Button

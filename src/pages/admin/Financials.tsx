@@ -98,8 +98,8 @@ export default function AdminFinancials() {
 
                     <div className="bg-gray-900 p-6 rounded-3xl border border-gray-800 shadow-lg shadow-gray-200">
                         <div className="text-gray-400 text-[10px] font-black uppercase tracking-widest mb-1">Lucro eLift (Comissões)</div>
-                        <div className="text-2xl font-black text-[#3ae012]">{stats.totalPlatformProfit.toLocaleString()} MT</div>
-                        <div className="flex items-center gap-1 text-[#3ae012]/60 text-xs font-bold mt-2">
+                        <div className="text-2xl font-black text-[#10d772]">{stats.totalPlatformProfit.toLocaleString()} MT</div>
+                        <div className="flex items-center gap-1 text-[#10d772]/60 text-xs font-bold mt-2">
                             <TrendingUp size={14} /> Margem saudável
                         </div>
                     </div>
@@ -195,7 +195,7 @@ export default function AdminFinancials() {
                                 </div>
                             </div>
 
-                            <Button className="w-full bg-[#3ae012] hover:bg-[#32c910] text-gray-900 font-black uppercase tracking-wider text-xs h-12 rounded-2xl">
+                            <Button className="w-full bg-[#10d772] hover:bg-[#0ec266] text-[#101b0d] font-black uppercase tracking-wider text-xs h-12 rounded-full">
                                 Conciliar Todas as Taxas
                             </Button>
                         </div>

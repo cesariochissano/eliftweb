@@ -1,5 +1,4 @@
 @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
 @import url('https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200');
 @import './styles/mobile-standards.css';
 
@@ -49,6 +48,10 @@
   .min-h-dvh {
     min-height: 100dvh;
   }
+
+  .tabular-nums-elift {
+    font-variant-numeric: tabular-nums;
+  }
 }
 
 @layer base {
@@ -73,7 +76,7 @@
     --elift-ink: #f3f7f2;
     --elift-muted: #9ca3af;
     --elift-accent: #10d772;
-    --elift-accent-strong: #3ae012;
+    --elift-accent-strong: #0a9e52;
     --elift-brand-green: #00fb71;
   }
 

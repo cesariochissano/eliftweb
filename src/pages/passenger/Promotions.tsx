@@ -72,7 +72,14 @@ export default function Promotions() {
                 .eq('user_id', user.id)
                 .eq('promo_code_id', promo.id);
 
-            if (!usageError && typeof userUsageCount === 'number' && userUsageCount >= maxPerUser) {
+            if (usageError) {
+                console.error('Promo user usage check failed:', usageError);
+                setStatus('error');
+                setMessage('Não foi possível verificar a elegibilidade deste código agora.');
+                return;
+            }
+
+            if (typeof userUsageCount === 'number' && userUsageCount >= maxPerUser) {
                 setStatus('error');
                 setMessage('Já atingiu o limite de utilizações para este código.');
                 return;
@@ -84,7 +91,14 @@ export default function Promotions() {
                     .select('id', { count: 'exact', head: true })
                     .eq('promo_code_id', promo.id);
 
-                if (!globalUsageError && typeof globalUsageCount === 'number' && globalUsageCount >= Number(promo.max_uses_global)) {
+                if (globalUsageError) {
+                    console.error('Promo global usage check failed:', globalUsageError);
+                    setStatus('error');
+                    setMessage('Não foi possível verificar a disponibilidade global do código.');
+                    return;
+                }
+
+                if (typeof globalUsageCount === 'number' && globalUsageCount >= Number(promo.max_uses_global)) {
                     setStatus('error');
                     setMessage('Este código promocional já atingiu o limite máximo global.');
                     return;
@@ -141,10 +155,10 @@ export default function Promotions() {
                 )}
 
                 <div className="text-center mb-8">
-                    <div className="w-20 h-20 bg-green-50 rounded-full flex items-center justify-center mx-auto mb-4">
-                        <Ticket size={32} className="text-[#3ae012]" />
+                    <div className="w-20 h-20 bg-[#10d772]/15 rounded-full flex items-center justify-center mx-auto mb-4">
+                        <Ticket size={32} className="text-[#0a9e52]" />
                     </div>
-                    <h2 className="text-xl font-bold text-[#101b0d] mb-2">Tem um código?</h2>
+                    <h2 className="text-xl font-extrabold text-[#101b0d] mb-2">Tem um código?</h2>
                     <p className="text-gray-500 text-sm">
                         Insira o código promocional para ganhar descontos na sua próxima viagem.
                     </p>
@@ -161,7 +175,7 @@ export default function Promotions() {
                                 setMessage('');
                             }}
                             placeholder="Inserir código"
-                            className="w-full h-14 bg-gray-50 border border-transparent focus:border-[#3ae012] focus:bg-white rounded-2xl px-4 font-bold text-center text-lg uppercase outline-none transition-all tracking-widest"
+                            className="w-full h-14 bg-[#f7f8f6] border border-gray-200/80 focus:border-[#10d772] focus:bg-white rounded-full px-5 font-bold text-center text-lg uppercase outline-none transition-all tracking-widest"
                         />
                     </div>
 
@@ -180,7 +194,7 @@ export default function Promotions() {
                     )}
 
                     <Button
-                        className="w-full h-14 rounded-2xl bg-[#101b0d] text-white hover:bg-black font-bold shadow-lg shadow-black/10 mt-4"
+                        className="w-full h-14 rounded-full bg-[#101b0d] text-white hover:bg-black font-bold shadow-lg shadow-black/10 mt-4"
                         onClick={() => void handleApply()}
                         disabled={!code.trim() || status === 'validating' || status === 'success'}
                     >

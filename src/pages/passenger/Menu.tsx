@@ -38,28 +38,28 @@ export default function Menu() {
             : undefined;
 
     const menuItems: Array<{ label: string; path: string; icon?: LucideIcon; badge?: string }> = [
-        { label: 'HISTÓRICO DE VIAGENS', path: '/passenger/trips' },
-        { label: 'CARTEIRA E PAGAMENTOS', path: '/passenger/wallet' },
-        { label: 'CÓDIGO PROMOCIONAL', path: '/passenger/promotions' },
-        { label: 'MELHORAR O MAPA', path: '/improve-map', icon: MapPinned, badge: improveMapBadge },
-        { label: 'SUPORTE', path: '/passenger/support' },
-        { label: 'DEFINIÇÕES', path: '/passenger/settings' },
+        { label: 'Histórico de Viagens', path: '/passenger/trips' },
+        { label: 'Carteira e Pagamentos', path: '/passenger/wallet' },
+        { label: 'Código Promocional', path: '/passenger/promotions' },
+        { label: 'Melhorar o Mapa', path: '/improve-map', icon: MapPinned, badge: improveMapBadge },
+        { label: 'Suporte', path: '/passenger/support' },
+        { label: 'Definições', path: '/passenger/settings' },
     ];
 
     if (profile?.role === 'DRIVER' || profile?.role === 'SUPER_ADMIN') {
-        menuItems.unshift({ label: 'PAINEL DO MOTORISTA', path: '/driver/dashboard', icon: Car });
+        menuItems.unshift({ label: 'Painel do Motorista', path: '/driver/dashboard', icon: Car });
     }
     if (profile?.role === 'FLEET_MANAGER' || profile?.role === 'SUPER_ADMIN') {
-        menuItems.unshift({ label: 'PAINEL DO FROTISTA', path: '/fleet/dashboard', icon: Truck });
+        menuItems.unshift({ label: 'Painel do Frotista', path: '/fleet/dashboard', icon: Truck });
     }
     if (profile?.role === 'SUPER_ADMIN' || profile?.role === 'SERVICE_ADMIN') {
-        menuItems.unshift({ label: 'PAINEL ADMIN', path: '/admin', icon: Shield });
+        menuItems.unshift({ label: 'Painel Admin', path: '/admin', icon: Shield });
     }
 
     return (
-        <div className="min-h-dvh bg-white flex flex-col font-sans pb-nav-safe">
-            {/* Header Section (Pure eLift Black) */}
-            <div className="bg-black pt-header-safe pb-9 px-6 flex flex-col items-center relative rounded-b-[2.5rem] shadow-sm">
+        <div className="min-h-dvh bg-[#f7f8f6] flex flex-col font-sans pb-nav-safe">
+            {/* Header Section (Contrast by Intent) */}
+            <div className="bg-[#101b0d] pt-header-safe pb-8 px-6 flex flex-col items-center relative rounded-b-[2.5rem] shadow-sm">
                 <button
                     type="button"
                     onClick={() => navigate(-1)}
@@ -71,27 +71,24 @@ export default function Menu() {
 
                 {/* Avatar */}
                 <div className="relative mb-4 mt-8">
-                    <div className="w-28 h-28 rounded-full bg-neutral-900 border-4 border-black overflow-hidden shadow-lg flex items-center justify-center ring-2 ring-white/15">
+                    <div className="w-24 h-24 rounded-full bg-black/50 border-2 border-[#10d772] overflow-hidden shadow-lg flex items-center justify-center">
                         {profile?.avatar_url ? (
                             <img src={profile.avatar_url} alt={fullName} className="w-full h-full object-cover" />
                         ) : (
-                            <span className="text-4xl font-bold text-primary">{initials}</span>
+                            <span className="text-3xl font-black text-[#10d772]">{initials}</span>
                         )}
                     </div>
                     <button
                         type="button"
                         onClick={() => navigate('/passenger/profile')}
                         aria-label="Editar perfil"
-                        className="absolute top-0 right-0 bg-primary text-black p-2 rounded-full shadow-md hover:bg-primary-dark transition-colors"
+                        className="absolute -bottom-1 -right-1 bg-[#10d772] text-[#101b0d] p-2 rounded-full shadow-md hover:bg-[#0ec266] transition-colors"
                     >
-                        <Pencil size={16} />
+                        <Pencil size={15} />
                     </button>
                 </div>
 
-                {/* User Info */}
-                <h1 className="text-2xl font-bold text-white mb-1 capitalize">
-                    {fullName}
-                </h1>
+                <h1 className="text-2xl font-black text-white mb-0.5 capitalize">{fullName}</h1>
                 {contactLine && (
                     <p className="text-gray-400 text-sm font-medium">
                         {contactLine}
@@ -104,27 +101,28 @@ export default function Menu() {
                 <div className="max-w-lg mx-auto mb-5">
                     <PwaInstallCard />
                 </div>
-                <div className="max-w-lg mx-auto flex flex-col gap-3">
+                <div className="max-w-lg mx-auto flex flex-col gap-2.5">
                     {menuItems.map((item) => {
                         const Icon = item.icon;
                         return (
                             <button
                                 key={item.path}
+                                type="button"
                                 onClick={() => navigate(item.path)}
-                                className="group flex items-center justify-between w-full p-5 hover:bg-gray-50 rounded-2xl transition-all duration-200 border border-transparent hover:border-gray-100 bg-white shadow-sm hover:shadow-md"
+                                className="group flex items-center justify-between w-full px-5 py-4 hover:border-[#10d772]/50 rounded-3xl transition-all duration-200 border border-gray-200/80 bg-white shadow-sm"
                             >
-                                <span className="flex items-center gap-3 text-sm font-bold tracking-widest uppercase text-[#121212]">
-                                    {Icon && <Icon size={18} className="text-[#10d772]" />}
+                                <span className="flex items-center gap-3 text-sm font-extrabold text-[#101b0d]">
+                                    {Icon && <Icon size={18} className="text-[#0a9e52]" />}
                                     {item.label}
                                 </span>
 
                                 <span className="flex items-center gap-2">
                                     {item.badge && (
-                                        <span className="px-2 py-0.5 rounded-full bg-[#10d772]/15 text-[#0a9e52] text-[11px] font-extrabold tracking-normal">
+                                        <span className="px-2.5 py-0.5 rounded-full bg-[#10d772]/15 text-[#0a9e52] text-[11px] font-extrabold">
                                             {item.badge}
                                         </span>
                                     )}
-                                    <ChevronRight size={20} className="text-gray-300 group-hover:text-primary transition-colors" />
+                                    <ChevronRight size={18} className="text-gray-300 group-hover:text-[#0a9e52] transition-colors" />
                                 </span>
                             </button>
                         );
@@ -137,9 +135,9 @@ export default function Menu() {
                 <button
                     type="button"
                     onClick={() => void handleSignOut()}
-                    className="flex items-center justify-center gap-2 w-full text-red-500 font-bold text-sm hover:bg-red-50 p-4 rounded-xl transition-all"
+                    className="flex items-center justify-center gap-2 w-full text-red-600 font-bold text-sm bg-white border border-red-200/80 hover:bg-red-50 h-12 rounded-full transition-all"
                 >
-                    <LogOut size={18} />
+                    <LogOut size={17} />
                     Terminar Sessão
                 </button>
             </div>

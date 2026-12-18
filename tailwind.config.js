@@ -15,8 +15,8 @@ export default {
     },
     extend: {
       colors: {
-        primary: "#3ae012",
-        "primary-dark": "#2db50e",
+        primary: "#10d772",
+        "primary-dark": "#0a9e52",
         "text-main": "#101b0d",
         "text-muted": "#6b7280",
       },

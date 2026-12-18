@@ -3,7 +3,7 @@ import type { ComponentType } from 'react';
 interface ServiceCardProps {
     title: string;
     description: string;
-    icon: ComponentType<any>;
+    icon: ComponentType<{ size?: number; strokeWidth?: number; className?: string }>;
     selected: boolean;
     onClick: () => void;
     price?: string;
@@ -14,17 +14,17 @@ export function ServiceCard({ title, description, icon: Icon, selected, onClick,
         <button
             onClick={onClick}
             className={`
-                relative flex flex-col items-center justify-between p-3 rounded-2xl cursor-pointer transition-all duration-300 outline-none
+                relative flex flex-col items-center justify-between p-3 rounded-3xl cursor-pointer transition-all duration-300 outline-none
                 ${selected
-                    ? 'bg-green-50/50 border-[3px] border-[#3ae012] shadow-sm'
-                    : 'bg-white border border-gray-100 shadow-sm hover:border-gray-200'
+                    ? 'bg-[#10d772]/10 border-2 border-[#10d772] shadow-sm'
+                    : 'bg-white border border-gray-200/80 shadow-sm hover:border-[#10d772]/50'
                 }
                 min-w-[140px] h-[170px]
             `}
         >
             <div className={`
-                w-12 h-12 rounded-xl flex items-center justify-center mb-2 transition-colors
-                ${selected ? 'bg-[#3ae012] text-white' : 'bg-green-50 text-[#3ae012]'}
+                w-12 h-12 rounded-2xl flex items-center justify-center mb-2 transition-colors
+                ${selected ? 'bg-[#101b0d] text-[#10d772]' : 'bg-[#f7f8f6] text-[#0a9e52]'}
             `}>
                 <Icon size={26} strokeWidth={2.5} />
             </div>

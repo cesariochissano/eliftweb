@@ -68,10 +68,10 @@ interface RouteData {
 
 const DEFAULT_MAPUTO_CENTER: [number, number] = [32.5732, -25.9692]; // [lng, lat]
 const ROUTE_SOURCE_ID = 'elift-route-source';
-const ROUTE_SHADOW_LAYER_ID = 'elift-route-shadow';
 const ROUTE_CASING_LAYER_ID = 'elift-route-casing';
 const ROUTE_CORE_LAYER_ID = 'elift-route-core';
 const ROUTE_OFFER_LAYER_ID = 'elift-route-offer';
+const BUILDINGS_3D_LAYER_ID = 'elift-3d-buildings';
 
 const OFFER_DASH_SEQUENCE: number[][] = [
     [0, 3, 2],
@@ -110,7 +110,6 @@ function ensureRouteLayers(map: maplibregl.Map): void {
     if (!map.getSource(ROUTE_SOURCE_ID)) {
         map.addSource(ROUTE_SOURCE_ID, {
             type: 'geojson',
-            lineMetrics: true,
             data: {
                 type: 'FeatureCollection',
                 features: [],
@@ -120,27 +119,6 @@ function ensureRouteLayers(map: maplibregl.Map): void {
 
     const beforeId = findFirstSymbolLayerId((style.layers || []) as MapLibreLayerLike[]);
     const spec = getRoutePaintSpec('trip');
-
-    if (!map.getLayer(ROUTE_SHADOW_LAYER_ID)) {
-        map.addLayer(
-            {
-                id: ROUTE_SHADOW_LAYER_ID,
-                type: 'line',
-                source: ROUTE_SOURCE_ID,
-                layout: {
-                    'line-join': 'round',
-                    'line-cap': 'round',
-                    visibility: 'none',
-                },
-                paint: {
-                    'line-color': spec.shadowColor,
-                    'line-width': spec.shadowWidth,
-                    'line-blur': 2.5,
-                },
-            },
-            beforeId
-        );
-    }
 
     if (!map.getLayer(ROUTE_CASING_LAYER_ID)) {
         map.addLayer(
@@ -175,7 +153,7 @@ function ensureRouteLayers(map: maplibregl.Map): void {
                 },
                 paint: {
                     'line-width': spec.coreWidth,
-                    'line-gradient': spec.coreGradient as maplibregl.ExpressionSpecification,
+                    'line-color': spec.coreColor,
                 },
             },
             beforeId
@@ -232,7 +210,8 @@ export default function Map({
 
     const [routeData, setRouteData] = useState<RouteData | null>(null);
     const [recenterSignal, setRecenterSignal] = useState(0);
-    const [is3dEnabled, setIs3dEnabled] = useState(true);
+    // Passenger defaults to fast 2D; Driver active navigation defaults to 3D with manual 2D/3D toggle
+    const [is3dEnabled, setIs3dEnabled] = useState(() => Boolean(followDriver));
     const [rerouteNonce, setRerouteNonce] = useState(0);
 
     const lastCameraKeyRef = useRef<string>('');
@@ -337,13 +316,18 @@ export default function Map({
     );
     const currentBounds = activeRoute?.bounds ?? null;
 
+    const isNavDriverMode = Boolean(followDriver || onTurnByTurnProgress);
+
     const focusPoint = useMemo(() => {
         if (isValidCoordPair(pickingLocation)) return pickingLocation;
+        if (isNavDriverMode && (isAccepted || isArrived || isTripInProgress) && isValidCoordPair(driverLocation)) {
+            return driverLocation;
+        }
         if (isValidCoordPair(pickupLocation)) return pickupLocation;
         if (isValidCoordPair(userLocation)) return userLocation;
         if (isValidCoordPair(driverLocation)) return driverLocation;
         return null;
-    }, [pickingLocation, pickupLocation, userLocation, driverLocation]);
+    }, [pickingLocation, isNavDriverMode, isAccepted, isArrived, isTripInProgress, pickupLocation, userLocation, driverLocation]);
 
     const routeEtaMinutes =
         routeConfig.mode === 'offer'
@@ -387,10 +371,11 @@ export default function Map({
                     container: containerRef.current,
                     style: style as unknown as maplibregl.StyleSpecification,
                     center: startCenter,
-                    zoom: previewMode ? 15.8 : 16,
-                    pitch: previewMode ? 28 : 30,
+                    zoom: previewMode ? 15.8 : (followDriver ? 17.5 : 15.8),
+                    pitch: is3dEnabled ? (followDriver ? 54 : 26) : 0,
                     bearing: 0,
                     interactive: !previewMode,
+                    fadeDuration: 150,
                     attributionControl: previewMode ? false : { compact: true },
                     canvasContextAttributes: { antialias: true },
                 });
@@ -404,6 +389,9 @@ export default function Map({
             const handleStyleReady = () => {
                 if (!map || !isMounted) return;
                 ensureRouteLayers(map);
+                if (map.getLayer(BUILDINGS_3D_LAYER_ID)) {
+                    map.setLayoutProperty(BUILDINGS_3D_LAYER_ID, 'visibility', is3dEnabled ? 'visible' : 'none');
+                }
                 setMapInstance(map);
                 setStyleRevision((r) => r + 1);
             };
@@ -529,7 +517,7 @@ export default function Map({
 
         if (displayedCoordsLngLat.length < 2) {
             source.setData({ type: 'FeatureCollection', features: [] });
-            for (const layerId of [ROUTE_SHADOW_LAYER_ID, ROUTE_CASING_LAYER_ID, ROUTE_CORE_LAYER_ID, ROUTE_OFFER_LAYER_ID]) {
+            for (const layerId of [ROUTE_CASING_LAYER_ID, ROUTE_CORE_LAYER_ID, ROUTE_OFFER_LAYER_ID]) {
                 if (mapInstance.getLayer(layerId)) {
                     mapInstance.setLayoutProperty(layerId, 'visibility', 'none');
                 }
@@ -554,11 +542,6 @@ export default function Map({
         const spec = getRoutePaintSpec(routeConfig.mode);
         const isOffer = routeConfig.mode === 'offer';
 
-        if (mapInstance.getLayer(ROUTE_SHADOW_LAYER_ID)) {
-            mapInstance.setPaintProperty(ROUTE_SHADOW_LAYER_ID, 'line-color', spec.shadowColor);
-            mapInstance.setPaintProperty(ROUTE_SHADOW_LAYER_ID, 'line-width', spec.shadowWidth);
-            mapInstance.setLayoutProperty(ROUTE_SHADOW_LAYER_ID, 'visibility', 'visible');
-        }
         if (mapInstance.getLayer(ROUTE_CASING_LAYER_ID)) {
             mapInstance.setPaintProperty(ROUTE_CASING_LAYER_ID, 'line-color', spec.casingColor);
             mapInstance.setPaintProperty(ROUTE_CASING_LAYER_ID, 'line-width', spec.casingWidth);
@@ -566,11 +549,7 @@ export default function Map({
         }
         if (mapInstance.getLayer(ROUTE_CORE_LAYER_ID)) {
             mapInstance.setPaintProperty(ROUTE_CORE_LAYER_ID, 'line-width', spec.coreWidth);
-            mapInstance.setPaintProperty(
-                ROUTE_CORE_LAYER_ID,
-                'line-gradient',
-                spec.coreGradient as maplibregl.ExpressionSpecification
-            );
+            mapInstance.setPaintProperty(ROUTE_CORE_LAYER_ID, 'line-color', spec.coreColor);
             mapInstance.setLayoutProperty(ROUTE_CORE_LAYER_ID, 'visibility', isOffer ? 'none' : 'visible');
         }
         if (mapInstance.getLayer(ROUTE_OFFER_LAYER_ID)) {
@@ -600,7 +579,7 @@ export default function Map({
         if (mapInstance && followDriver) {
             mapInstance.easeTo({
                 center: [driverLocation.lng, driverLocation.lat],
-                zoom: 17.3,
+                zoom: 17.6,
                 pitch: is3dEnabled ? 54 : 0,
                 bearing: driverBearing,
                 duration: 600,
@@ -634,7 +613,7 @@ export default function Map({
                     lastCameraKeyRef.current = key;
                     mapInstance.easeTo({
                         center: [driverLocation.lng, driverLocation.lat],
-                        zoom: 17.3,
+                        zoom: 17.6,
                         pitch: is3dEnabled ? 54 : 0,
                         bearing: driverBearing,
                         duration: 750,
@@ -643,20 +622,32 @@ export default function Map({
                 return;
             }
 
-            mapInstance.fitBounds(currentBounds, {
-                padding: { top: 68, right: 44, bottom: Math.max(60, bottomPadding), left: 44 },
-                pitch: is3dEnabled ? 30 : 0,
-                bearing: 0,
-                maxZoom: 16.8,
-                duration: 750,
-            });
-            lastCameraKeyRef.current = `bounds:${activeRouteKey}`;
+            const boundsKey = `bounds:${activeRouteKey}:${Math.round(bottomPadding)}`;
+            if (lastCameraKeyRef.current !== boundsKey) {
+                lastCameraKeyRef.current = boundsKey;
+                mapInstance.fitBounds(currentBounds, {
+                    padding: { top: 68, right: 44, bottom: Math.max(60, bottomPadding), left: 44 },
+                    pitch: is3dEnabled ? 28 : 0,
+                    bearing: 0,
+                    maxZoom: 16.8,
+                    duration: 750,
+                });
+            }
             return;
         }
 
         if (focusPoint) {
-            const zoomTarget = previewMode ? 15.8 : isRequesting ? 15.5 : isArrived ? 17.6 : 16.2;
-            const pitchTarget = is3dEnabled ? 28 : 0;
+            const zoomTarget = previewMode
+                ? 15.8
+                : isNavDriverMode && (isAccepted || isArrived || isTripInProgress)
+                    ? 17.6
+                    : isRequesting
+                        ? 15.5
+                        : isArrived
+                            ? 17.6
+                            : 16.0;
+            const pitchTarget = is3dEnabled ? (isNavDriverMode ? 54 : 26) : 0;
+            const bearingTarget = isNavDriverMode && followDriver ? driverBearing : 0;
             const key = `focus:${previewMode ? 'home' : tripStatus || 'IDLE'}:${focusPoint.lat.toFixed(4)},${focusPoint.lng.toFixed(4)}:${is3dEnabled}`;
             if (lastCameraKeyRef.current !== key) {
                 const isFirstHomeSnap = previewMode && lastCameraKeyRef.current === '';
@@ -666,14 +657,14 @@ export default function Map({
                         center: [focusPoint.lng, focusPoint.lat],
                         zoom: zoomTarget,
                         pitch: pitchTarget,
-                        bearing: 0,
+                        bearing: bearingTarget,
                     });
                 } else {
                     mapInstance.easeTo({
                         center: [focusPoint.lng, focusPoint.lat],
                         zoom: zoomTarget,
                         pitch: pitchTarget,
-                        bearing: 0,
+                        bearing: bearingTarget,
                         duration: 750,
                     });
                 }
@@ -689,17 +680,23 @@ export default function Map({
         previewMode,
         tripStatus,
         isRequesting,
+        isAccepted,
         isArrived,
+        isTripInProgress,
+        isNavDriverMode,
         followDriver,
         driverLocation,
         driverBearing,
         is3dEnabled,
     ]);
 
-    // Sync pitch instantly when toggling 3D/2D button manually
+    // Sync pitch & 3D buildings visibility instantly when toggling 3D/2D button manually
     useEffect(() => {
         if (!mapInstance || previewMode) return;
-        const targetPitch = is3dEnabled ? (followDriver ? 54 : 30) : 0;
+        if (mapInstance.getLayer(BUILDINGS_3D_LAYER_ID)) {
+            mapInstance.setLayoutProperty(BUILDINGS_3D_LAYER_ID, 'visibility', is3dEnabled ? 'visible' : 'none');
+        }
+        const targetPitch = is3dEnabled ? (followDriver ? 54 : 26) : 0;
         mapInstance.easeTo({
             pitch: targetPitch,
             bearing: is3dEnabled && followDriver ? driverBearing : 0,
@@ -707,7 +704,7 @@ export default function Map({
         });
         // Triggered intentionally only when user toggles 3D/2D
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [is3dEnabled]);
+    }, [is3dEnabled, styleRevision]);
 
     // Recenter button effect
     useEffect(() => {
@@ -715,7 +712,7 @@ export default function Map({
         if (followDriver && isValidCoordPair(driverLocation)) {
             mapInstance.easeTo({
                 center: [driverLocation.lng, driverLocation.lat],
-                zoom: 17.3,
+                zoom: 17.6,
                 pitch: is3dEnabled ? 54 : 0,
                 bearing: driverBearing,
                 duration: 600,

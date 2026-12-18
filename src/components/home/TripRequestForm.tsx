@@ -1075,7 +1075,7 @@ export function TripRequestForm({
                                         }`}
                                     >
                                         <div className="flex items-center gap-3 min-w-0">
-                                            <div className="w-13 h-9 flex items-center justify-center shrink-0">
+                                            <div className="w-[52px] h-9 flex items-center justify-center shrink-0">
                                                 <img
                                                     src={service.image}
                                                     alt={service.title}
@@ -1214,7 +1214,7 @@ export function TripRequestForm({
 
                         <button
                             type="button"
-                            className="w-full h-12 bg-[#101b0d] hover:bg-black text-white rounded-2xl font-bold text-[15px] shadow-md active:scale-[0.99] transition-all flex items-center justify-center disabled:opacity-50"
+                            className="w-full h-12 bg-[#101b0d] hover:bg-black text-white rounded-full font-bold text-[15px] shadow-md active:scale-[0.99] transition-all flex items-center justify-center disabled:opacity-50 tabular-nums-elift"
                             onClick={() => void handleRequest()}
                             disabled={!displayedOrderSummary || isCalculating || isActionLoading}
                         >

@@ -115,6 +115,7 @@ export default function DriverDocuments() {
             const { data: { user } } = await supabase.auth.getUser();
             if (!user) return;
 
+            const nextStatus = documents.status === 'APPROVED' ? 'APPROVED' : 'PENDING';
             const payload: Record<string, unknown> = {
                 id: user.id,
                 vehicle_make: vehicleMake.trim(),
@@ -122,7 +123,7 @@ export default function DriverDocuments() {
                 vehicle_plate: vehiclePlate.trim().toUpperCase(),
                 vehicle_color: vehicleColor.trim(),
                 service_type: serviceType,
-                document_status: 'PENDING',
+                document_status: nextStatus,
             };
 
             const { error } = await supabase
@@ -130,6 +131,7 @@ export default function DriverDocuments() {
                 .upsert(payload, { onConflict: 'id' });
 
             if (error) throw error;
+            setDocuments((prev) => ({ ...prev, status: nextStatus }));
             setFeedback({ type: 'ok', text: 'Dados da viatura gravados com sucesso.' });
         } catch (error) {
             setFeedback({ type: 'error', text: formatSupabaseError(error, 'Erro ao gravar dados da viatura.') });
@@ -194,7 +196,7 @@ export default function DriverDocuments() {
 
     return (
         <div className="min-h-dvh bg-[#f7f8f6] flex flex-col">
-            <header className="bg-white px-4 py-3.5 pt-safe border-b border-gray-200/80 flex items-center justify-between gap-3 sticky top-0 z-10">
+            <header className="bg-white px-4 pb-3.5 pt-header-safe border-b border-gray-200/80 flex items-center justify-between gap-3 sticky top-0 z-10">
                 <div className="flex items-center gap-3">
                     <Button variant="ghost" size="icon" onClick={() => navigate(-1)} aria-label="Voltar">
                         <ArrowLeft size={22} />
