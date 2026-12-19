@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
+import { useAuthStore } from '../../stores/useAuthStore';
 import { Users, Truck, DollarSign, Map as MapIcon, LogOut, Wrench, Link as LinkIcon, Home, Menu, X, BarChart3, Star } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { useNavigate } from 'react-router-dom';
@@ -122,8 +123,8 @@ export default function FleetDashboard() {
     }, [view, fleet?.id]);
 
     const handleLogout = async () => {
-        await supabase.auth.signOut();
-        navigate('/');
+        await useAuthStore.getState().logout('local');
+        navigate('/', { replace: true });
     };
 
     return (

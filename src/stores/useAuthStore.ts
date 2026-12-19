@@ -1,6 +1,16 @@
 import { create } from 'zustand';
 import { supabase } from '../lib/supabase';
 import { getDefaultRouteForRole, needsRoleSelection, type UserRole } from './auth-role';
+import { useDriverStore } from './useDriverStore';
+import { useTripStore } from './useTripStore';
+import {
+    ELIFT_AUTH_STORAGE_KEY,
+    executeScopedSignOut,
+    resolveProfileOnFetchError,
+    shouldClearStoresForUserChange,
+    type ExecuteScopedSignOutResult,
+    type SignOutScope,
+} from './auth-session-core';
 
 export { getDefaultRouteForRole, needsRoleSelection, type UserRole };
 
@@ -25,6 +35,10 @@ export interface AuthProfile {
     [key: string]: unknown;
 }
 
+interface SetUserOptions {
+    skipProfileFetch?: boolean;
+}
+
 interface AuthState {
     user: AuthUser | null;
     profile: AuthProfile | null;
@@ -35,9 +49,34 @@ interface AuthState {
     // Actions
     fetchProfile: (userId: string) => Promise<AuthProfile | null>;
     setProfile: (profile: AuthProfile | null) => void;
-    setUser: (user: AuthUser | null) => void;
+    setUser: (user: AuthUser | null, options?: SetUserOptions) => void;
     setLoading: (loading: boolean) => void;
-    logout: () => Promise<void>;
+    clearClientAuthState: () => Promise<void>;
+    logout: (scope?: SignOutScope) => Promise<ExecuteScopedSignOutResult>;
+    revokeOtherSessions: () => Promise<ExecuteScopedSignOutResult>;
+}
+
+async function clearDomainStoresLocally(): Promise<void> {
+    try {
+        await useTripStore.getState().clearSessionState();
+    } catch {
+        // Ignore teardown failures during offline logout
+    }
+
+    useDriverStore.setState({
+        isOnline: false,
+        isLocationTracking: false,
+        incomingRequests: [],
+    });
+
+    if (typeof window !== 'undefined') {
+        try {
+            window.localStorage.removeItem('trip-storage');
+            window.sessionStorage.removeItem('driver-session-storage');
+        } catch {
+            // Ignore restricted storage contexts
+        }
+    }
 }
 
 export const useAuthStore = create<AuthState>((set, get) => ({
@@ -54,7 +93,17 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             .eq('id', userId)
             .maybeSingle();
 
+        const activeUserId = get().user?.id;
+        if (activeUserId && activeUserId !== userId) {
+            return null;
+        }
+
         if (error) {
+            const preservedProfile = resolveProfileOnFetchError(activeUserId, get().profile, userId);
+            if (preservedProfile) {
+                set({ profile: preservedProfile, profileError: null, loading: false, initialized: true });
+                return preservedProfile;
+            }
             set({ profile: null, profileError: error.message, loading: false, initialized: true });
             return null;
         }
@@ -65,19 +114,60 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
     setProfile: (profile) => set({ profile, profileError: null, loading: false, initialized: true }),
 
-    setUser: (user) => {
-        set({ user, profileError: null });
-        if (user) {
-            void get().fetchProfile(user.id);
-        } else {
-            set({ profile: null, profileError: null, loading: false, initialized: true });
+    setUser: (user, options) => {
+        const previousUserId = get().user?.id ?? useTripStore.getState().userId ?? null;
+        const userChanged = shouldClearStoresForUserChange(previousUserId, user?.id ?? null);
+
+        if (!user) {
+            if (userChanged) {
+                void clearDomainStoresLocally();
+            }
+            set({ user: null, profile: null, profileError: null, loading: false, initialized: true });
+            return;
         }
+
+        if (userChanged) {
+            void clearDomainStoresLocally();
+        }
+
+        const existingProfile = userChanged ? null : get().profile;
+        const hasSameLoadedProfile = Boolean(existingProfile && existingProfile.id === user.id);
+
+        set({
+            user,
+            profile: existingProfile,
+            profileError: null,
+            ...(options?.skipProfileFetch && hasSameLoadedProfile ? { loading: false, initialized: true } : {}),
+        });
+
+        if (options?.skipProfileFetch && hasSameLoadedProfile) {
+            return;
+        }
+
+        void get().fetchProfile(user.id);
     },
 
     setLoading: (loading) => set({ loading }),
 
-    logout: async () => {
-        await supabase.auth.signOut();
-        set({ user: null, profile: null, profileError: null, loading: false });
-    }
+    clearClientAuthState: async () => {
+        await clearDomainStoresLocally();
+        set({ user: null, profile: null, profileError: null, loading: false, initialized: true });
+    },
+
+    logout: async (scope: SignOutScope = 'local') => {
+        const storage = typeof window !== 'undefined' ? window.localStorage : undefined;
+        return executeScopedSignOut({
+            signOutFn: (signOutOptions) => supabase.auth.signOut(signOutOptions),
+            scope,
+            storage,
+            storageKey: ELIFT_AUTH_STORAGE_KEY,
+            onLocalCleanup: async () => {
+                await get().clearClientAuthState();
+            },
+        });
+    },
+
+    revokeOtherSessions: async () => {
+        return get().logout('others');
+    },
 }));

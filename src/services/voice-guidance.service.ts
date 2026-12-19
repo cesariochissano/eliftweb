@@ -105,6 +105,36 @@ class VoiceGuidanceController {
             // Ignore browser AudioContext autoplay restrictions
         }
     }
+
+    unlockAudio(): void {
+        if (typeof window === 'undefined') return;
+        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtx) {
+            try {
+                const ctx = new AudioCtx();
+                if (ctx.state === 'suspended') {
+                    void ctx.resume().catch(() => undefined);
+                }
+                const buffer = ctx.createBuffer(1, 1, 22050);
+                const source = ctx.createBufferSource();
+                source.buffer = buffer;
+                source.connect(ctx.destination);
+                source.start(0);
+                window.setTimeout(() => {
+                    void ctx.close().catch(() => undefined);
+                }, 150);
+            } catch {
+                // Ignore restricted autoplay context
+            }
+        }
+        if ('speechSynthesis' in window) {
+            try {
+                window.speechSynthesis.getVoices();
+            } catch {
+                // Ignore speech synthesis errors
+            }
+        }
+    }
 }
 
 export const VoiceGuidanceService = new VoiceGuidanceController();

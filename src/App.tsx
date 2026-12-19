@@ -3,6 +3,7 @@ import { AnimatePresence } from 'framer-motion';
 import { BrowserRouter, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { supabase } from './lib/supabase';
 import { getDefaultRouteForRole, needsRoleSelection, useAuthStore, type AuthUser } from './stores/useAuthStore';
+import { getCleanHistoryPath } from './stores/auth-session-core';
 import { useTripStore } from './stores/useTripStore';
 import ProtectedRoute from './components/auth/ProtectedRoute';
 import PwaUpdateBanner from './components/pwa/PwaUpdateBanner';
@@ -59,10 +60,19 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
   const location = useLocation();
 
   useEffect(() => {
+    const cleanAuthUrlIfNeeded = () => {
+      if (typeof window === 'undefined') return;
+      const cleanPath = getCleanHistoryPath(window.location.href);
+      if (cleanPath) {
+        window.history.replaceState(null, '', cleanPath);
+      }
+    };
+
     // 1. Initial Session Check
     supabase.auth.getSession().then(({ data: { session } }: { data: { session: { user: AuthUser } | null } }) => {
       if (session) {
         setUser(session.user);
+        cleanAuthUrlIfNeeded();
       } else {
         setLoading(false);
         if (!PUBLIC_ROUTES.has(window.location.pathname)) {
@@ -72,18 +82,36 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
     });
 
     // 2. Auth State Listener
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event: string, session: { user: AuthUser } | null) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event: string, session: { user: AuthUser } | null) => {
       if (session) {
+        if (event === 'TOKEN_REFRESHED') {
+          setUser(session.user, { skipProfileFetch: true });
+          return;
+        }
         setUser(session.user);
+        cleanAuthUrlIfNeeded();
       } else {
-        setUser(null);
+        void useAuthStore.getState().clearClientAuthState();
         if (!PUBLIC_ROUTES.has(window.location.pathname)) {
           navigate('/');
         }
       }
     });
 
-    return () => subscription.unsubscribe();
+    // 3. Keep JWT auto-refresh aligned with mobile PWA foreground/background lifecycle
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void supabase.auth?.startAutoRefresh?.();
+      } else {
+        void supabase.auth?.stopAutoRefresh?.();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      subscription.unsubscribe();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, [navigate, setLoading, setUser]);
 
   useEffect(() => {

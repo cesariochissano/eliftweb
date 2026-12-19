@@ -24,6 +24,8 @@ import { ServiceGrid } from './ServiceGrid';
 import { PassengerBottomNav } from '../navigation/PassengerBottomNav';
 import { PwaInstallPromptBanner } from '../pwa/PwaInstallPromptBanner';
 import { EliftIntelligence } from '../../lib/elift-intelligence';
+import type { GeoPermissionState } from '../../hooks/geolocation-core';
+import { formatApproximateRadiusLabel } from '../../hooks/geolocation-core';
 import { supabase } from '../../lib/supabase';
 import bannerVehiclesImg from '../../assets/3d/banner_delivery_vehicles.png';
 import type { SavedPlace } from '../../types/trip';
@@ -66,7 +68,11 @@ interface HomeDashboardProps {
     userCoords: { lat: number; lng: number } | null;
     isGeolocationLoading?: boolean;
     geolocationError?: string | null;
+    gpsAccuracy?: number | null;
+    isGpsApproximate?: boolean;
+    gpsPermissionState?: GeoPermissionState;
     onRetryGps?: () => void;
+    onOpenPermissionHelp?: () => void;
     onEditPickupClick: () => void;
     onServiceSelect: (id: string) => void;
     onRequestClick: () => void;
@@ -104,7 +110,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     userCoords,
     isGeolocationLoading = false,
     geolocationError = null,
+    gpsAccuracy = null,
+    isGpsApproximate = false,
+    gpsPermissionState = 'unknown',
     onRetryGps,
+    onOpenPermissionHelp,
     onEditPickupClick,
     onServiceSelect,
     onRequestClick,
@@ -192,20 +202,34 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     const homePlace = savedPlaces.find((p) => p.type === 'home') || null;
     const workPlace = savedPlaces.find((p) => p.type === 'work') || null;
 
+    const approxRadiusLabel = formatApproximateRadiusLabel(gpsAccuracy);
+
     const shortLocationLabel = useMemo(() => {
-        if (geolocationError) return 'Activar localização GPS';
+        if (geolocationError) {
+            return gpsPermissionState === 'denied' ? 'Activar localização exacta' : 'Activar localização GPS';
+        }
         if (isGeolocationLoading && !userCoords) return 'A localizar posição actual...';
         const parts = currentAddress
             .split(',')
             .map((p) => p.trim())
             .filter(Boolean);
-        if (parts.length >= 2) return `${parts[0]}, ${parts[1]}`;
-        return parts[0] || 'Maputo';
-    }, [currentAddress, geolocationError, isGeolocationLoading, userCoords]);
+        const baseLabel = parts.length >= 2 ? `${parts[0]}, ${parts[1]}` : (parts[0] || 'Maputo');
+        if (isGpsApproximate && approxRadiusLabel) {
+            return `${baseLabel} · GPS aprox. (${approxRadiusLabel})`;
+        }
+        return baseLabel;
+    }, [approxRadiusLabel, currentAddress, geolocationError, gpsPermissionState, isGeolocationLoading, isGpsApproximate, userCoords]);
 
     const handleGpsActionClick = () => {
-        if (geolocationError && onRetryGps) {
+        if ((geolocationError || isGpsApproximate) && onOpenPermissionHelp && gpsPermissionState === 'denied') {
+            onOpenPermissionHelp();
+            return;
+        }
+        if ((geolocationError || isGpsApproximate) && onRetryGps) {
             onRetryGps();
+            if (isGpsApproximate && onOpenPermissionHelp) {
+                onOpenPermissionHelp();
+            }
             return;
         }
         onEditPickupClick();
@@ -265,14 +289,21 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     <button
                         type="button"
                         onClick={handleGpsActionClick}
-                        aria-label={geolocationError ? 'Tentar obter GPS novamente' : 'Editar ponto de partida'}
-                        className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-colors active:scale-95 ${
+                        aria-label={
                             geolocationError
+                                ? 'Tentar obter GPS novamente'
+                                : isGpsApproximate
+                                    ? 'GPS aproximado — recalibrar localização exacta'
+                                    : 'Editar ponto de partida'
+                        }
+                        title={isGpsApproximate ? 'GPS aproximado — toque para recalibrar' : undefined}
+                        className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-colors active:scale-95 ${
+                            geolocationError || isGpsApproximate
                                 ? 'bg-amber-50 text-amber-700'
                                 : 'bg-[#f3f5f2] text-[#101b0d] hover:bg-gray-200'
                         }`}
                     >
-                        {geolocationError ? <RotateCcw size={14} /> : <Navigation size={14} />}
+                        {geolocationError || isGpsApproximate ? <RotateCcw size={14} /> : <Navigation size={14} />}
                     </button>
                 </div>
 

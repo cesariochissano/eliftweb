@@ -69,7 +69,7 @@ export default function ImproveMap() {
     const navigate = useNavigate();
     const location = useLocation();
     const openMyPlacesInitial = Boolean((location.state as { openMyPlaces?: boolean } | null)?.openMyPlaces);
-    const { latitude, longitude } = useGeolocation();
+    const { latitude, longitude } = useGeolocation(true);
     const userCoords = useMemo(
         () =>
             typeof latitude === 'number'

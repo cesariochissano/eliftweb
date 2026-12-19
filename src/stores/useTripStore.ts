@@ -94,7 +94,8 @@ interface TripState {
     subscribeToTrips: () => void;
     mapTripToDetails: (trip: Record<string, unknown> | TripDbRow) => TripDetails;
 
-    // Auth
+    // Auth / Local Session Cleanup
+    clearSessionState: () => Promise<void>;
     logout: () => Promise<void>;
 }
 
@@ -102,6 +103,23 @@ let activeTripsChannel: ReturnType<typeof supabase.channel> | null = null;
 let activeMessagesChannel: ReturnType<typeof supabase.channel> | null = null;
 let subscribeGeneration = 0;
 let isOfflineSyncRunning = false;
+
+function teardownRealtimeChannels(): number {
+    const gen = ++subscribeGeneration;
+    const prevTrips = activeTripsChannel;
+    activeTripsChannel = null;
+    if (prevTrips) {
+        void supabase.removeChannel(prevTrips);
+    }
+
+    const prevMessages = activeMessagesChannel;
+    activeMessagesChannel = null;
+    if (prevMessages) {
+        void supabase.removeChannel(prevMessages);
+    }
+
+    return gen;
+}
 
 export const useTripStore = create<TripState>()(
     persist(
@@ -862,18 +880,7 @@ export const useTripStore = create<TripState>()(
             },
 
             subscribeToTrips: () => {
-                const gen = ++subscribeGeneration;
-                const prevTrips = activeTripsChannel;
-                activeTripsChannel = null;
-                if (prevTrips) {
-                    void supabase.removeChannel(prevTrips);
-                }
-
-                const prevMessages = activeMessagesChannel;
-                activeMessagesChannel = null;
-                if (prevMessages) {
-                    void supabase.removeChannel(prevMessages);
-                }
+                const gen = teardownRealtimeChannels();
 
                 const tripsChannel = supabase
                     .channel(`trips-sync-${gen}`)
@@ -1087,11 +1094,21 @@ export const useTripStore = create<TripState>()(
                 // financial ledger. Settlement needs a trusted server-side payment flow.
             },
 
-            logout: async () => {
-                await supabase.auth.signOut();
+            clearSessionState: async () => {
+                teardownRealtimeChannels();
                 get().resetTrip();
                 set({ userRole: undefined, userId: undefined });
-                localStorage.removeItem('trip-storage');
+                if (typeof window !== 'undefined') {
+                    try {
+                        window.localStorage.removeItem('trip-storage');
+                    } catch {
+                        // Ignore storage errors in restricted webviews
+                    }
+                }
+            },
+
+            logout: async () => {
+                await get().clearSessionState();
             }
         }),
         {

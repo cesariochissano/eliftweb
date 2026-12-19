@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 import { useTripStore } from '../../stores/useTripStore';
+import { isSafeToApplyPwaUpdate } from '../../services/pwa-update-core';
 
 const SW_UPDATE_INTERVAL_MS = 30 * 60 * 1000;
 
@@ -55,13 +56,25 @@ export default function PwaUpdateBanner() {
 
     const tryApplySilently = () => {
       const { status, offlineQueue } = useTripStore.getState();
-      if (document.visibilityState === 'hidden' && status === 'IDLE' && offlineQueue.length === 0) {
+      const canApply = isSafeToApplyPwaUpdate({
+        visibilityState: typeof document !== 'undefined' ? document.visibilityState : 'visible',
+        tripStatus: status,
+        offlineQueueLength: offlineQueue.length,
+        activeElementTag: typeof document !== 'undefined' ? document.activeElement?.tagName : null,
+      });
+
+      if (canApply) {
         void updateServiceWorker(true);
       }
     };
 
+    tryApplySilently();
     document.addEventListener('visibilitychange', tryApplySilently);
-    return () => document.removeEventListener('visibilitychange', tryApplySilently);
+    window.addEventListener('focus', tryApplySilently);
+    return () => {
+      document.removeEventListener('visibilitychange', tryApplySilently);
+      window.removeEventListener('focus', tryApplySilently);
+    };
   }, [needRefresh, updateServiceWorker]);
 
   return null;

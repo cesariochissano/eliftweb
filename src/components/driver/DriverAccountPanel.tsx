@@ -23,6 +23,8 @@ import { useAuthStore } from '../../stores/useAuthStore';
 import { useDriverStore } from '../../stores/useDriverStore';
 import { PwaInstallCard } from '../pwa/PwaInstallCard';
 import { EmergencyContactsCard } from '../safety/EmergencyContactsCard';
+import { OtherSessionsRevokeAction } from '../auth/OtherSessionsRevokeAction';
+import { DevicePermissionsSection } from '../permissions/DevicePermissionsSection';
 
 interface DriverAccountPanelProps {
     voiceEnabled?: boolean;
@@ -30,6 +32,8 @@ interface DriverAccountPanelProps {
     onOpenAi?: () => void;
     onLogout?: () => Promise<void> | void;
     isLoggingOut?: boolean;
+    gpsAccuracy?: number | null;
+    onRecalibrateGps?: () => void;
 }
 
 const SERVICE_OPTIONS = [
@@ -45,6 +49,8 @@ export function DriverAccountPanel({
     onOpenAi,
     onLogout,
     isLoggingOut = false,
+    gpsAccuracy = null,
+    onRecalibrateGps,
 }: DriverAccountPanelProps) {
     const navigate = useNavigate();
     const { user, profile, fetchProfile } = useAuthStore();
@@ -332,6 +338,13 @@ export function DriverAccountPanel({
                 </div>
             </section>
 
+            {/* Permissions & GPS Calibration */}
+            <DevicePermissionsSection
+                role="driver"
+                currentAccuracy={gpsAccuracy}
+                onRecalibrateGps={onRecalibrateGps}
+            />
+
             {/* Emergency Contacts */}
             <EmergencyContactsCard userId={user?.id} compact />
 
@@ -386,9 +399,10 @@ export function DriverAccountPanel({
                 )}
             </section>
 
-            {/* Sign Out */}
-            {onLogout && (
-                <div className="pt-1 pb-4">
+            {/* Sign Out & Multi-device Session Security */}
+            <div className="pt-1 pb-4 space-y-3">
+                <OtherSessionsRevokeAction variant="card" />
+                {onLogout && (
                     <Button
                         type="button"
                         variant="outline"
@@ -397,10 +411,10 @@ export function DriverAccountPanel({
                         disabled={isLoggingOut}
                     >
                         <LogOut size={18} className="mr-2" />
-                        {isLoggingOut ? 'A terminar sessão…' : 'Terminar sessão'}
+                        {isLoggingOut ? 'A terminar sessão…' : 'Terminar sessão neste dispositivo'}
                     </Button>
-                </div>
-            )}
+                )}
+            </div>
         </div>
     );
 }

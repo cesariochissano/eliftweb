@@ -15,13 +15,18 @@ import { UnifiedBottomSheet } from '../../components/ui/unified-bottom-sheet';
 import { TripNotification } from '../../components/ui/trip-notification';
 import type { NotificationType } from '../../components/ui/trip-notification';
 import { EmergencySosModal } from '../../components/safety/EmergencySosModal';
+import { PermissionSetupSheet } from '../../components/permissions/PermissionSetupSheet';
 
 import { useTripStore } from '../../stores/useTripStore';
 import { useAuthStore } from '../../stores/useAuthStore';
 import { useGeolocation } from '../../hooks/useGeolocation';
+import { shouldRefreshReverseGeocode } from '../../hooks/geolocation-core';
 import { useBackHandler } from '../../hooks/useBackHandler';
+import { useWakeLock } from '../../hooks/useWakeLock';
 import { GeoService, formatSavedPlaceDisplayAddress } from '../../services/geo.service';
 import { currentPickupFromGps } from '../../services/trip-location';
+import { getNotificationsPermissionStatus } from '../../services/permissions.service';
+import { notifyChatEvent, notifyTripEvent } from '../../services/notifications.service';
 import { TripDispatchService, isDriverHeartbeatFresh, normalizeUuidList } from '../../services/trip-dispatch.service';
 import { supabase } from '../../lib/supabase';
 import type { SavedPlace, TripStatus } from '../../types/trip';
@@ -130,6 +135,7 @@ export default function HomePassenger() {
     // Drawers & Notifications
     const [isChatOpen, setIsChatOpen] = useState(false);
     const [isSosOpen, setIsSosOpen] = useState(false);
+    const [permissionSheetOpen, setPermissionSheetOpen] = useState(false);
     const isChatOpenRef = useRef(false);
     const [toast, setToast] = useState<{ visible: boolean; message: string; subMessage?: string; type: NotificationType }>({
         visible: false,
@@ -155,20 +161,23 @@ export default function HomePassenger() {
     const {
         latitude,
         longitude,
+        accuracy: gpsAccuracy,
+        isApproximate: isGpsApproximate,
+        permissionState: gpsPermissionState,
         loading: isGeolocationLoading,
         error: geolocationError,
         retry: retryGeolocation
     } = useGeolocation(true);
     const [resolvedGpsAddress, setResolvedGpsAddress] = useState<string | null>(null);
-    const lastGeocodedCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
+    const lastGeocodedCoordsRef = useRef<{ lat: number; lng: number; accuracy: number | null } | null>(null);
 
     useEffect(() => {
         if (latitude === null || longitude === null || !GeoService.isValidCoordinates(latitude, longitude)) return;
-        const prev = lastGeocodedCoordsRef.current;
-        if (prev && GeoService.calculateHaversineKm(prev.lat, prev.lng, latitude, longitude) < 0.15) {
+        const nextSample = { lat: latitude, lng: longitude, accuracy: gpsAccuracy };
+        if (!shouldRefreshReverseGeocode(lastGeocodedCoordsRef.current, nextSample, GeoService.calculateHaversineKm)) {
             return;
         }
-        lastGeocodedCoordsRef.current = { lat: latitude, lng: longitude };
+        lastGeocodedCoordsRef.current = nextSample;
         let cancelled = false;
 
         void GeoService.reverseGeocode(latitude, longitude).then((addr) => {
@@ -177,7 +186,7 @@ export default function HomePassenger() {
         });
 
         return () => { cancelled = true; };
-    }, [latitude, longitude]);
+    }, [latitude, longitude, gpsAccuracy]);
 
     const baseCurrentPickup = useMemo(
         () => currentPickupFromGps(latitude, longitude),
@@ -343,6 +352,11 @@ export default function HomePassenger() {
                 prevStatus = state.status;
                 if (['ACCEPTED', 'ARRIVED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'].includes(state.status)) {
                     setSheetSnapIndex(0);
+                    void notifyTripEvent({
+                        audience: 'passenger',
+                        status: state.status,
+                        tripId: state.tripDetails?.id,
+                    });
                 }
 
                 if (notificationsEnabled) {
@@ -363,6 +377,15 @@ export default function HomePassenger() {
             if (state.messages.length > prevMsgCount) {
                 const newest = state.messages[state.messages.length - 1];
                 prevMsgCount = state.messages.length;
+                if (newest && newest.sender_id !== user?.id) {
+                    void notifyChatEvent({
+                        audience: 'passenger',
+                        tripId: state.tripDetails?.id,
+                        senderLabel: 'Motorista',
+                        text: newest.content,
+                        isChatOpen: isChatOpenRef.current,
+                    });
+                }
                 if (notificationsEnabled && !isChatOpenRef.current && newest && newest.sender_id !== user?.id) {
                     setToast({
                         visible: true,
@@ -650,13 +673,35 @@ export default function HomePassenger() {
         };
     }, [tripDetails?.driverId, status]);
 
+    // --- KEEP SCREEN AWAKE DURING ACTIVE TRIP & REQUESTING ---
+    useWakeLock(status !== 'IDLE');
+
     // --- BACK HANDLER ---
+    const hasActiveOverlay = Boolean(
+        permissionSheetOpen
+        || isSosOpen
+        || isChatOpen
+        || mapPickTarget
+        || configuringPlaceSlot
+        || activeInput
+        || (status === 'IDLE' && destination)
+    );
+
     useBackHandler(() => {
+        if (permissionSheetOpen) { setPermissionSheetOpen(false); return true; }
+        if (isSosOpen) { setIsSosOpen(false); return true; }
         if (isChatOpen) { setIsChatOpen(false); return true; }
-        if (destination && status === 'IDLE') { selectDestination(null); return true; }
+        if (mapPickTarget) {
+            setMapPickTarget(null);
+            setMapPickPreview(null);
+            setMapPickSuggestedName('');
+            return true;
+        }
+        if (configuringPlaceSlot) { setConfiguringPlaceSlot(null); setActiveInput(null); return true; }
         if (activeInput) { setActiveInput(null); return true; }
+        if (destination && status === 'IDLE') { selectDestination(null); return true; }
         return false;
-    });
+    }, hasActiveOverlay);
 
     const mapPickup = useMemo(() => (
         status === 'IDLE'
@@ -998,7 +1043,11 @@ export default function HomePassenger() {
             userCoords={userCoords}
             isGeolocationLoading={isGeolocationLoading}
             geolocationError={geolocationError}
+            gpsAccuracy={gpsAccuracy}
+            isGpsApproximate={isGpsApproximate}
+            gpsPermissionState={gpsPermissionState}
             onRetryGps={retryGeolocation}
+            onOpenPermissionHelp={() => setPermissionSheetOpen(true)}
             onEditPickupClick={() => {
                 setConfiguringPlaceSlot(null);
                 setSheetSnapIndex(0);
@@ -1240,6 +1289,19 @@ export default function HomePassenger() {
                     trip={tripDetails}
                     userRole="PASSENGER"
                     currentCoords={userCoords}
+                />
+
+                <PermissionSetupSheet
+                    isOpen={permissionSheetOpen}
+                    onClose={() => setPermissionSheetOpen(false)}
+                    geoStatus={
+                        gpsPermissionState === 'granted' || gpsPermissionState === 'denied' || gpsPermissionState === 'unsupported'
+                            ? gpsPermissionState
+                            : 'prompt'
+                    }
+                    notifStatus={getNotificationsPermissionStatus()}
+                    accuracy={gpsAccuracy}
+                    onRetryGps={retryGeolocation}
                 />
             </div>
         </div>

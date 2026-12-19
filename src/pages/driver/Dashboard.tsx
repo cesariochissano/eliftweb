@@ -22,6 +22,10 @@ import type { TripDetails } from '../../types/trip';
 import { Button } from '../../components/ui/button';
 import { Logo } from '../../components/ui/logo';
 import { useGeolocation } from '../../hooks/useGeolocation';
+import { formatApproximateRadiusLabel } from '../../hooks/geolocation-core';
+import { useBackHandler } from '../../hooks/useBackHandler';
+import { useWakeLock } from '../../hooks/useWakeLock';
+import { notifyChatEvent, notifyTripEvent } from '../../services/notifications.service';
 import { supabase } from '../../lib/supabase';
 import { ChatDrawer } from '../../components/ui/chat-drawer';
 import { AIAssistantDrawer } from '../../components/ui/ai-assistant-drawer';
@@ -105,7 +109,6 @@ export default function DriverDashboard() {
         cancelTrip,
         resetTrip,
         logEvent,
-        logout: logoutTripStore,
     } = useTripStore();
 
     const { user, profile, fetchProfile, logout: logoutAuthStore } = useAuthStore();
@@ -155,7 +158,14 @@ export default function DriverDashboard() {
     const [driverPose, setDriverPose] = useState<{ lat: number; lng: number; bearing: number } | null>(null);
 
     const hasActiveTripState = ['ACCEPTED', 'ARRIVED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'].includes(status);
-    const { latitude, longitude, error: geolocationError } = useGeolocation(isOnline || hasActiveTripState);
+    const {
+        latitude,
+        longitude,
+        accuracy: gpsAccuracy,
+        isApproximate: isGpsApproximate,
+        error: geolocationError,
+        retry: retryGeolocation,
+    } = useGeolocation(isOnline || hasActiveTripState);
 
     const lastUpdateRef = useRef<number>(0);
     const prevGeoRef = useRef<{ lat: number; lng: number } | null>(null);
@@ -164,6 +174,7 @@ export default function DriverDashboard() {
     const passengerNamesRef = useRef(new globalThis.Map<string, string>());
     const announcedOffersRef = useRef<Set<string>>(new Set());
     const prevTripStatusRef = useRef<string>(status);
+    const prevMsgCountRef = useRef<number>(messages.length);
     const refreshAvailableRequestsRef = useRef<(() => Promise<void>) | null>(null);
 
     const currentCoords = useMemo(() => {
@@ -466,6 +477,12 @@ export default function DriverDashboard() {
             interrupt: true,
             milestoneKey: `offer-${req.id}`,
         });
+        void notifyTripEvent({
+            audience: 'driver',
+            status: 'INCOMING_OFFER',
+            tripId: req.id,
+            subtitle: `${req.origin || req.origin_address || 'Passageiro próximo'}${pricePart ? ` ·${pricePart}` : ''}`,
+        });
     }, [isOnline, status, incomingRequests]);
 
     // Voice announcements on trip phase transitions
@@ -499,11 +516,35 @@ export default function DriverDashboard() {
             if (userId) void fetchBalance(userId);
         } else if (status === 'CANCELLED') {
             VoiceGuidanceService.speak('A viagem foi cancelada.', { interrupt: true });
+            void notifyTripEvent({
+                audience: 'driver',
+                status: 'CANCELLED',
+                tripId: tripDetails?.id,
+            });
         } else if (status === 'IDLE') {
             VoiceGuidanceService.stop();
             VoiceGuidanceService.resetMilestones();
         }
     }, [status, tripDetails?.id, tripDetails?.destination, fetchMetrics, fetchBalance, userId]);
+
+    // System notification & haptic cue for incoming passenger chat messages
+    useEffect(() => {
+        if (messages.length > prevMsgCountRef.current) {
+            const newest = messages[messages.length - 1];
+            prevMsgCountRef.current = messages.length;
+            if (newest && newest.sender_id !== userId) {
+                void notifyChatEvent({
+                    audience: 'driver',
+                    tripId: tripDetails?.id,
+                    senderLabel: passengerContact.name || 'Passageiro',
+                    text: newest.content,
+                    isChatOpen,
+                });
+            }
+        } else {
+            prevMsgCountRef.current = messages.length;
+        }
+    }, [messages, userId, tripDetails?.id, passengerContact.name, isChatOpen]);
 
     // Voice guidance for approaching navigation maneuvers (250m & 60m thresholds)
     useEffect(() => {
@@ -528,6 +569,9 @@ export default function DriverDashboard() {
 
     const handleToggleOnline = async (nextOnline: boolean) => {
         setRequestError(null);
+        if (nextOnline) {
+            VoiceGuidanceService.unlockAudio();
+        }
         const ok = await setOnlineStatus(nextOnline, currentCoords);
         if (!ok) return;
         if (!nextOnline) {
@@ -542,6 +586,7 @@ export default function DriverDashboard() {
             const next = !prev;
             VoiceGuidanceService.setEnabled(next);
             if (next) {
+                VoiceGuidanceService.unlockAudio();
                 VoiceGuidanceService.speak('Guia de voz activada.', { interrupt: true });
             }
             return next;
@@ -551,6 +596,7 @@ export default function DriverDashboard() {
     const handleAcceptRequest = async (tripId: string) => {
         if (isActionLoading) return;
         setRequestError(null);
+        VoiceGuidanceService.unlockAudio();
         try {
             await acceptTripFromStore(tripId);
             ignoreRequest(tripId);
@@ -643,9 +689,7 @@ export default function DriverDashboard() {
         try {
             VoiceGuidanceService.stop();
             await setOnlineStatus(false);
-            useDriverStore.setState({ isOnline: false, isLocationTracking: false, incomingRequests: [] });
-            await logoutTripStore();
-            await logoutAuthStore();
+            await logoutAuthStore('local');
             navigate('/', { replace: true });
         } catch (error) {
             setTripActionError(formatSupabaseError(error, 'Não foi possível terminar a sessão.'));
@@ -722,6 +766,17 @@ export default function DriverDashboard() {
     const hasDriverBottomSheetOpen =
         activeTab === 'home'
         && (isNavigationActive || hasIncomingOffer || isTerminalTripOverlay);
+
+    useWakeLock(isOnline || hasActiveTripState);
+
+    const hasDriverOverlay = Boolean(isSosOpen || isChatOpen || isAiOpen || activeTab !== 'home');
+    useBackHandler(() => {
+        if (isSosOpen) { setIsSosOpen(false); return true; }
+        if (isChatOpen) { setIsChatOpen(false); return true; }
+        if (isAiOpen) { setIsAiOpen(false); return true; }
+        if (activeTab !== 'home') { setActiveTab('home'); return true; }
+        return false;
+    }, hasDriverOverlay);
 
     const renderHomePanel = () => {
         if (isNavigationActive && tripDetails) {
@@ -949,10 +1004,21 @@ export default function DriverDashboard() {
                             </p>
                         )}
 
-                        {geolocationError && (
-                            <p className="text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
-                                Active a localização (GPS) do dispositivo para receber ofertas por proximidade.
-                            </p>
+                        {(geolocationError || isGpsApproximate) && (
+                            <div className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                                <span>
+                                    {geolocationError
+                                        ? 'Active a localização GPS exacta do dispositivo para receber ofertas por proximidade.'
+                                        : `Sinal GPS aproximado (${formatApproximateRadiusLabel(gpsAccuracy) ?? 'impreciso'}). Recalibre para maior precisão.`}
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={retryGeolocation}
+                                    className="font-extrabold text-amber-950 underline shrink-0"
+                                >
+                                    Recalibrar
+                                </button>
+                            </div>
                         )}
 
                         <Button
@@ -1151,6 +1217,8 @@ export default function DriverDashboard() {
                                         onOpenAi={() => setIsAiOpen(true)}
                                         onLogout={handleLogout}
                                         isLoggingOut={isLoggingOut}
+                                        gpsAccuracy={gpsAccuracy}
+                                        onRecalibrateGps={retryGeolocation}
                                     />
                                 </div>
                             )}
@@ -1228,6 +1296,8 @@ export default function DriverDashboard() {
                                             onOpenAi={() => setIsAiOpen(true)}
                                             onLogout={handleLogout}
                                             isLoggingOut={isLoggingOut}
+                                            gpsAccuracy={gpsAccuracy}
+                                            onRecalibrateGps={retryGeolocation}
                                         />
                                     </div>
                                 </div>

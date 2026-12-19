@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { Pencil, ChevronRight, LogOut, ArrowLeft, Shield, Car, Truck, MapPinned } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useAuthStore } from '../../stores/useAuthStore';
-import { useTripStore } from '../../stores/useTripStore';
 import { MapContributionsService, type MapContributionStats } from '../../services/map-contributions.service';
 import { PassengerBottomNav } from '../../components/navigation/PassengerBottomNav';
 import { PwaInstallCard } from '../../components/pwa/PwaInstallCard';
@@ -11,7 +10,6 @@ import { PwaInstallCard } from '../../components/pwa/PwaInstallCard';
 export default function Menu() {
     const navigate = useNavigate();
     const { user, profile, fetchProfile, logout: authLogout } = useAuthStore();
-    const { logout: tripLogout } = useTripStore();
     const [mapStats, setMapStats] = useState<MapContributionStats | null>(null);
 
     useEffect(() => {
@@ -22,9 +20,8 @@ export default function Menu() {
     }, [user?.id, fetchProfile]);
 
     const handleSignOut = async () => {
-        await tripLogout();
-        await authLogout();
-        navigate('/');
+        await authLogout('local');
+        navigate('/', { replace: true });
     };
 
     const fullName = [profile?.first_name, profile?.last_name].filter(Boolean).join(' ').trim() || 'Utilizador eLift';
