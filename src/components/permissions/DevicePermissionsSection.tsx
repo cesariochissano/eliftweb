@@ -12,6 +12,7 @@ import {
     setNotificationsPreferenceEnabled,
     type PermissionUiStatus,
 } from '../../services/permissions.service';
+import { syncDevicePushSubscription } from '../../services/push-subscription.service';
 
 interface DevicePermissionsSectionProps {
     role?: 'passenger' | 'driver';
@@ -106,6 +107,9 @@ export function DevicePermissionsSection({
 
         setNotificationsPreferenceEnabled(true);
         setNotifPrefEnabled(true);
+        if (result === 'granted') {
+            void syncDevicePushSubscription();
+        }
         if (result === 'unsupported') {
             setNotifFeedback('Alertas dentro da aplicação activos. Este navegador não suporta notificações de sistema.');
         }

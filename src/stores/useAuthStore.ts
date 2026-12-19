@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase';
 import { getDefaultRouteForRole, needsRoleSelection, type UserRole } from './auth-role';
 import { useDriverStore } from './useDriverStore';
 import { useTripStore } from './useTripStore';
+import { syncDevicePushSubscription, unsubscribeCurrentDevicePush } from '../services/push-subscription.service';
 import {
     ELIFT_AUTH_STORAGE_KEY,
     executeScopedSignOut,
@@ -109,6 +110,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         }
 
         set({ profile: profile ?? null, profileError: null, loading: false, initialized: true });
+        if (profile) {
+            void syncDevicePushSubscription();
+        }
         return profile ?? null;
     },
 
@@ -155,6 +159,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     },
 
     logout: async (scope: SignOutScope = 'local') => {
+        if (scope !== 'others') {
+            await Promise.race([
+                unsubscribeCurrentDevicePush(),
+                new Promise<void>((resolve) => setTimeout(resolve, 1200)),
+            ]);
+        }
         const storage = typeof window !== 'undefined' ? window.localStorage : undefined;
         return executeScopedSignOut({
             signOutFn: (signOutOptions) => supabase.auth.signOut(signOutOptions),

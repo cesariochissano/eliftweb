@@ -15,6 +15,11 @@ import {
     buildTripNotificationPayload,
     shouldDispatchSystemNotification,
 } from '../src/services/notifications.service.ts';
+import {
+    arrayBufferToBase64Url,
+    serializePushSubscription,
+    urlBase64ToUint8Array,
+} from '../src/services/push-subscription-core.ts';
 
 function haversineKm(lat1, lng1, lat2, lng2) {
     const toRad = (deg) => (deg * Math.PI) / 180;
@@ -161,4 +166,33 @@ test('notification dispatcher gates background OS alerts cleanly and builds pass
     });
     assert.equal(driverOffer?.url, '/driver/dashboard');
     assert.equal(driverOffer?.requireInteraction, true);
+});
+
+test('push subscription serializer and VAPID base64url decoder convert browser keys cleanly', () => {
+    const samplePubKey = 'BIRns5F97EXAgtwiOmlTwJB7NFa_k3lqU8_B6-7A3YxJIDZlm_VIyMfy0IzfDidBU-OA8UURIrSQhBWih2AW6a0';
+    const decoded = urlBase64ToUint8Array(samplePubKey);
+    assert.equal(decoded.length, 65);
+    assert.equal(decoded[0], 0x04);
+    assert.equal(arrayBufferToBase64Url(decoded.buffer), samplePubKey);
+
+    const p256Bytes = new Uint8Array(65).fill(7).buffer;
+    const authBytes = new Uint8Array(16).fill(9).buffer;
+    const serialized = serializePushSubscription(
+        {
+            endpoint: 'https://fcm.googleapis.com/fcm/send/sub-123',
+            getKey: (k) => (k === 'p256dh' ? p256Bytes : authBytes),
+        },
+        { userId: 'user-42', platform: 'android', userAgent: 'Chrome/159 Mobile', nowIso: '2026-12-19T10:00:00.000Z' }
+    );
+
+    assert.deepEqual(serialized, {
+        user_id: 'user-42',
+        endpoint: 'https://fcm.googleapis.com/fcm/send/sub-123',
+        p256dh: arrayBufferToBase64Url(p256Bytes),
+        auth: arrayBufferToBase64Url(authBytes),
+        platform: 'android',
+        user_agent: 'Chrome/159 Mobile',
+        updated_at: '2026-12-19T10:00:00.000Z',
+    });
+    assert.equal(serializePushSubscription(null, { userId: 'user-42' }), null);
 });

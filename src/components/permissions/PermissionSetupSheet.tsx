@@ -10,6 +10,7 @@ import {
     setNotificationsPreferenceEnabled,
     type PermissionUiStatus,
 } from '../../services/permissions.service';
+import { syncDevicePushSubscription } from '../../services/push-subscription.service';
 
 interface PermissionSetupSheetProps {
     isOpen: boolean;
@@ -75,6 +76,7 @@ export function PermissionSetupSheet({
 
         if (status === 'granted') {
             setNotificationsPreferenceEnabled(true);
+            void syncDevicePushSubscription();
             setFeedback('Notificações activadas neste dispositivo.');
             return;
         }

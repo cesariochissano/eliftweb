@@ -10,6 +10,7 @@ import { createOrRecoverActiveTrip } from '../services/trip-request.resilience';
 import { GeoService } from '../services/geo.service';
 import { normalizeSearchText } from '../services/mz-places.data';
 import { TripDispatchService, normalizeUuidList } from '../services/trip-dispatch.service';
+import { sendTripPushNotification } from '../services/push-subscription.service';
 import type { TripStatus, TripDetails, Message, PromoCode, SavedPlace } from '../types/trip';
 
 interface OfflineQueueItem {
@@ -529,6 +530,14 @@ export const useTripStore = create<TripState>()(
                                     offerExpiresAt: initialOffer.offerExpiresAt,
                                     rejectedDriverIds: initialOffer.rejectedDriverIds,
                                 });
+                                void sendTripPushNotification({
+                                    tripId: String(data.id),
+                                    kind: 'OFFER',
+                                    title: 'Novo pedido de viagem eLift',
+                                    body: details.origin || 'Passageiro próximo aguarda a sua confirmação.',
+                                    url: '/driver/dashboard',
+                                    tag: `elift-offer-${data.id}`,
+                                });
                             }
                         }
 
@@ -564,6 +573,14 @@ export const useTripStore = create<TripState>()(
                     get().subscribeToTrips();
 
                     get().logEvent(tripId, 'ACCEPTED', { driver_id: user.id });
+                    void sendTripPushNotification({
+                        tripId,
+                        kind: 'STATUS',
+                        title: 'Motorista a caminho!',
+                        body: 'O seu motorista aceitou a viagem.',
+                        url: '/home',
+                        tag: `elift-trip-${tripId}-accepted`,
+                    });
                 } catch (err) {
                     console.error('Error accepting trip:', err);
                     throw err;
@@ -584,6 +601,14 @@ export const useTripStore = create<TripState>()(
                     set({ status: updatedTrip.status, tripDetails: get().mapTripToDetails(updatedTrip), tripVersion: updatedTrip.trip_version || newVersion });
                     get().logEvent(tripId, 'ARRIVED_AT_PICKUP');
                     set({ waitingStartTime: Date.now() });
+                    void sendTripPushNotification({
+                        tripId,
+                        kind: 'STATUS',
+                        title: 'O seu motorista chegou!',
+                        body: 'Dirija-se ao ponto de recolha e partilhe o PIN.',
+                        url: '/home',
+                        tag: `elift-trip-${tripId}-arrived`,
+                    });
                 } catch (error) {
                     console.error('Arrive Error:', error);
                     throw error;
@@ -610,6 +635,14 @@ export const useTripStore = create<TripState>()(
                         stopArrivalTime: null
                     });
                     get().logEvent(tripId, 'STARTED');
+                    void sendTripPushNotification({
+                        tripId,
+                        kind: 'STATUS',
+                        title: 'Viagem iniciada',
+                        body: 'Boa viagem! Acompanhe o trajecto em tempo real.',
+                        url: '/home',
+                        tag: `elift-trip-${tripId}-in-progress`,
+                    });
                 } catch (error) {
                     console.error('Start Error:', error);
                     throw error;
@@ -644,6 +677,14 @@ export const useTripStore = create<TripState>()(
                     const completedTrip = await TripService.completeTrip(tripId, newVersion, trip.driverId);
                     set({ status: completedTrip.status, tripDetails: get().mapTripToDetails(completedTrip), tripVersion: completedTrip.trip_version || newVersion });
                     get().logEvent(tripId, 'COMPLETED');
+                    void sendTripPushNotification({
+                        tripId,
+                        kind: 'STATUS',
+                        title: 'Chegou ao destino!',
+                        body: 'Confira o recibo e avalie a sua viagem.',
+                        url: '/home',
+                        tag: `elift-trip-${tripId}-completed`,
+                    });
                     // Financial settlement is intentionally not attempted from the client.
                     // The current project has no verified server-side payment/commission flow.
                 } finally {
@@ -671,6 +712,13 @@ export const useTripStore = create<TripState>()(
 
                     // Use Service
                     await TripService.cancelTrip(tripId, reason, newVersion);
+                    void sendTripPushNotification({
+                        tripId,
+                        kind: 'STATUS',
+                        title: 'Viagem cancelada',
+                        body: 'A corrida foi encerrada antes da conclusão.',
+                        tag: `elift-trip-${tripId}-cancelled`,
+                    });
 
                     set({ tripVersion: newVersion });
                     get().logEvent(tripId, 'CANCELLED', { reason });
@@ -857,6 +905,13 @@ export const useTripStore = create<TripState>()(
                     set((state) => ({
                         messages: state.messages.map(m => m.id === optimisticId ? { ...data, status: 'sent' } : m)
                     }));
+                    void sendTripPushNotification({
+                        tripId,
+                        kind: 'CHAT',
+                        title: 'Nova mensagem na eLift',
+                        body: content.trim().slice(0, 140) || 'Enviou uma mensagem na viagem.',
+                        tag: `elift-chat-${tripId}`,
+                    });
                 } catch (err) {
                     console.error('Final catch in sendMessage:', err);
                     // Revert optimistic if error
