@@ -1,263 +1,350 @@
-import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { supabase } from '../../lib/supabase';
-import {
-    ArrowLeft, MessageSquare, CheckCircle, Clock,
-    Send, ChevronDown, ChevronUp
-} from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { CheckCircle2, ChevronDown, ChevronUp, Clock, MessageSquare, Send } from 'lucide-react';
 import { Button } from '../../components/ui/button';
+import { InlineFeedbackBanner } from '../../components/ui/confirm-dialog';
+import { supabase } from '../../lib/supabase';
+import { formatSupabaseError } from '../../services/trip-dispatch-core';
+
+interface AdminTicketRow {
+    id: string;
+    user_id: string;
+    subject: string;
+    message: string;
+    status: 'OPEN' | 'CLOSED' | string;
+    created_at: string;
+    updated_at?: string | null;
+    user?: {
+        first_name: string | null;
+        last_name: string | null;
+        email: string | null;
+    } | null;
+}
+
+interface AdminReplyRow {
+    id: string;
+    ticket_id: string;
+    sender_id: string;
+    message: string;
+    created_at: string;
+}
 
 export default function AdminTickets() {
-    const navigate = useNavigate();
-    const [tickets, setTickets] = useState<any[]>([]);
+    const [tickets, setTickets] = useState<AdminTicketRow[]>([]);
     const [loading, setLoading] = useState(true);
     const [filter, setFilter] = useState<'ALL' | 'OPEN' | 'CLOSED'>('OPEN');
     const [expandedTicket, setExpandedTicket] = useState<string | null>(null);
-    const [replies, setReplies] = useState<Record<string, any[]>>({});
+    const [replies, setReplies] = useState<Record<string, AdminReplyRow[]>>({});
     const [replyText, setReplyText] = useState('');
     const [sendingReply, setSendingReply] = useState(false);
+    const [feedback, setFeedback] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
 
-    useEffect(() => {
-        fetchTickets();
+    const fetchTickets = useCallback(async () => {
+        setLoading(true);
+        try {
+            const { data, error } = await supabase
+                .from('support_tickets')
+                .select(
+                    `
+                    *,
+                    user:user_id (
+                        first_name,
+                        last_name,
+                        email
+                    )
+                `
+                )
+                .order('created_at', { ascending: false });
+
+            if (error) throw error;
+            setTickets((data ?? []) as AdminTicketRow[]);
+        } catch (err) {
+            setFeedback({
+                type: 'error',
+                text: formatSupabaseError(err, 'Não foi possível carregar os tickets de suporte.'),
+            });
+        } finally {
+            setLoading(false);
+        }
     }, []);
 
-    const fetchTickets = async () => {
-        setLoading(true);
-        const { data } = await supabase
-            .from('support_tickets')
-            .select(`
-                *,
-                user:user_id (
-                    first_name,
-                    last_name,
-                    email
-                )
-            `)
-            .order('created_at', { ascending: false });
-
-        if (data) setTickets(data);
-        setLoading(false);
-    };
+    useEffect(() => {
+        const timer = window.setTimeout(() => {
+            void fetchTickets();
+        }, 0);
+        return () => window.clearTimeout(timer);
+    }, [fetchTickets]);
 
     const fetchReplies = async (ticketId: string) => {
-        const { data } = await supabase
+        const { data, error } = await supabase
             .from('support_replies')
             .select('*')
             .eq('ticket_id', ticketId)
             .order('created_at', { ascending: true });
 
-        if (data) {
-            setReplies(prev => ({ ...prev, [ticketId]: data }));
+        if (!error && data) {
+            setReplies((prev) => ({ ...prev, [ticketId]: data as AdminReplyRow[] }));
         }
     };
 
     const handleExpand = (ticketId: string) => {
         if (expandedTicket === ticketId) {
             setExpandedTicket(null);
-        } else {
-            setExpandedTicket(ticketId);
-            fetchReplies(ticketId);
+            return;
         }
+        setExpandedTicket(ticketId);
+        void fetchReplies(ticketId);
     };
 
     const handleSendReply = async (ticketId: string) => {
-        if (!replyText.trim()) return;
+        const text = replyText.trim();
+        if (!text || sendingReply) return;
         setSendingReply(true);
+        setFeedback(null);
 
-        const { data: { user } } = await supabase.auth.getUser();
-        if (!user) return;
+        try {
+            const {
+                data: { user },
+            } = await supabase.auth.getUser();
+            if (!user) throw new Error('Sessão expirada.');
 
-        const { error } = await supabase
-            .from('support_replies')
-            .insert({
+            const { error } = await supabase.from('support_replies').insert({
                 ticket_id: ticketId,
                 sender_id: user.id,
-                message: replyText
+                message: text,
             });
 
-        if (!error) {
+            if (error) throw error;
             setReplyText('');
-            fetchReplies(ticketId);
+            await fetchReplies(ticketId);
+            setFeedback({ type: 'ok', text: 'Resposta enviada e cliente notificado.' });
+        } catch (err) {
+            setFeedback({
+                type: 'error',
+                text: formatSupabaseError(err, 'Erro ao enviar resposta ao ticket.'),
+            });
+        } finally {
+            setSendingReply(false);
         }
-        setSendingReply(false);
     };
 
-    const handleResolve = async (id: string) => {
+    const handleToggleStatus = async (id: string, nextStatus: 'OPEN' | 'CLOSED') => {
+        setFeedback(null);
         const { error } = await supabase
             .from('support_tickets')
-            .update({ status: 'CLOSED', updated_at: new Date().toISOString() })
+            .update({ status: nextStatus, updated_at: new Date().toISOString() })
             .eq('id', id);
 
-        if (!error) {
-            fetchTickets();
+        if (error) {
+            setFeedback({
+                type: 'error',
+                text: formatSupabaseError(error, 'Não foi possível actualizar o estado do chamado.'),
+            });
+            return;
         }
+        setFeedback({
+            type: 'ok',
+            text: nextStatus === 'CLOSED' ? 'Chamado encerrado.' : 'Chamado reaberto.',
+        });
+        await fetchTickets();
     };
 
-    const filteredTickets = tickets.filter(t => {
-        if (filter === 'ALL') return true;
-        return t.status === filter;
-    });
+    const filteredTickets = tickets.filter((t) => (filter === 'ALL' ? true : t.status === filter));
 
     return (
-        <div className="min-h-screen bg-gray-50 font-sans">
-            {/* Header */}
-            <header className="bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between sticky top-0 z-10">
-                <div className="flex items-center gap-4">
-                    <Button variant="ghost" size="icon" onClick={() => navigate('/admin')}>
-                        <ArrowLeft size={20} />
-                    </Button>
-                    <h1 className="text-xl font-bold text-gray-900">Suporte ao Cliente</h1>
+        <div className="space-y-6">
+            <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                    <h1 className="text-2xl font-black text-[#101b0d] tracking-tight">Suporte ao Cliente</h1>
+                    <p className="text-sm text-gray-500">Atendimento directo aos pedidos e relatos da rede eLift.</p>
                 </div>
-                <div className="flex gap-2">
-                    <Button
-                        variant={filter === 'OPEN' ? 'primary' : 'outline'}
-                        onClick={() => setFilter('OPEN')}
-                        className={`h-8 text-xs ${filter === 'OPEN' ? 'bg-primary text-white border-transparent' : ''}`}
-                    >
-                        Abertos
-                    </Button>
-                    <Button
-                        variant={filter === 'CLOSED' ? 'primary' : 'outline'}
-                        onClick={() => setFilter('CLOSED')}
-                        className={`h-8 text-xs ${filter === 'CLOSED' ? 'bg-primary text-white border-transparent' : ''}`}
-                    >
-                        Fechados
-                    </Button>
-                    <Button
-                        variant={filter === 'ALL' ? 'primary' : 'outline'}
-                        onClick={() => setFilter('ALL')}
-                        className={`h-8 text-xs ${filter === 'ALL' ? 'bg-primary text-white border-transparent' : ''}`}
-                    >
-                        Todos
-                    </Button>
+                <div className="flex items-center gap-1.5">
+                    {(
+                        [
+                            { id: 'OPEN', label: 'Abertos' },
+                            { id: 'CLOSED', label: 'Fechados' },
+                            { id: 'ALL', label: 'Todos' },
+                        ] as const
+                    ).map((tab) => (
+                        <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setFilter(tab.id)}
+                            className={`px-4 py-2 rounded-full text-xs font-extrabold transition-all ${
+                                filter === tab.id
+                                    ? 'bg-[#101b0d] text-white'
+                                    : 'bg-white border border-gray-200/80 text-gray-600'
+                            }`}
+                        >
+                            {tab.label}
+                        </button>
+                    ))}
                 </div>
             </header>
 
-            <main className="p-6 max-w-5xl mx-auto space-y-4">
-                {loading ? (
-                    <div className="flex justify-center py-12">
-                        <div className="animate-spin w-8 h-8 border-4 border-[#10d772] border-t-transparent rounded-full" />
-                    </div>
-                ) : filteredTickets.length === 0 ? (
-                    <div className="text-center py-12 text-gray-500 bg-white rounded-3xl border border-dashed border-gray-200">
-                        <MessageSquare size={48} className="mx-auto mb-4 opacity-10" />
-                        <p className="font-bold">Nenhum ticket encontrado.</p>
-                    </div>
-                ) : (
-                    filteredTickets.map(ticket => (
-                        <div key={ticket.id} className="bg-white rounded-3xl overflow-hidden border border-gray-100 shadow-sm transition-all hover:shadow-md">
-                            <div
-                                className="p-6 flex justify-between items-start cursor-pointer hover:bg-gray-50/50 transition-colors"
+            <InlineFeedbackBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
+
+            {loading ? (
+                <div className="bg-white rounded-3xl p-10 text-center text-sm text-gray-400 border border-gray-200/80">
+                    A carregar tickets…
+                </div>
+            ) : filteredTickets.length === 0 ? (
+                <div className="text-center py-12 text-gray-500 bg-white rounded-3xl border border-dashed border-gray-200">
+                    <MessageSquare size={36} className="mx-auto mb-3 text-gray-300" />
+                    <p className="font-bold text-sm">Nenhum ticket neste filtro.</p>
+                </div>
+            ) : (
+                <div className="space-y-3">
+                    {filteredTickets.map((ticket) => (
+                        <div
+                            key={ticket.id}
+                            className="bg-white rounded-3xl overflow-hidden border border-gray-200/80 shadow-sm"
+                        >
+                            <button
+                                type="button"
+                                className="w-full p-5 flex justify-between items-start text-left hover:bg-[#f7f8f6]/60 transition-colors"
                                 onClick={() => handleExpand(ticket.id)}
                             >
-                                <div className="flex items-start gap-4">
-                                    <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${ticket.status === 'OPEN' ? 'bg-orange-50 text-orange-600' : 'bg-green-50 text-green-600'}`}>
-                                        {ticket.status === 'OPEN' ? <Clock size={24} /> : <CheckCircle size={24} />}
+                                <div className="flex items-start gap-3.5 min-w-0">
+                                    <div
+                                        className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                                            ticket.status === 'OPEN'
+                                                ? 'bg-amber-50 text-amber-600'
+                                                : 'bg-[#10d772]/15 text-[#0a9e52]'
+                                        }`}
+                                    >
+                                        {ticket.status === 'OPEN' ? <Clock size={20} /> : <CheckCircle2 size={20} />}
                                     </div>
-                                    <div>
-                                        <h3 className="font-bold text-gray-900 text-lg leading-tight">{ticket.subject}</h3>
-                                        <p className="text-sm text-gray-500 font-medium mt-1">
-                                            {ticket.user?.first_name} {ticket.user?.last_name} • <span className="text-gray-400 font-normal">{ticket.user?.email}</span>
+                                    <div className="min-w-0">
+                                        <h3 className="font-extrabold text-[#101b0d] text-base leading-tight truncate">
+                                            {ticket.subject}
+                                        </h3>
+                                        <p className="text-xs text-gray-500 mt-1">
+                                            {[ticket.user?.first_name, ticket.user?.last_name].filter(Boolean).join(' ') ||
+                                                'Utilizador'}{' '}
+                                            {ticket.user?.email ? `· ${ticket.user.email}` : ''}
                                         </p>
                                         <div className="flex items-center gap-2 mt-2">
-                                            <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${ticket.status === 'OPEN'
-                                                ? 'bg-orange-100 text-orange-700'
-                                                : 'bg-green-100 text-green-700'
-                                                }`}>
+                                            <span
+                                                className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                                                    ticket.status === 'OPEN'
+                                                        ? 'bg-amber-100 text-amber-800'
+                                                        : 'bg-[#10d772]/15 text-[#0a9e52]'
+                                                }`}
+                                            >
                                                 {ticket.status === 'OPEN' ? 'Aberto' : 'Resolvido'}
                                             </span>
-                                            <span className="text-[10px] text-gray-400 font-bold uppercase tracking-widest">
-                                                {new Date(ticket.created_at).toLocaleDateString()}
+                                            <span className="text-[11px] text-gray-400 font-semibold">
+                                                {new Date(ticket.created_at).toLocaleDateString('pt-MZ')}
                                             </span>
                                         </div>
                                     </div>
                                 </div>
-                                <div className="text-gray-300">
-                                    {expandedTicket === ticket.id ? <ChevronUp size={24} /> : <ChevronDown size={24} />}
+                                <div className="text-gray-400 shrink-0 ml-2">
+                                    {expandedTicket === ticket.id ? <ChevronUp size={20} /> : <ChevronDown size={20} />}
                                 </div>
-                            </div>
+                            </button>
 
                             {expandedTicket === ticket.id && (
-                                <div className="bg-gray-50/50 border-t border-gray-50 p-6 space-y-6 animate-in slide-in-from-top-2">
-                                    {/* Conversation Flow */}
-                                    <div className="space-y-4">
-                                        {/* Original Message */}
-                                        <div className="flex flex-col items-start max-w-[80%]">
-                                            <div className="bg-white p-4 rounded-2xl rounded-tl-none shadow-sm border border-gray-100 text-sm text-gray-700">
-                                                <p className="font-black text-[10px] text-primary uppercase mb-1 tracking-wider">Cliente</p>
-                                                {ticket.message}
+                                <div className="bg-[#f7f8f6] border-t border-gray-100 p-5 space-y-5">
+                                    <div className="space-y-3">
+                                        <div className="flex flex-col items-start max-w-[85%]">
+                                            <div className="bg-white p-4 rounded-2xl rounded-tl-none border border-gray-200/80 text-sm text-[#101b0d]">
+                                                <p className="font-black text-[10px] text-[#0a9e52] uppercase mb-1 tracking-wider">
+                                                    Cliente
+                                                </p>
+                                                <p className="whitespace-pre-line">{ticket.message}</p>
                                             </div>
-                                            <span className="text-[9px] text-gray-400 mt-1 ml-1 font-bold">
-                                                {new Date(ticket.created_at).toLocaleTimeString()}
+                                            <span className="text-[10px] text-gray-400 mt-1 ml-1">
+                                                {new Date(ticket.created_at).toLocaleTimeString('pt-MZ', {
+                                                    hour: '2-digit',
+                                                    minute: '2-digit',
+                                                })}
                                             </span>
                                         </div>
 
-                                        {/* Replies */}
                                         {replies[ticket.id]?.map((reply) => {
                                             const isClient = reply.sender_id === ticket.user_id;
                                             return (
-                                                <div key={reply.id} className={`flex flex-col ${isClient ? 'items-start' : 'items-end'}`}>
-                                                    <div className={`p-4 rounded-2xl shadow-sm max-w-[80%] text-sm ${isClient
-                                                            ? 'bg-white rounded-tl-none border border-gray-100 text-gray-700'
-                                                            : 'bg-primary text-white rounded-tr-none'
-                                                        }`}>
-                                                        <p className={`font-black text-[10px] uppercase mb-1 tracking-wider ${isClient ? 'text-primary' : 'text-white/60'}`}>
+                                                <div
+                                                    key={reply.id}
+                                                    className={`flex flex-col ${isClient ? 'items-start' : 'items-end'}`}
+                                                >
+                                                    <div
+                                                        className={`p-4 rounded-2xl max-w-[85%] text-sm ${
+                                                            isClient
+                                                                ? 'bg-white rounded-tl-none border border-gray-200/80 text-[#101b0d]'
+                                                                : 'bg-[#101b0d] text-white rounded-tr-none'
+                                                        }`}
+                                                    >
+                                                        <p
+                                                            className={`font-black text-[10px] uppercase mb-1 tracking-wider ${
+                                                                isClient ? 'text-[#0a9e52]' : 'text-[#10d772]'
+                                                            }`}
+                                                        >
                                                             {isClient ? 'Cliente' : 'Suporte eLift'}
                                                         </p>
                                                         {reply.message}
                                                     </div>
-                                                    <span className="text-[9px] text-gray-400 mt-1 mx-1 font-bold">
-                                                        {new Date(reply.created_at).toLocaleTimeString()}
-                                                    </span>
                                                 </div>
                                             );
                                         })}
                                     </div>
 
-                                    {/* Reply Box */}
-                                    {ticket.status === 'OPEN' && (
-                                        <div className="pt-6 border-t border-gray-100">
-                                            <div className="relative group">
+                                    {ticket.status === 'OPEN' ? (
+                                        <div className="pt-4 border-t border-gray-200/80 space-y-3">
+                                            <div className="relative">
                                                 <textarea
                                                     rows={3}
                                                     placeholder="Escreva uma resposta para o cliente..."
-                                                    className="w-full bg-white border border-gray-200 rounded-2xl p-4 pr-14 text-sm outline-none focus:border-primary transition-all group-hover:border-gray-300 shadow-sm"
+                                                    className="w-full bg-white border border-gray-200 rounded-2xl p-4 pr-14 text-sm outline-none focus:border-[#10d772]"
                                                     value={replyText}
                                                     onChange={(e) => setReplyText(e.target.value)}
                                                 />
                                                 <button
-                                                    onClick={() => handleSendReply(ticket.id)}
+                                                    type="button"
+                                                    onClick={() => void handleSendReply(ticket.id)}
                                                     disabled={sendingReply || !replyText.trim()}
-                                                    className="absolute right-3 bottom-3 w-10 h-10 bg-primary text-white rounded-xl flex items-center justify-center shadow-lg shadow-primary/20 hover:scale-105 active:scale-95 disabled:opacity-50 disabled:scale-100 transition-all font-bold"
+                                                    className="absolute right-3 bottom-3 w-10 h-10 bg-[#101b0d] text-[#10d772] rounded-xl flex items-center justify-center disabled:opacity-40"
                                                 >
-                                                    {sendingReply ? <div className="w-4 h-4 border-2 border-white/30 border-t-white animate-spin rounded-full" /> : <Send size={18} />}
+                                                    <Send size={17} />
                                                 </button>
                                             </div>
-                                            <div className="flex justify-between items-center mt-4">
-                                                <p className="text-[10px] text-gray-400 font-medium">O cliente receberá uma notificação.</p>
+                                            <div className="flex justify-between items-center">
+                                                <p className="text-[11px] text-gray-500">
+                                                    O cliente recebe uma notificação no centro In-App.
+                                                </p>
                                                 <Button
+                                                    type="button"
                                                     size="sm"
-                                                    variant="ghost"
-                                                    className="text-[10px] font-black uppercase text-gray-400 hover:text-green-600 transition-colors"
-                                                    onClick={() => handleResolve(ticket.id)}
+                                                    variant="outline"
+                                                    className="rounded-full text-xs font-extrabold border-gray-200 bg-white"
+                                                    onClick={() => void handleToggleStatus(ticket.id, 'CLOSED')}
                                                 >
                                                     Encerrar Chamado
                                                 </Button>
                                             </div>
                                         </div>
-                                    )}
-
-                                    {ticket.status === 'CLOSED' && (
-                                        <div className="text-center py-4 text-[11px] font-bold text-gray-400 bg-gray-100/50 rounded-2xl uppercase tracking-widest">
-                                            Chamado Encerrado em {new Date(ticket.updated_at).toLocaleDateString()}
+                                    ) : (
+                                        <div className="flex items-center justify-between bg-white rounded-2xl px-4 py-3 border border-gray-200/80 text-xs">
+                                            <span className="font-bold text-gray-500">
+                                                Chamado encerrado em{' '}
+                                                {new Date(ticket.updated_at || ticket.created_at).toLocaleDateString('pt-MZ')}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                onClick={() => void handleToggleStatus(ticket.id, 'OPEN')}
+                                                className="font-extrabold text-[#0a9e52] hover:underline"
+                                            >
+                                                Reabrir
+                                            </button>
                                         </div>
                                     )}
                                 </div>
                             )}
                         </div>
-                    ))
-                )}
-            </main>
+                    ))}
+                </div>
+            )}
         </div>
     );
 }

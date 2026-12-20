@@ -210,9 +210,16 @@ export function TripActiveView({
 
     const handleShareTrip = async () => {
         if (!tripDetails) return;
+        const pinLine = boardingPin ? ` PIN de embarque: ${boardingPin}.` : '';
+        const vehicleLine = activeDriverProfile?.name
+            ? ` Motorista: ${activeDriverProfile.name}${activeDriverProfile.plate ? ` (${activeDriverProfile.plate})` : ''}.`
+            : '';
+        const riderPrefix = tripDetails.guestName
+            ? `Viagem eLift para ${tripDetails.guestName}.`
+            : 'Estou numa viagem eLift.';
         const shareData = {
-            title: 'A minha viagem eLift',
-            text: `Estou numa viagem eLift. Partida: ${tripDetails.origin}. Destino: ${tripDetails.destination}.`,
+            title: tripDetails.guestName ? `Viagem eLift para ${tripDetails.guestName}` : 'A minha viagem eLift',
+            text: `${riderPrefix} Partida: ${tripDetails.origin}. Destino: ${tripDetails.destination}.${vehicleLine}${pinLine}`,
         };
         setShareFeedback(null);
         try {
@@ -221,7 +228,7 @@ export function TripActiveView({
                 return;
             }
             await navigator.clipboard.writeText(shareData.text);
-            setShareFeedback('Detalhes da viagem copiados.');
+            setShareFeedback(tripDetails.guestName ? 'PIN e dados para o passageiro copiados.' : 'Detalhes da viagem copiados.');
         } catch (error) {
             if (error instanceof Error && error.name === 'AbortError') return;
             setShareFeedback('Não foi possível partilhar a viagem neste dispositivo.');
@@ -600,6 +607,17 @@ export function TripActiveView({
                                     </p>
                                 </div>
                             </div>
+
+                            {tripDetails.guestName && (
+                                <div className="pt-2 border-t border-gray-200/70 flex items-center justify-between gap-2 text-xs">
+                                    <span className="font-bold text-[#0a9e52]">
+                                        Para: {tripDetails.guestName}
+                                    </span>
+                                    {tripDetails.guestPhone && (
+                                        <span className="text-gray-500 font-semibold">{tripDetails.guestPhone}</span>
+                                    )}
+                                </div>
+                            )}
                         </div>
 
                         {noDriversExhausted && onRetryDispatch && (
@@ -906,6 +924,15 @@ export function TripActiveView({
                             <span className="inline-flex items-center gap-1 bg-[#101b0d] text-[#10d772] font-mono font-black text-xs px-2.5 py-1 rounded-lg tracking-widest">
                                 {boardingPin}
                             </span>
+                            {tripDetails.guestName && (
+                                <button
+                                    type="button"
+                                    onClick={() => void handleShareTrip()}
+                                    className="block w-full mt-1 text-[10px] font-extrabold text-[#0a9e52] hover:underline"
+                                >
+                                    Partilhar com {tripDetails.guestName.split(' ')[0]}
+                                </button>
+                            )}
                         </div>
                     </div>
                 ) : (

@@ -1,8 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, MessageSquare, Clock, CheckCircle, ChevronDown, ChevronUp, Send, Plus, AlertCircle } from 'lucide-react';
+import { MessageSquare, Clock, CheckCircle, ChevronDown, ChevronUp, Send, Plus, AlertCircle } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { Button } from '../../components/ui/button';
+import { MobilePageShell } from '../../components/navigation/MobilePageShell';
 
 interface SupportTicket {
     id: string;
@@ -122,24 +123,20 @@ export default function PassengerTickets() {
     };
 
     return (
-        <div className="min-h-dvh bg-gray-50 flex flex-col font-sans">
-            <header className="bg-white px-4 pb-3.5 pt-header-safe shadow-sm flex items-center justify-between sticky top-0 z-10">
-                <div className="flex items-center gap-3">
-                    <Button variant="ghost" size="icon" onClick={() => navigate(-1)} aria-label="Voltar">
-                        <ArrowLeft size={22} />
-                    </Button>
-                    <h1 className="text-lg font-bold text-gray-900">Os seus tickets</h1>
-                </div>
+        <MobilePageShell
+            title="Os seus tickets"
+            maxWidthClass="max-w-2xl"
+            rightAction={
                 <Button
                     size="sm"
                     onClick={() => navigate('/passenger/contact')}
-                    className="rounded-xl gap-1.5 bg-[#101b0d] text-white hover:bg-black"
+                    className="rounded-full gap-1 bg-[#10d772] text-[#101b0d] hover:bg-[#0ec266] font-extrabold text-xs px-3"
                 >
-                    <Plus size={16} /> Novo
+                    <Plus size={15} /> Novo
                 </Button>
-            </header>
-
-            <main className="flex-1 p-4 pb-screen-safe max-w-2xl w-full mx-auto space-y-4">
+            }
+        >
+            <div className="space-y-4">
                 {error && (
                     <div role="alert" className="bg-red-50 border border-red-200 text-red-700 rounded-2xl p-4 flex items-center justify-between gap-3 text-sm">
                         <div className="flex items-center gap-2">
@@ -265,7 +262,7 @@ export default function PassengerTickets() {
                         );
                     })
                 )}
-            </main>
-        </div>
+            </div>
+        </MobilePageShell>
     );
 }

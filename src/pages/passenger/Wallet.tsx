@@ -1,19 +1,20 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, AlertCircle } from 'lucide-react';
+import { AlertCircle, Eye, EyeOff, Plus, Wallet as WalletIcon } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { BalanceCard } from '../../components/wallet/BalanceCard';
 import { TransactionList } from '../../components/wallet/TransactionList';
 import { PaymentModal } from '../../components/payment/PaymentModal';
 import { PaymentMethodsList } from '../../components/wallet/PaymentMethodsList';
 import { useWalletStore } from '../../stores/useWalletStore';
 import { supabase } from '../../lib/supabase';
 import { PassengerBottomNav } from '../../components/navigation/PassengerBottomNav';
+import { MobilePageShell } from '../../components/navigation/MobilePageShell';
 
 const WalletPage = () => {
     const navigate = useNavigate();
     const { wallet, transactions, fetchWallet, isLoading, error } = useWalletStore();
 
     const [isTopUpOpen, setIsTopUpOpen] = useState(false);
+    const [isBalanceVisible, setIsBalanceVisible] = useState(true);
     const [userId, setUserId] = useState<string | null>(null);
     const [savedCards, setSavedCards] = useState<{ id: string; type: string; number: string; expiry: string }[]>([]);
     const [defaultMethod, setDefaultMethod] = useState('CASH');
@@ -46,26 +47,56 @@ const WalletPage = () => {
         setSavedCards([]);
     };
 
-    return (
-        <div className="min-h-dvh bg-gray-50 flex flex-col relative">
-            {/* Header */}
-            <div className="bg-white sticky top-0 z-20 px-4 pt-header-safe pb-3.5 shadow-sm">
-                <div className="flex items-center gap-4 h-12">
-                    <button
-                        type="button"
-                        onClick={() => navigate(-1)}
-                        aria-label="Voltar"
-                        className="w-10 h-10 rounded-full bg-gray-50 flex items-center justify-center hover:bg-gray-100 active:scale-95 transition-all text-gray-700"
-                    >
-                        <ArrowLeft size={24} />
-                    </button>
-                    <h1 className="text-xl font-bold text-gray-900">Carteira & Pagamentos</h1>
+    const balanceValue = wallet?.balance || 0;
+
+    const walletHero = (
+        <div className="bg-white/5 border border-white/10 rounded-3xl px-4 py-3.5 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-gray-300">
+                    <WalletIcon size={12} className="text-[#10d772]" />
+                    <span>Lift Wallet · Saldo Disponível</span>
                 </div>
+                {isLoading && !wallet ? (
+                    <div className="h-8 w-32 bg-white/10 animate-pulse rounded-lg mt-1" />
+                ) : (
+                    <div className="flex items-baseline gap-1 mt-0.5">
+                        <span className="text-2xl sm:text-3xl font-black text-white tracking-tight tabular-nums-elift">
+                            {isBalanceVisible ? balanceValue.toLocaleString('pt-MZ', { minimumFractionDigits: 2 }) : '••••••'}
+                        </span>
+                        <span className="text-xs font-extrabold text-[#10d772]">MT</span>
+                    </div>
+                )}
             </div>
 
-            {/* Content */}
-            <div className="flex-1 px-4 pt-5 pb-nav-safe overflow-y-auto">
-                <div className="max-w-md mx-auto space-y-8">
+            <button
+                type="button"
+                onClick={() => setIsTopUpOpen(true)}
+                className="shrink-0 inline-flex items-center gap-1.5 bg-[#10d772] hover:bg-[#0ec266] text-[#101b0d] px-4 py-2.5 rounded-full text-xs font-extrabold shadow-sm active:scale-95 transition-all"
+            >
+                <Plus size={14} strokeWidth={3} />
+                <span>Carregar</span>
+            </button>
+        </div>
+    );
+
+    return (
+        <>
+            <MobilePageShell
+                title="Carteira & Pagamentos"
+                rightAction={
+                    <button
+                        type="button"
+                        onClick={() => setIsBalanceVisible((v) => !v)}
+                        aria-label={isBalanceVisible ? 'Ocultar saldo' : 'Mostrar saldo'}
+                        className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors"
+                    >
+                        {isBalanceVisible ? <Eye size={18} /> : <EyeOff size={18} />}
+                    </button>
+                }
+                heroContent={walletHero}
+                bottomNav={<PassengerBottomNav mode="contained" />}
+            >
+                <div className="space-y-6 pb-2">
                     {error && (
                         <div role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800 flex items-start gap-2.5">
                             <AlertCircle size={18} className="shrink-0 mt-0.5" />
@@ -73,36 +104,24 @@ const WalletPage = () => {
                         </div>
                     )}
 
-                    {/* Balance Section */}
-                    <div className="relative z-10">
-                        <BalanceCard
-                            balance={wallet?.balance || 0}
-                            isLoading={isLoading && !wallet}
-                            onTopUpClick={() => setIsTopUpOpen(true)}
-                        />
-                    </div>
-
-                    {/* Payment Methods Section */}
                     <PaymentMethodsList
                         savedCards={savedCards}
                         defaultMethod={defaultMethod}
-                        balance={wallet?.balance || 0}
+                        balance={balanceValue}
                         onSelectDefault={handleSetDefault}
                         onDeleteCard={handleDeleteCard}
                         onAddCard={() => navigate('/passenger/payment/add-card')}
                     />
 
-                    {/* Transactions Section */}
-                    <div className="bg-white rounded-[2rem] p-6 shadow-xl shadow-gray-200/50 min-h-[320px]">
+                    <div className="bg-white rounded-3xl p-5 border border-gray-200/80 shadow-sm min-h-[260px]">
                         <TransactionList
                             transactions={transactions}
                             isLoading={isLoading && transactions.length === 0}
                         />
                     </div>
                 </div>
-            </div>
+            </MobilePageShell>
 
-            {/* Modals */}
             {userId && (
                 <PaymentModal
                     isOpen={isTopUpOpen}
@@ -114,9 +133,7 @@ const WalletPage = () => {
                     userType="PASSENGER"
                 />
             )}
-
-            <PassengerBottomNav />
-        </div>
+        </>
     );
 };
 export default WalletPage;

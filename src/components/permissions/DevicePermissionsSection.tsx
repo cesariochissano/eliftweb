@@ -15,7 +15,7 @@ import {
 import { syncDevicePushSubscription } from '../../services/push-subscription.service';
 
 interface DevicePermissionsSectionProps {
-    role?: 'passenger' | 'driver';
+    role?: 'passenger' | 'driver' | 'fleet';
     currentAccuracy?: number | null;
     onRecalibrateGps?: () => void;
 }
@@ -155,7 +155,9 @@ export function DevicePermissionsSection({
                                 <span className="text-xs text-gray-500 block">
                                     {role === 'driver'
                                         ? 'Essencial para radar, ofertas próximas e navegação'
-                                        : 'Garante recolha exacta à sua porta'}
+                                        : role === 'fleet'
+                                          ? 'Para posicionar garagens no mapa e calibrar o aparelho'
+                                          : 'Garante recolha exacta à sua porta'}
                                 </span>
                             </div>
                         </div>
@@ -203,7 +205,11 @@ export function DevicePermissionsSection({
                             </div>
                             <div className="min-w-0">
                                 <span className="font-bold text-sm text-[#101b0d] block">
-                                    {role === 'driver' ? 'Alertas e novos pedidos' : 'Notificações da viagem'}
+                                    {role === 'driver'
+                                        ? 'Alertas e novos pedidos'
+                                        : role === 'fleet'
+                                          ? 'Alertas operacionais da frota'
+                                          : 'Notificações da viagem'}
                                 </span>
                                 <span className="text-xs text-gray-500 block">
                                     {notifStatus === 'denied'

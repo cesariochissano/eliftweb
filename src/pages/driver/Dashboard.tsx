@@ -778,6 +778,11 @@ export default function DriverDashboard() {
         return false;
     }, hasDriverOverlay);
 
+    const effectiveDriverPassengerName = tripDetails?.guestName
+        ? `${tripDetails.guestName} (Terceiro)`
+        : passengerContact.name;
+    const effectiveDriverPassengerPhone = tripDetails?.guestPhone || passengerContact.phone;
+
     const renderHomePanel = () => {
         if (isNavigationActive && tripDetails) {
             return (
@@ -786,8 +791,8 @@ export default function DriverDashboard() {
                     status={status as 'ACCEPTED' | 'ARRIVED' | 'IN_PROGRESS'}
                     isActionLoading={isActionLoading}
                     actionError={tripActionError}
-                    passengerName={passengerContact.name}
-                    passengerPhone={passengerContact.phone}
+                    passengerName={effectiveDriverPassengerName}
+                    passengerPhone={effectiveDriverPassengerPhone}
                     passengerRating={passengerContact.rating}
                     passengerRatingCount={passengerContact.ratingCount}
                     unreadMessagesCount={unreadMessagesCount}
@@ -873,6 +878,24 @@ export default function DriverDashboard() {
                 serviceId: (typeof req.service_type === 'string' && req.service_type)
                     || (typeof req.serviceId === 'string' && req.serviceId)
                     || 'drive',
+                guestName:
+                    typeof req.guest_name === 'string' && req.guest_name.trim()
+                        ? req.guest_name.trim()
+                        : typeof req.guestName === 'string' && req.guestName.trim()
+                          ? req.guestName.trim()
+                          : undefined,
+                guestPhone:
+                    typeof req.guest_phone === 'string' && req.guest_phone.trim()
+                        ? req.guest_phone.trim()
+                        : typeof req.guestPhone === 'string' && req.guestPhone.trim()
+                          ? req.guestPhone.trim()
+                          : undefined,
+                notes:
+                    typeof req.pickup_notes === 'string' && req.pickup_notes.trim()
+                        ? req.pickup_notes.trim()
+                        : typeof req.notes === 'string' && req.notes.trim()
+                          ? req.notes.trim()
+                          : undefined,
             };
 
             const handleRejectOffer = () => {

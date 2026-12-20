@@ -65,6 +65,22 @@ export function parseTripDuration(value: string): number | null {
     return Number.isSafeInteger(duration) && duration > 0 ? duration : null;
 }
 
+export function normalizeGuestPhone(raw: string): string | null {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const digits = trimmed.replace(/\D/g, '');
+    if (/^8[2-7]\d{7}$/.test(digits)) {
+        return `+258${digits}`;
+    }
+    if (/^2588[2-7]\d{7}$/.test(digits)) {
+        return `+${digits}`;
+    }
+    if (digits.length >= 8 && digits.length <= 15 && trimmed.startsWith('+')) {
+        return `+${digits}`;
+    }
+    return null;
+}
+
 export function validateTripRequest(input: TripRequestValidationInput): string | null {
     if (!input.origin?.trim() || !input.destination?.trim()) {
         return 'Seleccione a origem e o destino da viagem.';
@@ -97,8 +113,21 @@ export function validateTripRequest(input: TripRequestValidationInput): string |
         return 'O método de pagamento seleccionado não está disponível.';
     }
 
-    if (input.guestName?.trim() || input.guestPhone?.trim() || input.notes?.trim()) {
-        return 'Pedidos para terceiros e notas ao motorista estão temporariamente indisponíveis. Remova essas preferências para continuar.';
+    const cleanGuestName = input.guestName?.trim() || '';
+    const cleanGuestPhone = input.guestPhone?.trim() || '';
+    const cleanNotes = input.notes?.trim() || '';
+
+    if (cleanGuestName || cleanGuestPhone) {
+        if (cleanGuestName.length < 2) {
+            return 'Indique o nome de quem vai viajar (mín. 2 caracteres).';
+        }
+        if (!normalizeGuestPhone(cleanGuestPhone)) {
+            return 'Indique um número de telemóvel válido para o passageiro (+258 8X XXX XXXX).';
+        }
+    }
+
+    if (cleanNotes.length > 160) {
+        return 'A nota de recolha não pode ultrapassar 160 caracteres.';
     }
 
     return null;

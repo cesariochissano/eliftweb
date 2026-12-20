@@ -306,6 +306,18 @@ export function DriverNavigationMode({
                             {trip.destination}
                         </p>
                     </div>
+                    {(trip.guestName || trip.notes) && (
+                        <div className="pt-1.5 border-t border-gray-200/70 space-y-1 text-[11px]">
+                            {trip.guestName && (
+                                <p className="font-bold text-[#0a9e52]">
+                                    Passageiro terceiro: {trip.guestName}{trip.guestPhone ? ` (${trip.guestPhone})` : ''}
+                                </p>
+                            )}
+                            {trip.notes && (
+                                <p className="font-medium text-gray-600">Nota: {trip.notes}</p>
+                            )}
+                        </div>
+                    )}
                 </div>
 
                 {status === 'ARRIVED' && (

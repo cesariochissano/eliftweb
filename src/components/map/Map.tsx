@@ -28,6 +28,7 @@ import {
     type NavigationProgress,
     type TurnByTurnRoute,
 } from '../../services/navigation-routing.service';
+import { fetchRoadRoute } from '../../services/routing.service';
 
 export interface MapDriverCoord {
     id: string;
@@ -478,18 +479,26 @@ export default function Map({
                     return;
                 }
 
-                const response = await fetch(
-                    `https://router.project-osrm.org/route/v1/driving/${start.lng},${start.lat};${end.lng},${end.lat}?overview=full&geometries=geojson`,
-                    { signal: controller.signal }
-                );
-                const data = await response.json();
-                if (data.routes && data.routes[0]) {
-                    const coordsLngLat = data.routes[0].geometry.coordinates as [number, number][];
-                    const rawSec = Number(data.routes[0].duration);
-                    const durationMinutes = Number.isFinite(rawSec) && rawSec > 0 ? Math.max(1, Math.round(rawSec / 60)) : null;
-                    const bounds = buildLngLatBounds(coordsLngLat);
-                    setRouteData({ key: activeRouteKey, coordsLngLat, bounds, durationMinutes });
-                }
+                const road = await fetchRoadRoute({
+                    start,
+                    end,
+                    waypoints,
+                    signal: controller.signal,
+                });
+                const bounds = buildLngLatBounds(road.coordsLngLat);
+                const durationMinutes =
+                    road.durationSeconds > 0 ? Math.max(1, Math.round(road.durationSeconds / 60)) : null;
+                setRouteData((prev) => {
+                    if (road.source === 'fallback' && prev?.key === activeRouteKey && prev.coordsLngLat.length > 2) {
+                        return prev;
+                    }
+                    return {
+                        key: activeRouteKey,
+                        coordsLngLat: road.coordsLngLat,
+                        bounds,
+                        durationMinutes,
+                    };
+                });
             } catch (error: unknown) {
                 if (!(error instanceof Error && error.name === 'AbortError')) {
                     const fallbackLngLat: [number, number][] = [
@@ -497,7 +506,12 @@ export default function Map({
                         [end.lng, end.lat],
                     ];
                     const bounds = buildLngLatBounds(fallbackLngLat);
-                    setRouteData({ key: activeRouteKey, coordsLngLat: fallbackLngLat, bounds, durationMinutes: null });
+                    setRouteData((prev) => {
+                        if (prev?.key === activeRouteKey && prev.coordsLngLat.length > 2) {
+                            return prev;
+                        }
+                        return { key: activeRouteKey, coordsLngLat: fallbackLngLat, bounds, durationMinutes: null };
+                    });
                 }
             }
         };

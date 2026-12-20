@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
     ArrowLeft,
     ChevronRight,
@@ -37,6 +38,7 @@ import {
     type MapContributionStats,
 } from '../../services/map-contributions.service';
 import car3d from '../../assets/3d/car_3d.png';
+import { resolveHorizontalSwipeDelta, stepCarouselIndex } from '../../lib/carousel-helpers';
 
 const ACTION_ICONS: Record<ContributionType, typeof MapPinned> = {
     add_place: MapPinned,
@@ -81,6 +83,8 @@ export default function ImproveMap() {
     );
 
     const [slideIndex, setSlideIndex] = useState(0);
+    const [carouselPausedUntilMs, setCarouselPausedUntilMs] = useState(0);
+    const touchStartRef = useRef<{ x: number; y: number } | null>(null);
     const [selectedAction, setSelectedAction] = useState<ContributionType | null>(null);
     const [showMyPlaces, setShowMyPlaces] = useState(openMyPlacesInitial);
     const [stats, setStats] = useState<MapContributionStats>({
@@ -131,6 +135,20 @@ export default function ImproveMap() {
     useEffect(() => {
         void refreshData();
     }, []);
+
+    useEffect(() => {
+        if (selectedAction || showMyPlaces) return;
+        const timer = window.setInterval(() => {
+            if (Date.now() < carouselPausedUntilMs) return;
+            setSlideIndex((i) => stepCarouselIndex(i, 1, SLIDES.length));
+        }, 5000);
+        return () => window.clearInterval(timer);
+    }, [selectedAction, showMyPlaces, carouselPausedUntilMs]);
+
+    const goToSlide = (nextIdx: number) => {
+        setCarouselPausedUntilMs(Date.now() + 7000);
+        setSlideIndex(nextIdx);
+    };
 
     useEffect(() => {
         if (!pickedCoords && userCoords) {
@@ -240,9 +258,9 @@ export default function ImproveMap() {
     const progressPercent = Math.min(100, Math.round((stats.approvedCount / 20) * 100));
 
     return (
-        <div className="min-h-dvh bg-white flex flex-col font-sans">
-            {/* TOP HERO: Pure eLift Black with 3-slide carousel */}
-            <header className="bg-black text-white pt-[max(12px,env(safe-area-inset-top))] pb-10 px-5 relative overflow-hidden">
+        <div className="h-dvh w-full bg-white flex flex-col overflow-hidden font-sans">
+            {/* TOP HERO: Pure eLift Black fixed at top with swipeable 3-slide carousel */}
+            <header className="shrink-0 bg-black text-white pt-[max(12px,env(safe-area-inset-top))] pb-9 px-5 relative overflow-hidden z-10">
                 <div className="flex items-center justify-between max-w-xl mx-auto">
                     <button
                         type="button"
@@ -263,7 +281,7 @@ export default function ImproveMap() {
                                 <button
                                     key={s.id}
                                     type="button"
-                                    onClick={() => setSlideIndex(idx)}
+                                    onClick={() => goToSlide(idx)}
                                     aria-label={`Slide ${idx + 1}`}
                                     className={`h-2 rounded-full transition-all ${
                                         slideIndex === idx ? 'w-5 bg-[#10d772]' : 'w-2 bg-white/35'
@@ -284,68 +302,110 @@ export default function ImproveMap() {
                 </div>
 
                 {!selectedAction && !showMyPlaces ? (
-                    <div className="max-w-xl mx-auto mt-5 flex flex-col items-center text-center">
+                    <div
+                        className="max-w-xl mx-auto mt-4 flex flex-col items-center text-center touch-pan-y select-none"
+                        onTouchStart={(e) => {
+                            const touch = e.touches[0];
+                            if (touch) {
+                                touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+                                setCarouselPausedUntilMs(Date.now() + 7000);
+                            }
+                        }}
+                        onTouchEnd={(e) => {
+                            const start = touchStartRef.current;
+                            touchStartRef.current = null;
+                            const touch = e.changedTouches[0];
+                            if (!start || !touch) return;
+                            const delta = resolveHorizontalSwipeDelta(
+                                start.x,
+                                start.y,
+                                touch.clientX,
+                                touch.clientY
+                            );
+                            if (delta !== 0) {
+                                goToSlide(stepCarouselIndex(slideIndex, delta, SLIDES.length));
+                            }
+                        }}
+                    >
                         <div className="flex items-center justify-between w-full gap-2">
                             <button
                                 type="button"
-                                onClick={() => setSlideIndex((i) => (i - 1 + SLIDES.length) % SLIDES.length)}
+                                onClick={() => goToSlide(stepCarouselIndex(slideIndex, -1, SLIDES.length))}
                                 aria-label="Slide anterior"
-                                className="p-1.5 rounded-full text-white/50 hover:text-white hover:bg-white/10"
+                                className="p-1.5 rounded-full text-white/50 hover:text-white hover:bg-white/10 shrink-0"
                             >
                                 <ChevronLeft size={18} />
                             </button>
 
-                            <div className="flex-1 min-w-0">
-                                <h1 className="text-xl sm:text-2xl font-black tracking-tight uppercase leading-tight">
-                                    {SLIDES[slideIndex].title}
-                                </h1>
-                                <p className="text-xs sm:text-sm text-gray-300 mt-1.5 max-w-md mx-auto">
-                                    {SLIDES[slideIndex].subtitle}
-                                </p>
-                            </div>
+                            <AnimatePresence mode="wait">
+                                <motion.div
+                                    key={SLIDES[slideIndex].id}
+                                    initial={{ opacity: 0, x: 18 }}
+                                    animate={{ opacity: 1, x: 0 }}
+                                    exit={{ opacity: 0, x: -18 }}
+                                    transition={{ duration: 0.22 }}
+                                    className="flex-1 min-w-0"
+                                >
+                                    <h1 className="text-xl sm:text-2xl font-black tracking-tight uppercase leading-tight">
+                                        {SLIDES[slideIndex].title}
+                                    </h1>
+                                    <p className="text-xs sm:text-sm text-gray-300 mt-1.5 max-w-md mx-auto">
+                                        {SLIDES[slideIndex].subtitle}
+                                    </p>
+                                </motion.div>
+                            </AnimatePresence>
 
                             <button
                                 type="button"
-                                onClick={() => setSlideIndex((i) => (i + 1) % SLIDES.length)}
+                                onClick={() => goToSlide(stepCarouselIndex(slideIndex, 1, SLIDES.length))}
                                 aria-label="Próximo slide"
-                                className="p-1.5 rounded-full text-white/50 hover:text-white hover:bg-white/10"
+                                className="p-1.5 rounded-full text-white/50 hover:text-white hover:bg-white/10 shrink-0"
                             >
                                 <ChevronRight size={18} />
                             </button>
                         </div>
 
-                        <div className="mt-4 h-24 flex items-center justify-center">
-                            {slideIndex === 0 && (
-                                <img
-                                    src={car3d}
-                                    alt="Veículo eLift"
-                                    className="h-24 w-auto object-contain drop-shadow-[0_12px_20px_rgba(16,215,114,0.25)]"
-                                />
-                            )}
-                            {slideIndex === 1 && (
-                                <div className="w-20 h-20 rounded-3xl bg-white/10 border border-[#10d772]/40 flex items-center justify-center shadow-lg">
-                                    <MapPinned size={40} className="text-[#10d772]" />
-                                </div>
-                            )}
-                            {slideIndex === 2 && (
-                                <div className="w-full max-w-xs space-y-2">
-                                    <div className="flex items-center justify-center gap-2 text-[#10d772]">
-                                        <Trophy size={28} />
-                                        <span className="text-sm font-black uppercase">
-                                            {stats.isCitySpecialist
-                                                ? 'Especialista da Cidade!'
-                                                : `Faltam ${Math.max(0, 20 - stats.approvedCount)} melhorias`}
-                                        </span>
+                        <AnimatePresence mode="wait">
+                            <motion.div
+                                key={`art-${SLIDES[slideIndex].id}`}
+                                initial={{ opacity: 0, scale: 0.96 }}
+                                animate={{ opacity: 1, scale: 1 }}
+                                exit={{ opacity: 0, scale: 0.96 }}
+                                transition={{ duration: 0.22 }}
+                                className="mt-3.5 h-24 flex items-center justify-center w-full"
+                            >
+                                {slideIndex === 0 && (
+                                    <img
+                                        src={car3d}
+                                        alt="Veículo eLift"
+                                        className="h-24 w-auto object-contain drop-shadow-[0_12px_20px_rgba(16,215,114,0.25)]"
+                                    />
+                                )}
+                                {slideIndex === 1 && (
+                                    <div className="w-20 h-20 rounded-3xl bg-white/10 border border-[#10d772]/40 flex items-center justify-center shadow-lg">
+                                        <MapPinned size={40} className="text-[#10d772]" />
                                     </div>
-                                    <div className="w-full h-2.5 rounded-full bg-white/15 overflow-hidden">
-                                        <div
-                                            className="h-full bg-[#10d772] transition-all duration-500"
-                                            style={{ width: `${progressPercent}%` }}
-                                        />
+                                )}
+                                {slideIndex === 2 && (
+                                    <div className="w-full max-w-xs space-y-2">
+                                        <div className="flex items-center justify-center gap-2 text-[#10d772]">
+                                            <Trophy size={28} />
+                                            <span className="text-sm font-black uppercase">
+                                                {stats.isCitySpecialist
+                                                    ? 'Especialista da Cidade!'
+                                                    : `Faltam ${Math.max(0, 20 - stats.approvedCount)} melhorias`}
+                                            </span>
+                                        </div>
+                                        <div className="w-full h-2.5 rounded-full bg-white/15 overflow-hidden">
+                                            <div
+                                                className="h-full bg-[#10d772] transition-all duration-500"
+                                                style={{ width: `${progressPercent}%` }}
+                                            />
+                                        </div>
                                     </div>
-                                </div>
-                            )}
-                        </div>
+                                )}
+                            </motion.div>
+                        </AnimatePresence>
                     </div>
                 ) : showMyPlaces ? (
                     <div className="max-w-xl mx-auto mt-4">
@@ -362,8 +422,8 @@ export default function ImproveMap() {
                 )}
             </header>
 
-            {/* BOTTOM WHITE ROUNDED SHEET BODY */}
-            <main className="flex-1 bg-white rounded-t-[28px] -mt-5 relative z-10 px-4 sm:px-6 pt-5 pb-[max(28px,env(safe-area-inset-bottom))]">
+            {/* BOTTOM WHITE ROUNDED SHEET BODY (ONLY SCROLLABLE AREA) */}
+            <main className="flex-1 min-h-0 overflow-y-auto overscroll-contain bg-white rounded-t-[28px] -mt-5 relative z-20 px-4 sm:px-6 pt-4 pb-[max(24px,env(safe-area-inset-bottom))]">
                 <div className="max-w-xl mx-auto space-y-5">
                     {successMessage && (
                         <div className="rounded-2xl bg-green-50 border border-green-200 px-4 py-3 text-xs sm:text-sm font-semibold text-green-800 flex items-start gap-2.5">

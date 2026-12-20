@@ -1,4 +1,5 @@
 import { GeoService } from './geo.service.ts';
+import { fetchRoadRoute, type RawDirectionsRoute } from './routing.service.ts';
 
 export type ManeuverKind =
     | 'depart'
@@ -24,7 +25,7 @@ export interface TurnByTurnRoute {
     steps: NavigationStep[];
     totalDistanceMeters: number;
     totalDurationSeconds: number;
-    source: 'osrm' | 'fallback';
+    source: 'mapbox' | 'osrm' | 'fallback';
 }
 
 export interface NavigationProgress {
@@ -101,13 +102,9 @@ export function formatPortugueseManeuver(params: {
 }
 
 export function parseOsrmRouteResponse(
-    rawRoute: {
-        distance?: number;
-        duration?: number;
-        geometry?: { coordinates?: [number, number][] };
-        legs?: Array<{ steps?: OsrmRawStep[] }>;
-    },
-    targetLabel: 'recolha' | 'destino' = 'destino'
+    rawRoute: RawDirectionsRoute,
+    targetLabel: 'recolha' | 'destino' = 'destino',
+    source: 'mapbox' | 'osrm' = 'osrm'
 ): TurnByTurnRoute {
     const coords: [number, number][] = Array.isArray(rawRoute.geometry?.coordinates)
         ? rawRoute.geometry.coordinates
@@ -155,7 +152,7 @@ export function parseOsrmRouteResponse(
         steps,
         totalDistanceMeters: Math.max(0, Math.round(Number(rawRoute.distance) || 0)),
         totalDurationSeconds: Math.max(0, Math.round(Number(rawRoute.duration) || 0)),
-        source: 'osrm',
+        source,
     };
 }
 
@@ -294,16 +291,12 @@ export async function fetchTurnByTurnRoute(params: {
 
     if (allPoints.length < 2) return fallbackRoute;
 
-    const coordsPath = allPoints.map((pt) => `${pt.lng},${pt.lat}`).join(';');
-    const url = `https://router.project-osrm.org/route/v1/driving/${coordsPath}?overview=full&geometries=geojson&steps=true`;
-
     try {
-        const response = await fetch(url, { signal });
-        if (!response.ok) return fallbackRoute;
-        const data = await response.json();
-        const rawRoute = data?.routes?.[0];
-        if (!rawRoute) return fallbackRoute;
-        const parsed = parseOsrmRouteResponse(rawRoute, targetLabel);
+        const road = await fetchRoadRoute({ start, end, waypoints, signal });
+        if (road.source === 'fallback' || !road.rawRoute) {
+            return fallbackRoute;
+        }
+        const parsed = parseOsrmRouteResponse(road.rawRoute, targetLabel, road.source);
         if (parsed.coords.length < 2) return fallbackRoute;
         return parsed;
     } catch (error) {

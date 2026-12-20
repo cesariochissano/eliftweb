@@ -1,10 +1,15 @@
 import { useState } from 'react';
 import { ArrowRight, Eye, EyeOff, Loader2, Lock, Mail } from 'lucide-react';
 import AuthPageShell from '../../components/auth/AuthPageShell';
+import { WelcomeOnboarding } from '../../components/auth/WelcomeOnboarding';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { supabase } from '../../lib/supabase';
-import { formatAuthErrorMessage } from './auth-helpers';
+import {
+    formatAuthErrorMessage,
+    hasSeenWelcomeOnboarding,
+    markWelcomeOnboardingSeen,
+} from './auth-helpers';
 
 type EmailAuthMode = 'login' | 'signup' | 'reset';
 
@@ -25,6 +30,7 @@ const HEADER_COPY: Record<EmailAuthMode, { title: string; subtitle: string }> = 
 
 /** Primary authentication entry view supporting Google OAuth and email/password flows. */
 export default function LoginEmail() {
+    const [showOnboarding, setShowOnboarding] = useState<boolean>(() => !hasSeenWelcomeOnboarding());
     const [mode, setMode] = useState<EmailAuthMode>('login');
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
@@ -118,27 +124,33 @@ export default function LoginEmail() {
 
     const copy = HEADER_COPY[mode];
 
+    if (showOnboarding) {
+        return (
+            <WelcomeOnboarding
+                onFinish={() => {
+                    markWelcomeOnboardingSeen();
+                    setShowOnboarding(false);
+                }}
+            />
+        );
+    }
+
     return (
         <AuthPageShell
             showLogo
             showLegalFooter
+            title={copy.title}
+            subtitle={copy.subtitle}
             onBack={mode === 'reset' ? () => switchMode('login') : undefined}
             backLabel="Voltar para entrar"
         >
-            <div className="mb-6">
-                <h1 className="text-[26px] sm:text-3xl font-extrabold tracking-tight text-[#101b0d] leading-tight mb-1.5">
-                    {copy.title}
-                </h1>
-                <p className="text-sm text-[#6b7280] leading-relaxed">{copy.subtitle}</p>
-            </div>
-
             <div className="flex flex-col gap-4">
                 {mode !== 'reset' && (
                     <>
                         <Button
                             type="button"
                             variant="outline"
-                            className="w-full h-14 rounded-2xl border border-gray-200 bg-white text-[#101b0d] hover:bg-gray-50 shadow-sm text-base font-bold"
+                            className="w-full h-14 rounded-full border border-gray-200/90 bg-white text-[#101b0d] hover:bg-[#f7f8f6] shadow-sm text-base font-extrabold"
                             onClick={() => void handleGoogleLogin()}
                             disabled={isLoading}
                         >
@@ -174,14 +186,14 @@ export default function LoginEmail() {
                             </div>
                         </div>
 
-                        <div className="grid grid-cols-2 rounded-2xl bg-[#f3f4f6] p-1 text-sm font-bold">
+                        <div className="grid grid-cols-2 rounded-full bg-[#f7f8f6] border border-gray-200/70 p-1 text-sm font-extrabold">
                             <button
                                 type="button"
                                 onClick={() => switchMode('login')}
-                                className={`h-10 rounded-xl transition-all ${
+                                className={`h-10 rounded-full transition-all ${
                                     mode === 'login'
-                                        ? 'bg-white text-[#101b0d] shadow-sm'
-                                        : 'text-[#6b7280] hover:text-[#101b0d]'
+                                        ? 'bg-[#101b0d] text-white shadow-sm'
+                                        : 'text-gray-500 hover:text-[#101b0d]'
                                 }`}
                             >
                                 Entrar
@@ -189,10 +201,10 @@ export default function LoginEmail() {
                             <button
                                 type="button"
                                 onClick={() => switchMode('signup')}
-                                className={`h-10 rounded-xl transition-all ${
+                                className={`h-10 rounded-full transition-all ${
                                     mode === 'signup'
-                                        ? 'bg-white text-[#101b0d] shadow-sm'
-                                        : 'text-[#6b7280] hover:text-[#101b0d]'
+                                        ? 'bg-[#101b0d] text-white shadow-sm'
+                                        : 'text-gray-500 hover:text-[#101b0d]'
                                 }`}
                             >
                                 Criar conta
@@ -281,7 +293,7 @@ export default function LoginEmail() {
 
                     <Button
                         type="submit"
-                        className="w-full h-14 rounded-2xl bg-[#101b0d] hover:bg-black text-white text-base font-extrabold shadow-sm mt-1 group"
+                        className="w-full h-14 rounded-full bg-[#101b0d] hover:bg-black text-white text-base font-extrabold shadow-md disabled:bg-[#f7f8f6] disabled:text-gray-400 disabled:border disabled:border-gray-200 disabled:shadow-none disabled:opacity-100 mt-1 group"
                         disabled={!email.trim() || (mode !== 'reset' && !password) || isLoading}
                     >
                         {isLoading ? (

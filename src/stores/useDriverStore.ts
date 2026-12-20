@@ -33,6 +33,7 @@ export interface DriverAccountInfo {
     fleetId: string | null;
     fleetName: string | null;
     fleetType: 'INDIVIDUAL' | 'CORPORATE' | null;
+    fleetMembershipStatus?: 'ACTIVE' | 'PENDING' | 'SUSPENDED' | null;
     vehicle: DriverVehicleInfo;
 }
 
@@ -65,6 +66,7 @@ const DEFAULT_ACCOUNT_INFO: DriverAccountInfo = {
     fleetId: null,
     fleetName: null,
     fleetType: null,
+    fleetMembershipStatus: null,
     vehicle: {
         make: null,
         model: null,
@@ -111,6 +113,27 @@ export const useDriverStore = create<DriverState>()(
                     if (!user) {
                         set({ statusError: 'Sessão expirada. Inicie sessão novamente.' });
                         return false;
+                    }
+
+                    if (status) {
+                        const { data: docCheck, error: docCheckErr } = await supabase
+                            .from('drivers')
+                            .select('document_status')
+                            .eq('id', user.id)
+                            .maybeSingle();
+                        const resolvedDoc =
+                            !docCheckErr && typeof docCheck?.document_status === 'string'
+                                ? docCheck.document_status.toUpperCase()
+                                : get().accountInfo.documentStatus;
+                        if (resolvedDoc !== 'APPROVED') {
+                            set({
+                                isOnline: false,
+                                isLocationTracking: false,
+                                statusError:
+                                    'A sua documentação precisa de aprovação da equipa eLift para ficar Online. Verifique em Documentos & Viatura.',
+                            });
+                            return false;
+                        }
                     }
 
                     const nowIso = new Date().toISOString();
@@ -292,13 +315,20 @@ export const useDriverStore = create<DriverState>()(
                         rejectedCount,
                     });
 
+                    const hasUploadedAnyDoc = Boolean(
+                        driverRow?.license_url || driverRow?.id_card_url || driverRow?.vehicle_photo_url
+                    );
                     const rawDocStatus = typeof driverRow?.document_status === 'string'
                         ? driverRow.document_status.toUpperCase()
-                        : (driverRow?.license_url && driverRow?.id_card_url ? 'PENDING' : 'INCOMPLETE');
+                        : (hasUploadedAnyDoc ? 'PENDING' : 'INCOMPLETE');
                     const documentStatus: DriverAccountInfo['documentStatus'] =
-                        rawDocStatus === 'APPROVED' || rawDocStatus === 'PENDING' || rawDocStatus === 'REJECTED'
-                            ? rawDocStatus
-                            : 'INCOMPLETE';
+                        rawDocStatus === 'APPROVED'
+                            ? 'APPROVED'
+                            : rawDocStatus === 'REJECTED'
+                              ? 'REJECTED'
+                              : hasUploadedAnyDoc
+                                ? 'PENDING'
+                                : 'INCOMPLETE';
 
                     const assignmentVehicleRaw = (assignmentResult.data as { vehicles?: unknown } | null)?.vehicles;
                     const assignmentVehicle = Array.isArray(assignmentVehicleRaw)
@@ -341,6 +371,10 @@ export const useDriverStore = create<DriverState>()(
                         };
                     }
 
+                    const fleetMembershipStatus =
+                        driverRow?.fleet_membership_status === 'PENDING' || driverRow?.fleet_membership_status === 'SUSPENDED'
+                            ? driverRow.fleet_membership_status
+                            : 'ACTIVE';
                     const fleetId = (typeof driverRow?.fleet_id === 'string' ? driverRow.fleet_id : null)
                         ?? profileRow?.fleet_id
                         ?? null;
@@ -367,6 +401,7 @@ export const useDriverStore = create<DriverState>()(
                             fleetId,
                             fleetName,
                             fleetType,
+                            fleetMembershipStatus: fleetId ? fleetMembershipStatus : null,
                             vehicle,
                         },
                     });

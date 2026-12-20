@@ -2,8 +2,9 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import { useTripStore } from '../../stores/useTripStore';
-import { ChevronLeft, Ticket, CheckCircle2, AlertCircle, X } from 'lucide-react';
+import { Ticket, CheckCircle2, AlertCircle, X } from 'lucide-react';
 import { Button } from '../../components/ui/button';
+import { MobilePageShell } from '../../components/navigation/MobilePageShell';
 
 export default function Promotions() {
     const navigate = useNavigate();
@@ -120,21 +121,8 @@ export default function Promotions() {
     };
 
     return (
-        <div className="min-h-dvh bg-white font-sans flex flex-col pb-screen-safe">
-            <div className="bg-white pt-header-safe pb-3.5 px-4 flex items-center justify-between sticky top-0 z-10">
-                <button
-                    type="button"
-                    onClick={() => navigate(-1)}
-                    aria-label="Voltar"
-                    className="w-10 h-10 rounded-full bg-gray-50 flex items-center justify-center hover:bg-gray-100 transition-colors"
-                >
-                    <ChevronLeft size={24} className="text-black" />
-                </button>
-                <h1 className="text-lg font-bold text-black">Promoções</h1>
-                <div className="w-10" />
-            </div>
-
-            <div className="flex-1 px-6 pt-6 max-w-md mx-auto w-full">
+        <MobilePageShell title="Código Promocional" maxWidthClass="max-w-md">
+            <div className="pt-3">
                 {activePromo && (
                     <div className="mb-6 flex items-center justify-between gap-3 rounded-2xl border border-green-200 bg-green-50 p-4">
                         <div className="min-w-0">
@@ -202,6 +190,6 @@ export default function Promotions() {
                     </Button>
                 </div>
             </div>
-        </div>
+        </MobilePageShell>
     );
 }

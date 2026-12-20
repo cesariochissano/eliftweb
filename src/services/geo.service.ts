@@ -9,6 +9,7 @@ import {
     fetchMapboxSuggestions,
     retrieveMapboxPlace,
 } from './mapbox.service.ts';
+import { fetchRoadRoute } from './routing.service.ts';
 
 export type LocationSource =
     | 'saved'
@@ -48,7 +49,7 @@ export interface ResolvedTripLocation {
 export interface RouteEstimate {
     distanceKm: number;
     durationMin: number;
-    source: 'osrm' | 'fallback';
+    source: 'mapbox' | 'osrm' | 'fallback';
 }
 
 const GOOGLE_KEY_PLACEHOLDERS = new Set([
@@ -485,28 +486,23 @@ export const GeoService = {
             source: 'fallback',
         };
 
-        const timeoutController = new AbortController();
-        const timeoutId = setTimeout(() => timeoutController.abort(), 4500);
-        const onExternalAbort = () => timeoutController.abort();
-        signal?.addEventListener('abort', onExternalAbort, { once: true });
-
         try {
-            const url = `https://router.project-osrm.org/route/v1/driving/${origin.lng},${origin.lat};${destination.lng},${destination.lat}?overview=false`;
-            const response = await fetch(url, { signal: timeoutController.signal });
-            if (!response.ok) return fallbackEstimate;
-            const data = await response.json();
-            const route = data?.routes?.[0];
-            if (!route || !Number.isFinite(route.distance) || !Number.isFinite(route.duration)) {
+            const road = await fetchRoadRoute({
+                start: origin,
+                end: destination,
+                signal,
+            });
+            if (road.source === 'fallback') {
                 return fallbackEstimate;
             }
-            const distanceKm = Math.max(0.3, Number((route.distance / 1000).toFixed(1)));
-            const durationMin = Math.max(2, Math.round(route.duration / 60));
-            return { distanceKm, durationMin, source: 'osrm' };
-        } catch {
+            const distanceKm = Math.max(0.3, Number((road.distanceMeters / 1000).toFixed(1)));
+            const durationMin = Math.max(2, Math.round(road.durationSeconds / 60));
+            return { distanceKm, durationMin, source: road.source };
+        } catch (err) {
+            if (err instanceof Error && err.name === 'AbortError') {
+                return fallbackEstimate;
+            }
             return fallbackEstimate;
-        } finally {
-            clearTimeout(timeoutId);
-            signal?.removeEventListener('abort', onExternalAbort);
         }
     },
 

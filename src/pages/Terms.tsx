@@ -1,20 +1,9 @@
-import { ArrowLeft } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
-import { Button } from '../components/ui/button';
+import { MobilePageShell } from '../components/navigation/MobilePageShell';
 
 export default function Terms() {
-    const navigate = useNavigate();
-
     return (
-        <div className="min-h-dvh bg-gray-50 pb-screen-safe">
-            <header className="bg-white sticky top-0 z-10 px-4 pb-3.5 pt-header-safe border-b border-gray-100 flex items-center gap-4">
-                <Button variant="ghost" size="icon" onClick={() => navigate(-1)}>
-                    <ArrowLeft size={24} />
-                </Button>
-                <h1 className="text-lg font-bold">Termos e Condições</h1>
-            </header>
-
-            <div className="p-6 prose prose-sm max-w-lg mx-auto w-full text-text-main">
+        <MobilePageShell title="Termos e Condições">
+            <div className="bg-white rounded-3xl border border-gray-200/80 p-5 sm:p-6 shadow-sm prose prose-sm max-w-none text-text-main">
                 <p className="text-xs text-text-muted mb-4">Última atualização: 27.12.2025</p>
 
                 <p>
@@ -117,10 +106,8 @@ export default function Terms() {
 
                 <h2 className="text-lg font-bold mb-2 mt-6">13. CONTACTO</h2>
                 <p>Para questões, suporte ou reclamações:</p>
-                <p className="font-medium text-primary">suporte@elift.co.mz</p>
-
-                <div className="h-10"></div>
+                <p className="font-bold text-[#0a9e52]">suporte@elift.co.mz</p>
             </div>
-        </div>
+        </MobilePageShell>
     );
 }

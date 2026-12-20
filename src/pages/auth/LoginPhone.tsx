@@ -54,16 +54,14 @@ export default function LoginPhone() {
     };
 
     return (
-        <AuthPageShell showLogo showLegalFooter onBack={() => navigate('/')} backLabel="Voltar para entrar">
-            <div className="mb-6">
-                <h1 className="text-[26px] sm:text-3xl font-extrabold tracking-tight text-[#101b0d] leading-tight mb-1.5">
-                    Entrar com telemóvel
-                </h1>
-                <p className="text-sm text-[#6b7280] leading-relaxed">
-                    Introduza o seu número moçambicano para receber um código por SMS.
-                </p>
-            </div>
-
+        <AuthPageShell
+            showLogo
+            showLegalFooter
+            title="Entrar com telemóvel"
+            subtitle="Introduza o seu número moçambicano para receber um código por SMS."
+            onBack={() => navigate('/')}
+            backLabel="Voltar para entrar"
+        >
             <form onSubmit={handleContinue} className="flex flex-col gap-4">
                 <div className="flex gap-2.5">
                     <div className="shrink-0 h-14 px-3.5 flex items-center justify-center rounded-2xl border border-gray-200 bg-gray-50 text-sm font-bold text-[#101b0d]">
@@ -96,7 +94,7 @@ export default function LoginPhone() {
 
                 <Button
                     type="submit"
-                    className="w-full h-14 rounded-2xl bg-[#101b0d] hover:bg-black text-white text-base font-extrabold shadow-sm group"
+                    className="w-full h-14 rounded-full bg-[#101b0d] hover:bg-black text-white text-base font-extrabold shadow-md group"
                     disabled={!isPhoneValid || isLoading}
                 >
                     {isLoading ? (

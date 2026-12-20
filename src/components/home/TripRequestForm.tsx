@@ -22,11 +22,14 @@ import {
     Check,
     RotateCcw,
     Store,
-    Lock
+    Lock,
+    Users,
+    Phone,
 } from 'lucide-react';
 import DestinationHeader from './DestinationHeader';
 import { useTripStore } from '../../stores/useTripStore';
 import { EliftIntelligence } from '../../lib/elift-intelligence';
+import { normalizeGuestPhone } from '../../services/trip-request.validation';
 import {
     GeoService,
     formatSavedPlaceDisplayAddress,
@@ -40,6 +43,13 @@ import car3d from '../../assets/3d/car_3d.png';
 import bike3d from '../../assets/3d/bike_3d.png';
 import tuktuk3d from '../../assets/3d/tuktuk_3d.png';
 import truck3d from '../../assets/3d/truck_3d.png';
+
+interface GuestRiderDraft {
+    enabled: boolean;
+    name: string;
+    phone: string;
+    notes: string;
+}
 
 interface TripRequestFormProps {
     userName?: string;
@@ -68,6 +78,8 @@ interface TripRequestFormProps {
     onConfirmMapPick?: (options?: { customName?: string; savePrivatePlace?: boolean }) => Promise<void> | void;
     onCancelMapPick?: () => void;
     onRequestSheetExpand?: (expanded: boolean) => void;
+    guestRider?: GuestRiderDraft;
+    onGuestRiderChange?: (next: GuestRiderDraft) => void;
 }
 
 interface ServiceOption {
@@ -130,7 +142,9 @@ export function TripRequestForm({
     onStartMapPick,
     onConfirmMapPick,
     onCancelMapPick,
-    onRequestSheetExpand
+    onRequestSheetExpand,
+    guestRider = { enabled: false, name: '', phone: '', notes: '' },
+    onGuestRiderChange,
 }: TripRequestFormProps) {
     const navigate = useNavigate();
     const {
@@ -160,6 +174,7 @@ export function TripRequestForm({
     const [saveMapPlacePrivate, setSaveMapPlacePrivate] = useState(false);
     const [isConfirmingMapPick, setIsConfirmingMapPick] = useState(false);
     const [showFareDetails, setShowFareDetails] = useState(false);
+    const [showGuestForm, setShowGuestForm] = useState(false);
     const mapboxSessionRef = useRef<string>(createMapboxSessionToken());
     const userCoordsRef = useRef<{ lat: number; lng: number } | null>(userCoords);
     userCoordsRef.current = userCoords;
@@ -170,7 +185,7 @@ export function TripRequestForm({
         destLng: number;
         distanceKm: number;
         durationMin: number;
-        source: 'osrm' | 'fallback';
+        source: 'mapbox' | 'osrm' | 'fallback';
     } | null>(null);
     const routeQuoteRef = useRef(routeQuote);
     routeQuoteRef.current = routeQuote;
@@ -328,7 +343,23 @@ export function TripRequestForm({
             return;
         }
 
+        if (guestRider.enabled) {
+            if (guestRider.name.trim().length < 2) {
+                setRequestError('Indique o nome de quem vai viajar (mín. 2 caracteres).');
+                setShowGuestForm(true);
+                onRequestSheetExpand?.(true);
+                return;
+            }
+            if (!normalizeGuestPhone(guestRider.phone)) {
+                setRequestError('Indique um número de telemóvel válido para o passageiro (+258 8X XXX XXXX).');
+                setShowGuestForm(true);
+                onRequestSheetExpand?.(true);
+                return;
+            }
+        }
+
         try {
+            const normalizedGuestPhone = guestRider.enabled ? normalizeGuestPhone(guestRider.phone) ?? undefined : undefined;
             await requestTrip({
                 serviceId: orderSummary.serviceId,
                 origin: pickup.address,
@@ -340,11 +371,18 @@ export function TripRequestForm({
                 originLat: pickup.lat,
                 originLng: pickup.lng,
                 destLat: destination.lat,
-                destLng: destination.lng
+                destLng: destination.lng,
+                ...(guestRider.enabled
+                    ? {
+                        guestName: guestRider.name.trim(),
+                        guestPhone: normalizedGuestPhone,
+                        notes: guestRider.notes.trim() || undefined,
+                    }
+                    : {}),
             });
         } catch (error) {
             const message = error instanceof Error ? error.message : '';
-            const isSafeValidationMessage = /^(Seleccione|Não foi possível validar|A tarifa|A distância|O serviço|Pagamento pela carteira)/.test(message);
+            const isSafeValidationMessage = /^(Seleccione|Não foi possível validar|A tarifa|A distância|O serviço|Pagamento pela carteira|Indique |A nota de recolha)/.test(message);
             setRequestError(isSafeValidationMessage
                 ? message
                 : 'Não foi possível pedir a viagem. Verifique a ligação e tente novamente.');
@@ -427,7 +465,7 @@ export function TripRequestForm({
                     distance: number;
                     duration: number;
                     serviceId: string;
-                    routeSource: 'osrm' | 'fallback';
+                    routeSource: 'mapbox' | 'osrm' | 'fallback';
                 } | null,
             };
         }
@@ -439,7 +477,7 @@ export function TripRequestForm({
             distance: number;
             duration: number;
             serviceId: string;
-            routeSource: 'osrm' | 'fallback';
+            routeSource: 'mapbox' | 'osrm' | 'fallback';
         } | null = null;
 
         SERVICES.forEach((service) => {
@@ -625,55 +663,162 @@ export function TripRequestForm({
         );
     }
 
+    const renderGuestRiderEditor = (darkSurface: boolean) => {
+        if (!guestRider.enabled || !showGuestForm || !onGuestRiderChange) return null;
+        const wrapClass = darkSurface
+            ? 'rounded-2xl bg-white/10 border border-white/15 p-3 space-y-2'
+            : 'rounded-2xl bg-[#f7f8f6] border border-gray-200/80 p-3 space-y-2';
+        const inputClass = darkSurface
+            ? 'w-full h-10 rounded-xl bg-white px-3 text-xs font-semibold text-[#101b0d] placeholder:text-gray-400 outline-none focus:ring-2 focus:ring-[#10d772]'
+            : 'w-full h-10 rounded-xl bg-white border border-gray-200 px-3 text-xs font-semibold text-[#101b0d] placeholder:text-gray-400 outline-none focus:border-[#10d772]';
+        return (
+            <div className={wrapClass}>
+                <div className="flex items-center justify-between gap-2">
+                    <span className={`text-[11px] font-extrabold uppercase tracking-wider ${darkSurface ? 'text-[#10d772]' : 'text-[#0a9e52]'}`}>
+                        Dados de quem vai viajar
+                    </span>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            onGuestRiderChange({ enabled: false, name: '', phone: '', notes: '' });
+                            setShowGuestForm(false);
+                        }}
+                        className={`text-[11px] font-bold underline ${darkSurface ? 'text-gray-300 hover:text-white' : 'text-gray-500 hover:text-red-600'}`}
+                    >
+                        Cancelar terceiro
+                    </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                        type="text"
+                        value={guestRider.name}
+                        onChange={(e) => onGuestRiderChange({ ...guestRider, name: e.target.value })}
+                        placeholder="Nome do passageiro *"
+                        className={inputClass}
+                    />
+                    <div className="relative">
+                        <Phone size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                        <input
+                            type="tel"
+                            inputMode="tel"
+                            value={guestRider.phone}
+                            onChange={(e) => onGuestRiderChange({ ...guestRider, phone: e.target.value })}
+                            placeholder="Telemóvel (+258 84...)"
+                            className={`${inputClass} pl-8`}
+                        />
+                    </div>
+                </div>
+                <div className="flex items-center gap-2">
+                    <input
+                        type="text"
+                        maxLength={160}
+                        value={guestRider.notes}
+                        onChange={(e) => onGuestRiderChange({ ...guestRider, notes: e.target.value })}
+                        placeholder="Nota curta para o motorista (ex.: camisola azul)"
+                        className={`${inputClass} flex-1`}
+                    />
+                    <button
+                        type="button"
+                        onClick={() => setShowGuestForm(false)}
+                        className={`shrink-0 h-10 px-3 rounded-xl text-xs font-extrabold ${
+                            darkSurface ? 'bg-[#10d772] text-[#101b0d]' : 'bg-[#101b0d] text-white'
+                        }`}
+                    >
+                        Pronto
+                    </button>
+                </div>
+            </div>
+        );
+    };
+
+    const toggleGuestRider = () => {
+        if (!onGuestRiderChange) return;
+        if (!guestRider.enabled) {
+            onGuestRiderChange({ ...guestRider, enabled: true });
+            setShowGuestForm(true);
+            onRequestSheetExpand?.(true);
+        } else {
+            const nextOpen = !showGuestForm;
+            setShowGuestForm(nextOpen);
+            onRequestSheetExpand?.(nextOpen);
+        }
+    };
+
     return (
-        <div className="flex flex-col flex-1 min-h-0 overflow-hidden bg-white">
+        <div className={`flex flex-col flex-1 min-h-0 overflow-hidden ${isSearchOpen ? 'bg-[#f7f8f6]' : 'bg-white'}`}>
             {/* 1. HEADER SECTION */}
-            <div className="shrink-0 px-4 sm:px-5 pt-2 pb-1.5">
+            <div className={isSearchOpen ? 'shrink-0 bg-[#101b0d] text-white px-4 sm:px-5 pt-[max(14px,env(safe-area-inset-top))] lg:pt-4 pb-5 rounded-b-[2rem] shadow-lg' : 'shrink-0 px-4 sm:px-5 pt-2 pb-1.5'}>
                 {isSearchOpen ? (
-                    <div className="flex flex-col gap-2">
-                        <div className="flex items-center justify-between gap-2 pb-0.5">
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    if (configuringPlaceSlot) {
-                                        onPlaceSlotSaved?.();
-                                    } else if (destination && activeInput) {
-                                        setActiveInput(null);
-                                        handleSearchQueryChange('');
-                                    } else if (onBackToHome) {
-                                        onBackToHome();
-                                    }
-                                }}
-                                aria-label="Voltar"
-                                className="inline-flex items-center gap-1.5 text-sm font-bold text-[#101b0d] hover:text-[#0b9b52] py-1"
-                            >
-                                <ArrowLeft size={18} />
-                                <span>{destination && activeInput && !configuringPlaceSlot ? 'Voltar às opções' : 'Início'}</span>
-                            </button>
-                            <span className="text-xs font-bold uppercase tracking-wider text-gray-400">
-                                {configuringPlaceSlot === 'home'
-                                    ? 'Definir morada de Casa'
-                                    : configuringPlaceSlot === 'work'
-                                        ? 'Definir morada do Trabalho'
-                                        : activeInput === 'pickup'
-                                            ? 'Definir partida'
-                                            : 'Definir destino'}
-                            </span>
+                    <div className="flex flex-col gap-3">
+                        <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        if (configuringPlaceSlot) {
+                                            onPlaceSlotSaved?.();
+                                        } else if (destination && activeInput) {
+                                            setActiveInput(null);
+                                            handleSearchQueryChange('');
+                                        } else if (onBackToHome) {
+                                            onBackToHome();
+                                        }
+                                    }}
+                                    aria-label="Voltar"
+                                    className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center shrink-0 transition-colors"
+                                >
+                                    <ArrowLeft size={19} />
+                                </button>
+                                <div className="min-w-0">
+                                    <h1 className="text-base font-extrabold text-white tracking-tight truncate">
+                                        {configuringPlaceSlot === 'home'
+                                            ? 'Definir Casa'
+                                            : configuringPlaceSlot === 'work'
+                                                ? 'Definir Trabalho'
+                                                : activeInput === 'pickup'
+                                                    ? 'Definir partida'
+                                                    : destination && activeInput
+                                                        ? 'Alterar rota'
+                                                        : 'Para onde quer ir?'}
+                                    </h1>
+                                </div>
+                            </div>
+
+                            {!configuringPlaceSlot && onGuestRiderChange && (
+                                <button
+                                    type="button"
+                                    onClick={toggleGuestRider}
+                                    className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-extrabold transition-colors ${
+                                        guestRider.enabled
+                                            ? 'bg-[#10d772] text-[#101b0d]'
+                                            : 'bg-white/10 text-gray-200 hover:bg-white/20'
+                                    }`}
+                                >
+                                    <Users size={12} />
+                                    <span className="truncate max-w-[110px]">
+                                        {guestRider.enabled
+                                            ? `Para ${guestRider.name.trim() ? guestRider.name.trim().split(' ')[0] : 'outro'}`
+                                            : 'Para mim'}
+                                    </span>
+                                </button>
+                            )}
                         </div>
+
+                        {renderGuestRiderEditor(true)}
 
                         {/* Origin Input (hidden when setting Casa/Trabalho) */}
                         {!configuringPlaceSlot && (
                             <div className="relative">
                                 <div className="absolute left-4 top-1/2 -translate-y-1/2 z-10">
-                                    <div className="w-2.5 h-2.5 rounded-full bg-[#10d772] ring-4 ring-[#10d772]/20" />
+                                    <div className="w-3 h-3 rounded-full bg-[#10d772] ring-4 ring-[#10d772]/25" />
                                 </div>
                                 <input
                                     type="text"
                                     placeholder="Local de partida"
-                                    className={`w-full h-11 pl-11 pr-10 bg-gray-50 rounded-2xl text-[15px] font-medium placeholder:text-gray-400 border transition-all outline-none ${
+                                    className={`w-full h-12 pl-11 pr-10 bg-white text-[#101b0d] rounded-full text-[15px] font-semibold placeholder:text-gray-400 transition-all outline-none ${
                                         activeInput === 'pickup'
-                                            ? 'border-[#10d772] bg-white ring-4 ring-[#10d772]/10'
-                                            : 'border-gray-200/80 hover:bg-gray-100'
+                                            ? 'ring-2 ring-[#10d772]'
+                                            : 'opacity-95 hover:opacity-100'
                                     }`}
                                     value={activeInput === 'pickup' ? searchQuery : getAddressSafe(pickup)}
                                     onFocus={(e) => {
@@ -689,7 +834,7 @@ export function TripRequestForm({
                                         type="button"
                                         onClick={() => handleSearchQueryChange('')}
                                         aria-label="Limpar partida"
-                                        className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-gray-400 hover:text-gray-700"
+                                        className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-gray-400 hover:text-[#101b0d]"
                                     >
                                         <X size={16} />
                                     </button>
@@ -700,7 +845,7 @@ export function TripRequestForm({
                         {/* Destination Input */}
                         <div className="relative">
                             <div className="absolute left-4 top-1/2 -translate-y-1/2 z-10">
-                                <div className="w-2.5 h-2.5 rounded-full bg-[#101b0d] ring-4 ring-gray-200/80" />
+                                <div className="w-3 h-3 rounded-full bg-[#101b0d] ring-4 ring-black/10" />
                             </div>
                             <input
                                 type="text"
@@ -711,10 +856,10 @@ export function TripRequestForm({
                                             ? 'Pesquisar endereço do Trabalho'
                                             : 'Inserir destino (ex.: Polana, UEM, Baixa...)'
                                 }
-                                className={`w-full h-11 pl-11 pr-10 bg-gray-50 rounded-2xl text-[15px] font-medium placeholder:text-gray-400 border transition-all outline-none ${
+                                className={`w-full h-12 pl-11 pr-10 bg-white text-[#101b0d] rounded-full text-[15px] font-semibold placeholder:text-gray-400 transition-all outline-none ${
                                     activeInput === 'destination'
-                                        ? 'border-[#10d772] bg-white ring-4 ring-[#10d772]/10'
-                                        : 'border-gray-200/80 hover:bg-gray-100'
+                                        ? 'ring-2 ring-[#10d772]'
+                                        : 'opacity-95 hover:opacity-100'
                                 }`}
                                 value={activeInput === 'destination' ? searchQuery : getAddressSafe(destination)}
                                 onFocus={(e) => {
@@ -730,7 +875,7 @@ export function TripRequestForm({
                                     type="button"
                                     onClick={() => handleSearchQueryChange('')}
                                     aria-label="Limpar destino"
-                                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-gray-400 hover:text-gray-700"
+                                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-gray-400 hover:text-[#101b0d]"
                                 >
                                     <X size={16} />
                                 </button>
@@ -802,8 +947,8 @@ export function TripRequestForm({
 
             {/* 2. SEARCH PANEL */}
             {isSearchOpen && (
-                <div className="px-4 sm:px-5 flex-1 min-h-0 overflow-y-auto overscroll-contain pb-[max(20px,env(safe-area-inset-bottom))]">
-                    <div className="flex flex-col gap-2 pt-2">
+                <div className="px-4 sm:px-5 pt-4 flex-1 min-h-0 overflow-y-auto overscroll-contain pb-[max(20px,env(safe-area-inset-bottom))]">
+                    <div className="flex flex-col gap-2.5">
                         {onStartMapPick && (
                             <button
                                 type="button"
@@ -811,7 +956,7 @@ export function TripRequestForm({
                                     activeInput || 'destination',
                                     searchQuery.trim() !== 'Sua localização atual' ? searchQuery.trim() : ''
                                 )}
-                                className="flex items-center gap-3 p-3 rounded-2xl bg-[#f7f8f6] border border-gray-200/80 hover:border-[#10d772] text-left transition-colors"
+                                className="flex items-center gap-3 p-3.5 rounded-3xl bg-white border border-gray-200/80 shadow-sm hover:border-[#10d772] text-left transition-colors"
                             >
                                 <div className="w-10 h-10 rounded-full bg-white border border-gray-200/80 flex items-center justify-center text-[#101b0d] shrink-0">
                                     <MapPinned size={18} className="text-[#0a9e52]" />
@@ -997,7 +1142,29 @@ export function TripRequestForm({
             {!isSearchOpen && destination && (
                 <>
                     <div className="flex-1 min-h-0 px-4 sm:px-5 py-1.5 overflow-y-auto overscroll-contain no-scrollbar space-y-2.5">
-                        {/* Save shortcut chips */}
+                        {/* Guest Rider Selector + Save shortcut chips */}
+                        {onGuestRiderChange && (
+                            <div className="space-y-1.5">
+                                <div className="flex items-center justify-between gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={toggleGuestRider}
+                                        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-extrabold transition-colors border ${
+                                            guestRider.enabled
+                                                ? 'bg-[#101b0d] text-[#10d772] border-[#101b0d]'
+                                                : 'bg-[#f7f8f6] text-[#101b0d] border-gray-200/80 hover:border-[#10d772]'
+                                        }`}
+                                    >
+                                        <Users size={12} />
+                                        {guestRider.enabled
+                                            ? `Viagem para: ${guestRider.name.trim() || 'Outra pessoa'} (Editar)`
+                                            : 'Para mim • Pedir para outra pessoa'}
+                                    </button>
+                                </div>
+                                {renderGuestRiderEditor(false)}
+                            </div>
+                        )}
+
                         {!alreadySavedDestination && (
                             <div className="space-y-1.5">
                                 <div className="flex flex-wrap items-center gap-1.5">
@@ -1152,7 +1319,7 @@ export function TripRequestForm({
                                         <div className="flex justify-between">
                                             <span>Cálculo de rota</span>
                                             <span className="font-semibold text-[#101b0d]">
-                                                {displayedOrderSummary.routeSource === 'osrm' ? 'Trajeto rodoviário real' : 'Estimativa directa'}
+                                                {displayedOrderSummary.routeSource !== 'fallback' ? 'Trajeto rodoviário real' : 'Estimativa directa'}
                                             </span>
                                         </div>
                                     </div>

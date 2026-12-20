@@ -112,17 +112,13 @@ export default function OTPVerify() {
     };
 
     return (
-        <AuthPageShell showLogo onBack={() => navigate(-1)} backLabel="Voltar">
-            <div className="mb-6">
-                <h1 className="text-[26px] sm:text-3xl font-extrabold tracking-tight text-[#101b0d] leading-tight mb-1.5">
-                    Verifique o código
-                </h1>
-                <p className="text-sm text-[#6b7280] leading-relaxed">
-                    Enviámos um código de {OTP_LENGTH} dígitos para{' '}
-                    <span className="font-bold text-[#101b0d]">{phone}</span>.
-                </p>
-            </div>
-
+        <AuthPageShell
+            showLogo
+            title="Verifique o código"
+            subtitle={`Enviámos um código de ${OTP_LENGTH} dígitos para ${phone}.`}
+            onBack={() => navigate(-1)}
+            backLabel="Voltar"
+        >
             <div className="grid grid-cols-6 gap-2 sm:gap-2.5 mb-5">
                 {otp.map((digit, i) => (
                     <input
@@ -176,7 +172,7 @@ export default function OTPVerify() {
 
             <Button
                 onClick={() => void handleVerify()}
-                className="w-full h-14 rounded-2xl bg-[#101b0d] hover:bg-black text-white text-base font-extrabold shadow-sm"
+                className="w-full h-14 rounded-full bg-[#101b0d] hover:bg-black text-white text-base font-extrabold shadow-md"
                 disabled={otp.some((d) => !d) || isLoading}
             >
                 {isLoading ? <Loader2 className="animate-spin" size={20} /> : 'Verificar'}

@@ -4,11 +4,13 @@ import {
     User,
     Mail,
     Phone,
+    Camera,
     Car,
     Star,
     ShieldCheck,
     AlertCircle,
     FileCheck,
+    Bell,
     Volume2,
     VolumeX,
     Sun,
@@ -18,9 +20,12 @@ import {
     ChevronRight,
 } from 'lucide-react';
 import { Button } from '../ui/button';
+import { AvatarCropModal } from '../ui/avatar-crop-modal';
+import { uploadAdjustedProfileAvatar } from '../../services/avatar.service';
 import { supabase } from '../../lib/supabase';
 import { useAuthStore } from '../../stores/useAuthStore';
 import { useDriverStore } from '../../stores/useDriverStore';
+import { formatSupabaseError } from '../../services/trip-dispatch-core';
 import { PwaInstallCard } from '../pwa/PwaInstallCard';
 import { EmergencyContactsCard } from '../safety/EmergencyContactsCard';
 import { OtherSessionsRevokeAction } from '../auth/OtherSessionsRevokeAction';
@@ -53,13 +58,16 @@ export function DriverAccountPanel({
     onRecalibrateGps,
 }: DriverAccountPanelProps) {
     const navigate = useNavigate();
-    const { user, profile, fetchProfile } = useAuthStore();
+    const { user, profile, fetchProfile, setProfile } = useAuthStore();
     const { metrics, accountInfo, fetchMetrics, updateServiceType } = useDriverStore();
 
     const [inviteCode, setInviteCode] = useState('');
     const [joining, setJoining] = useState(false);
     const [fleetFeedback, setFleetFeedback] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
     const [savingService, setSavingService] = useState(false);
+    const [cropFile, setCropFile] = useState<File | null>(null);
+    const [uploadingAvatar, setUploadingAvatar] = useState(false);
+    const [avatarFeedback, setAvatarFeedback] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
 
     useEffect(() => {
         if (user?.id && !profile) {
@@ -79,28 +87,34 @@ export function DriverAccountPanel({
         setFleetFeedback(null);
 
         try {
-            const { data: fleetData, error: fleetError } = await supabase
-                .from('fleets')
-                .select('id, name, type')
-                .eq('invite_code', cleanCode)
-                .maybeSingle();
+            const { data, error } = await supabase.rpc('join_fleet_by_invite_code', {
+                p_invite_code: cleanCode,
+            });
 
-            if (fleetError || !fleetData) {
-                setFleetFeedback({ type: 'error', text: 'Código de convite inválido ou expirado.' });
-                return;
+            if (error) {
+                throw error;
             }
 
-            const { error: updateError } = await supabase
-                .from('drivers')
-                .upsert({ id: user.id, fleet_id: fleetData.id }, { onConflict: 'id' });
-
-            if (updateError) throw updateError;
+            const result = (data && typeof data === 'object' ? data : {}) as {
+                fleet_name?: string;
+                membership_status?: string;
+            };
+            const fleetName = result.fleet_name || 'parceira';
+            const isPending = result.membership_status === 'PENDING';
 
             await fetchMetrics();
             setInviteCode('');
-            setFleetFeedback({ type: 'ok', text: `Associado à frota ${fleetData.name} com sucesso.` });
-        } catch {
-            setFleetFeedback({ type: 'error', text: 'Não foi possível vincular à frota neste momento.' });
+            setFleetFeedback({
+                type: 'ok',
+                text: isPending
+                    ? `Pedido enviado para a frota ${fleetName}. Aguarde a aprovação do gestor.`
+                    : `Associado à frota ${fleetName} com sucesso.`,
+            });
+        } catch (err) {
+            setFleetFeedback({
+                type: 'error',
+                text: formatSupabaseError(err, 'Código de convite inválido ou indisponível.'),
+            });
         } finally {
             setJoining(false);
         }
@@ -142,28 +156,99 @@ export function DriverAccountPanel({
     return (
         <div className="space-y-5">
             {/* Real Driver Identity Card */}
-            <section className="bg-white rounded-3xl p-5 border border-gray-200/80 shadow-sm flex items-center gap-4">
-                <div className="w-16 h-16 rounded-full bg-[#101b0d] text-white flex items-center justify-center overflow-hidden border-2 border-[#10d772] shrink-0">
-                    {profile?.avatar_url ? (
-                        <img src={profile.avatar_url} alt={fullName} className="w-full h-full object-cover" />
-                    ) : (
-                        <span className="text-xl font-black text-[#10d772]">
-                            {fullName.charAt(0).toUpperCase()}
-                        </span>
-                    )}
-                </div>
-                <div className="min-w-0 flex-1">
-                    <h2 className="text-lg font-black text-[#101b0d] truncate">{fullName}</h2>
-                    <div className="flex flex-wrap items-center gap-2 mt-1 text-xs font-bold text-gray-600">
-                        <span className="inline-flex items-center gap-1">
-                            <Star size={14} className={metrics.rating ? 'text-[#10d772] fill-[#10d772]' : 'text-gray-400'} />
-                            {metrics.rating !== null ? metrics.rating.toFixed(2) : 'Novo motorista'}
-                        </span>
-                        <span className="text-gray-300">•</span>
-                        <span>{metrics.totalTrips} {metrics.totalTrips === 1 ? 'viagem' : 'viagens'}</span>
+            <section className="bg-white rounded-3xl p-5 border border-gray-200/80 shadow-sm space-y-3">
+                <div className="flex items-center gap-4">
+                    <div className="relative shrink-0">
+                        <div className="w-16 h-16 rounded-full bg-[#101b0d] text-white flex items-center justify-center overflow-hidden border-2 border-[#10d772]">
+                            {profile?.avatar_url ? (
+                                <img src={profile.avatar_url} alt={fullName} className="w-full h-full object-cover" />
+                            ) : (
+                                <span className="text-xl font-black text-[#10d772]">
+                                    {fullName.charAt(0).toUpperCase()}
+                                </span>
+                            )}
+                        </div>
+                        <label
+                            htmlFor="driver-avatar-upload"
+                            aria-label="Alterar e ajustar foto do motorista"
+                            className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-[#10d772] text-[#101b0d] border-2 border-white flex items-center justify-center shadow cursor-pointer hover:bg-[#0ec266]"
+                        >
+                            <Camera size={13} />
+                        </label>
+                        <input
+                            id="driver-avatar-upload"
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                e.target.value = '';
+                                if (!file) return;
+                                setAvatarFeedback(null);
+                                setCropFile(file);
+                            }}
+                        />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                        <h2 className="text-lg font-black text-[#101b0d] truncate">{fullName}</h2>
+                        <div className="flex flex-wrap items-center gap-2 mt-1 text-xs font-bold text-gray-600">
+                            <span className="inline-flex items-center gap-1">
+                                <Star size={14} className={metrics.rating ? 'text-[#10d772] fill-[#10d772]' : 'text-gray-400'} />
+                                {metrics.rating !== null ? metrics.rating.toFixed(2) : 'Novo motorista'}
+                            </span>
+                            <span className="text-gray-300">•</span>
+                            <span>{metrics.totalTrips} {metrics.totalTrips === 1 ? 'viagem' : 'viagens'}</span>
+                        </div>
                     </div>
                 </div>
+                {avatarFeedback && (
+                    <div
+                        role="status"
+                        className={`rounded-2xl px-3.5 py-2 text-xs font-bold ${
+                            avatarFeedback.type === 'ok'
+                                ? 'bg-[#10d772]/15 text-[#0a9e52]'
+                                : 'bg-red-50 text-red-700'
+                        }`}
+                    >
+                        {avatarFeedback.text}
+                    </div>
+                )}
             </section>
+            <AvatarCropModal
+                open={Boolean(cropFile)}
+                file={cropFile}
+                saving={uploadingAvatar}
+                onConfirm={async (cropped) => {
+                    const targetId = user?.id || profile?.id;
+                    if (!targetId) return;
+                    setUploadingAvatar(true);
+                    setAvatarFeedback(null);
+                    try {
+                        const { avatarUrl: nextUrl, updatedProfile } = await uploadAdjustedProfileAvatar({
+                            userId: targetId,
+                            blob: cropped.blob,
+                            mimeType: cropped.mimeType,
+                            ext: cropped.ext,
+                            persistToProfile: true,
+                        });
+                        if (updatedProfile) {
+                            setProfile(updatedProfile);
+                        } else if (profile) {
+                            setProfile({ ...profile, avatar_url: nextUrl });
+                        }
+                        setCropFile(null);
+                        setAvatarFeedback({ type: 'ok', text: 'Foto de perfil ajustada e guardada.' });
+                    } catch (err) {
+                        setAvatarFeedback({
+                            type: 'error',
+                            text: err instanceof Error ? err.message : 'Erro ao actualizar foto.',
+                        });
+                    } finally {
+                        setUploadingAvatar(false);
+                    }
+                }}
+                onCancel={() => !uploadingAvatar && setCropFile(null)}
+            />
 
             {/* Real Document Verification Banner */}
             <section className={`rounded-3xl p-4 border flex items-center justify-between gap-3 ${docStatusMeta.tone}`}>
@@ -323,7 +408,7 @@ export function DriverAccountPanel({
                         <button
                             type="button"
                             onClick={onOpenAi}
-                            className="w-full flex items-center justify-between p-3.5 text-left hover:bg-gray-50/70 rounded-b-3xl"
+                            className="w-full flex items-center justify-between p-3.5 text-left hover:bg-gray-50/70"
                         >
                             <div className="flex items-center gap-3">
                                 <Bot size={18} className="text-[#0a9e52]" />
@@ -335,6 +420,21 @@ export function DriverAccountPanel({
                             <ChevronRight size={17} className="text-gray-400" />
                         </button>
                     )}
+
+                    <button
+                        type="button"
+                        onClick={() => navigate('/notifications')}
+                        className="w-full flex items-center justify-between p-3.5 text-left hover:bg-gray-50/70 rounded-b-3xl"
+                    >
+                        <div className="flex items-center gap-3">
+                            <Bell size={18} className="text-[#0a9e52]" />
+                            <div>
+                                <p className="text-sm font-bold text-[#101b0d]">Centro de Notificações</p>
+                                <p className="text-[11px] text-gray-500">Validação de documentos, frota e suporte</p>
+                            </div>
+                        </div>
+                        <ChevronRight size={17} className="text-gray-400" />
+                    </button>
                 </div>
             </section>
 
@@ -363,6 +463,7 @@ export function DriverAccountPanel({
                                 <div className="font-extrabold text-[#101b0d] text-sm">{accountInfo.fleetName}</div>
                                 <div className="text-[10px] text-[#0a9e52] font-black uppercase tracking-widest">
                                     {accountInfo.fleetType === 'CORPORATE' ? 'Frota Empresarial' : 'Frota Individual'}
+                                    {accountInfo.fleetMembershipStatus === 'PENDING' ? ' · Aguarda aprovação' : ''}
                                 </div>
                             </div>
                         </div>

@@ -9,13 +9,14 @@ import { TripService } from '../../services/trip.service';
 import { EliftIntelligence } from '../../lib/elift-intelligence';
 import { StarRatingDisplay, StarRatingSelector } from '../../components/ui/StarRatingSelector';
 import { PassengerBottomNav } from '../../components/navigation/PassengerBottomNav';
+import { MobilePageShell } from '../../components/navigation/MobilePageShell';
 
 const STATUS_BADGE: Record<string, { label: string; className: string }> = {
     REQUESTING: { label: 'A procurar', className: 'bg-yellow-100 text-yellow-800' },
     ACCEPTED: { label: 'Aceite', className: 'bg-blue-100 text-blue-700' },
     ARRIVED: { label: 'Motorista chegou', className: 'bg-blue-100 text-blue-700' },
-    IN_PROGRESS: { label: 'Em andamento', className: 'bg-indigo-100 text-indigo-700' },
-    COMPLETED: { label: 'Concluída', className: 'bg-green-100 text-green-700' },
+    IN_PROGRESS: { label: 'Em andamento', className: 'bg-[#101b0d] text-[#10d772]' },
+    COMPLETED: { label: 'Concluída', className: 'bg-[#10d772]/15 text-[#0a9e52]' },
     CANCELLED: { label: 'Cancelada', className: 'bg-red-100 text-red-700' }
 };
 
@@ -46,6 +47,9 @@ interface TripHistoryRow {
     duration_min?: number | null;
     distance_km?: number | null;
     driver_id?: string | null;
+    original_price?: number | string | null;
+    guest_name?: string | null;
+    guest_phone?: string | null;
     driver?: {
         id?: string;
         profiles?: TripHistoryDriverProfile | null;
@@ -87,7 +91,7 @@ export default function PassengerTrips() {
                 .from('trips')
                 .select(`
                     *,
-                    driver:drivers (
+                    driver:drivers!trips_driver_id_fkey (
                         id,
                         profiles (
                             first_name,
@@ -250,15 +254,12 @@ export default function PassengerTrips() {
     });
 
     return (
-        <div className="min-h-dvh bg-[#f7f8f6] flex flex-col font-sans">
-            <header className="bg-white px-4 pb-3.5 pt-header-safe border-b border-gray-200/80 flex items-center gap-3 sticky top-0 z-10">
-                <Button variant="ghost" size="icon" onClick={() => navigate(-1)} aria-label="Voltar">
-                    <ArrowLeft size={22} />
-                </Button>
-                <h1 className="text-lg font-extrabold text-[#101b0d]">Minhas Viagens</h1>
-            </header>
-
-            <main className="flex-1 p-4 pb-nav-safe space-y-4 max-w-lg mx-auto w-full">
+        <>
+            <MobilePageShell
+                title="Minhas Viagens"
+                bottomNav={<PassengerBottomNav mode="contained" />}
+            >
+                <div className="space-y-4">
                 {error && (
                     <div role="alert" className="bg-red-50 border border-red-200 text-red-700 rounded-2xl p-4 flex items-center justify-between gap-3 text-sm">
                         <span>{error}</span>
@@ -324,7 +325,17 @@ export default function PassengerTrips() {
                                             {renderStatusBadge(trip.status)}
                                         </div>
                                         <div className="text-right">
-                                            <div className="font-bold text-lg">{parseTripPrice(trip.price)} MT</div>
+                                            <div className="font-bold text-lg tabular-nums-elift">{parseTripPrice(trip.price)} MT</div>
+                                            {trip.original_price && parseTripPrice(trip.original_price) > parseTripPrice(trip.price) && (
+                                                <div className="text-[11px] text-gray-400 line-through tabular-nums-elift">
+                                                    {parseTripPrice(trip.original_price)} MT
+                                                </div>
+                                            )}
+                                            {trip.guest_name && (
+                                                <span className="inline-block mt-1 px-2 py-0.5 rounded-full bg-[#101b0d] text-[#10d772] text-[10px] font-extrabold">
+                                                    Para: {trip.guest_name}
+                                                </span>
+                                            )}
                                             {driverProfile && (
                                                 <div className="flex items-center justify-end gap-2 mt-2">
                                                     <div className="text-xs text-right text-gray-500">
@@ -413,16 +424,22 @@ export default function PassengerTrips() {
                         })}
                     </div>
                 )}
-            </main>
+                </div>
+            </MobilePageShell>
 
             {/* View Details/Map Modal */}
             {viewTrip && (
                 <div className="fixed inset-0 z-50 flex flex-col bg-white animate-in slide-in-from-right duration-300">
-                    <header className="px-4 pb-3.5 pt-header-safe shadow-sm flex items-center gap-4 z-10 bg-white">
-                        <Button variant="ghost" size="icon" onClick={() => setViewTrip(null)} aria-label="Fechar detalhes">
-                            <ArrowLeft size={24} />
-                        </Button>
-                        <h1 className="text-xl font-bold">Detalhes da Viagem</h1>
+                    <header className="px-4 pb-4 pt-header-safe shadow-md flex items-center gap-3 z-10 bg-[#101b0d] text-white shrink-0">
+                        <button
+                            type="button"
+                            onClick={() => setViewTrip(null)}
+                            aria-label="Fechar detalhes"
+                            className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center"
+                        >
+                            <ArrowLeft size={20} />
+                        </button>
+                        <h1 className="text-lg font-extrabold">Detalhes da Viagem</h1>
                     </header>
 
                     <div className="flex-1 flex flex-col overflow-y-auto pb-screen-safe">
@@ -445,8 +462,16 @@ export default function PassengerTrips() {
                         <div className="p-6 space-y-6 flex-1">
                             <div className="flex justify-between items-center">
                                 <div>
-                                    <h2 className="text-2xl font-bold">{parseTripPrice(viewTrip.price)} MT</h2>
-                                    <p className="text-sm text-gray-500">{viewTrip.payment_method === 'WALLET' ? 'Carteira eLift' : 'Dinheiro'}</p>
+                                    <h2 className="text-2xl font-black text-[#101b0d] tabular-nums-elift">{parseTripPrice(viewTrip.price)} MT</h2>
+                                    {viewTrip.original_price && parseTripPrice(viewTrip.original_price) > parseTripPrice(viewTrip.price) && (
+                                        <p className="text-xs font-semibold text-[#0a9e52]">
+                                            Preço original: <span className="line-through text-gray-400">{parseTripPrice(viewTrip.original_price)} MT</span>
+                                        </p>
+                                    )}
+                                    <p className="text-sm text-gray-500">
+                                        {viewTrip.payment_method === 'WALLET' ? 'Carteira eLift' : 'Dinheiro'}
+                                        {viewTrip.guest_name ? ` · Para: ${viewTrip.guest_name}` : ''}
+                                    </p>
                                 </div>
                                 {renderStatusBadge(viewTrip.status)}
                             </div>
@@ -571,8 +596,6 @@ export default function PassengerTrips() {
                     </div>
                 </div>
             )}
-
-            <PassengerBottomNav />
-        </div>
+        </>
     );
 }

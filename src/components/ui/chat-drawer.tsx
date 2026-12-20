@@ -121,7 +121,7 @@ export function ChatDrawer({ isOpen, onClose, receiverName }: ChatDrawerProps) {
                         </div>
 
                         {/* Messages Area */}
-                        <div className="flex-1 overflow-y-auto p-5 space-y-3 bg-[#f7f8f6] min-h-[240px]">
+                        <div className="flex-1 overflow-y-auto p-5 space-y-3 bg-[#f7f8f6] min-h-[140px]">
                             {messages.length === 0 && (
                                 <div className="h-full min-h-[180px] flex flex-col items-center justify-center text-center text-gray-400 px-6">
                                     <div className="w-11 h-11 rounded-full bg-white border border-gray-200/80 flex items-center justify-center mb-2">

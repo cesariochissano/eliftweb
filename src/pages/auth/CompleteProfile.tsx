@@ -7,6 +7,8 @@ import { Input } from '../../components/ui/input';
 import { supabase } from '../../lib/supabase';
 import { formatSupabaseError } from '../../services/trip-dispatch-core';
 import { getDefaultRouteForRole, needsRoleSelection, useAuthStore } from '../../stores/useAuthStore';
+import { AvatarCropModal } from '../../components/ui/avatar-crop-modal';
+import { uploadAdjustedProfileAvatar } from '../../services/avatar.service';
 import { formatMozPhoneDisplay, isValidMozPhoneDigits, normalizeMozPhoneDigits } from './auth-helpers';
 
 /** Onboarding form collecting basic profile details and phone contact before role confirmation. */
@@ -23,6 +25,7 @@ export default function CompleteProfile() {
     const [phone, setPhone] = useState('');
     const [email, setEmail] = useState('');
     const [avatarUrl, setAvatarUrl] = useState('');
+    const [cropFile, setCropFile] = useState<File | null>(null);
 
     useEffect(() => {
         const fetchUserData = async () => {
@@ -70,10 +73,15 @@ export default function CompleteProfile() {
         void fetchUserData();
     }, [navigate]);
 
-    const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const handleAvatarSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
+        e.target.value = '';
         if (!file) return;
+        setErrorMessage(null);
+        setCropFile(file);
+    };
 
+    const handleConfirmCroppedAvatar = async (cropped: { blob: Blob; mimeType: string; ext: 'webp' | 'jpg' }) => {
         setUploadingAvatar(true);
         setErrorMessage(null);
         try {
@@ -82,23 +90,22 @@ export default function CompleteProfile() {
             } = await supabase.auth.getUser();
             if (!user) throw new Error('Sessão expirada.');
 
-            const fileExt = file.name.split('.').pop() || 'jpg';
-            const fileName = `${user.id}-${Date.now()}.${fileExt}`;
-            const { error: uploadError } = await supabase.storage
-                .from('avatars')
-                .upload(fileName, file, { upsert: true });
-
-            if (uploadError) throw uploadError;
-
-            const {
-                data: { publicUrl },
-            } = supabase.storage.from('avatars').getPublicUrl(fileName);
-
-            setAvatarUrl(`${publicUrl}?t=${Date.now()}`);
+            const { avatarUrl: nextUrl } = await uploadAdjustedProfileAvatar({
+                userId: user.id,
+                blob: cropped.blob,
+                mimeType: cropped.mimeType,
+                ext: cropped.ext,
+                persistToProfile: false,
+            });
+            setAvatarUrl(nextUrl);
+            setCropFile(null);
         } catch (err: unknown) {
             console.error('Avatar upload failed:', err);
             setErrorMessage(
-                'Não foi possível carregar a foto agora. Pode concluir o perfil e adicionar mais tarde.'
+                formatSupabaseError(
+                    err,
+                    'Não foi possível carregar a foto agora. Pode concluir o perfil e adicionar mais tarde.'
+                )
             );
         } finally {
             setUploadingAvatar(false);
@@ -177,7 +184,7 @@ export default function CompleteProfile() {
 
     if (fetching) {
         return (
-            <AuthPageShell showLogo>
+            <AuthPageShell showLogo title="Complete o seu perfil">
                 <div className="flex-1 flex flex-col items-center justify-center py-12">
                     <Loader2 className="animate-spin text-[#0a9e52]" size={36} />
                 </div>
@@ -186,16 +193,11 @@ export default function CompleteProfile() {
     }
 
     return (
-        <AuthPageShell showLogo>
-            <div className="mb-5">
-                <h1 className="text-[26px] sm:text-3xl font-extrabold tracking-tight text-[#101b0d] leading-tight mb-1.5">
-                    Complete o seu perfil
-                </h1>
-                <p className="text-sm text-[#6b7280] leading-relaxed">
-                    Indique o seu nome e contacto telefónico para viagens e chamadas na eLift.
-                </p>
-            </div>
-
+        <AuthPageShell
+            showLogo
+            title="Complete o seu perfil"
+            subtitle="Indique o seu nome e contacto telefónico para viagens e chamadas na eLift."
+        >
             <form onSubmit={handleSave} className="space-y-4 flex-1 flex flex-col">
                 <div className="flex justify-center pb-1">
                     <div className="relative">
@@ -226,7 +228,7 @@ export default function CompleteProfile() {
                             type="file"
                             accept="image/*"
                             className="hidden"
-                            onChange={handleAvatarChange}
+                            onChange={handleAvatarSelected}
                             disabled={uploadingAvatar}
                         />
                     </div>
@@ -309,7 +311,7 @@ export default function CompleteProfile() {
                 <div className="mt-auto pt-2">
                     <Button
                         type="submit"
-                        className="w-full h-14 rounded-2xl bg-[#101b0d] hover:bg-black text-white text-base font-extrabold shadow-sm group"
+                        className="w-full h-14 rounded-full bg-[#101b0d] hover:bg-black text-white text-base font-extrabold shadow-md group"
                         disabled={loading || uploadingAvatar}
                     >
                         {loading ? (
@@ -326,6 +328,13 @@ export default function CompleteProfile() {
                     </Button>
                 </div>
             </form>
+            <AvatarCropModal
+                open={Boolean(cropFile)}
+                file={cropFile}
+                saving={uploadingAvatar}
+                onConfirm={handleConfirmCroppedAvatar}
+                onCancel={() => !uploadingAvatar && setCropFile(null)}
+            />
         </AuthPageShell>
     );
 }

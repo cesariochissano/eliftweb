@@ -3,6 +3,7 @@ import { AnimatePresence } from 'framer-motion';
 import { BrowserRouter, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { supabase } from './lib/supabase';
 import { getDefaultRouteForRole, needsRoleSelection, useAuthStore, type AuthUser } from './stores/useAuthStore';
+import { resolveFirstAllowedAdminRoute } from './services/admin-rbac-core';
 import { getCleanHistoryPath } from './stores/auth-session-core';
 import { useTripStore } from './stores/useTripStore';
 import ProtectedRoute from './components/auth/ProtectedRoute';
@@ -47,7 +48,12 @@ import AdminMapContributions from './pages/admin/AdminMapContributions';
 import AdminTickets from './pages/admin/Tickets';
 import AdminFleets from './pages/admin/AdminFleets';
 import AdminFinancials from './pages/admin/Financials';
+import AdminPromotions from './pages/admin/AdminPromotions';
+import AdminSafetyAlerts from './pages/admin/AdminSafetyAlerts';
+import AdminNotifications from './pages/admin/AdminNotifications';
+import AdminTeam from './pages/admin/AdminTeam';
 import AdminLayout from './components/admin/AdminLayout';
+import NotificationsPage from './pages/Notifications';
 
 import Terms from './pages/Terms';
 
@@ -55,7 +61,7 @@ const PUBLIC_ROUTES = new Set(['/', '/auth/login-email', '/auth/otp', '/terms'])
 const AUTH_ENTRY_ROUTES = new Set(['/', '/auth/login-email', '/auth/otp']);
 
 function AuthProvider({ children }: { children: React.ReactNode }) {
-  const { user, profile, profileError, setUser, setLoading, loading, initialized } = useAuthStore();
+  const { user, profile, adminAccess, profileError, setUser, setLoading, loading, initialized } = useAuthStore();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -132,9 +138,14 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      if (profile.role === 'SERVICE_ADMIN' && adminAccess) {
+        navigate(resolveFirstAllowedAdminRoute(adminAccess));
+        return;
+      }
+
       navigate(getDefaultRouteForRole(profile.role));
     }
-  }, [user, profile, profileError, initialized, location.pathname, navigate]);
+  }, [user, profile, adminAccess, profileError, initialized, location.pathname, navigate]);
 
   if (loading && !initialized) {
     return <BrandSplashScreen />;
@@ -218,15 +229,93 @@ export default function App() {
               {/* Dashboard Frotista */}
               <Route path="/fleet/dashboard" element={<ProtectedRoute allowedRoles={['FLEET_MANAGER', 'SUPER_ADMIN']}><FleetDashboard /></ProtectedRoute>} />
 
-              {/* Admin Panel (Persistent Layout) */}
+              {/* Admin Panel (Persistent Layout + Module RBAC Guards) */}
               <Route element={<ProtectedRoute allowedRoles={['SUPER_ADMIN', 'SERVICE_ADMIN']}><AdminLayout /></ProtectedRoute>}>
-                <Route path="/admin" element={<AdminDashboard />} />
-                <Route path="/admin/verifications" element={<AdminVerifications />} />
-                <Route path="/admin/map-contributions" element={<AdminMapContributions />} />
-                <Route path="/admin/tickets" element={<AdminTickets />} />
-                <Route path="/admin/fleets" element={<AdminFleets />} />
-                <Route path="/admin/financials" element={<AdminFinancials />} />
+                <Route
+                  path="/admin"
+                  element={
+                    <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'SERVICE_ADMIN']} requiredAdminPermission="dashboard">
+                      <AdminDashboard />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin/verifications"
+                  element={
+                    <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'SERVICE_ADMIN']} requiredAdminPermission="verifications">
+                      <AdminVerifications />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin/map-contributions"
+                  element={
+                    <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'SERVICE_ADMIN']} requiredAdminPermission="maps">
+                      <AdminMapContributions />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin/tickets"
+                  element={
+                    <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'SERVICE_ADMIN']} requiredAdminPermission="support">
+                      <AdminTickets />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin/fleets"
+                  element={
+                    <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'SERVICE_ADMIN']} requiredAdminPermission="fleets">
+                      <AdminFleets />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin/financials"
+                  element={
+                    <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'SERVICE_ADMIN']} requiredAdminPermission="financials">
+                      <AdminFinancials />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin/promotions"
+                  element={
+                    <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'SERVICE_ADMIN']} requiredAdminPermission="promotions">
+                      <AdminPromotions />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin/safety-alerts"
+                  element={
+                    <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'SERVICE_ADMIN']} requiredAdminPermission="safety_sos">
+                      <AdminSafetyAlerts />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin/notifications"
+                  element={
+                    <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'SERVICE_ADMIN']} requiredAdminPermission="notifications">
+                      <AdminNotifications />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin/team"
+                  element={
+                    <ProtectedRoute allowedRoles={['SUPER_ADMIN']} requiredAdminPermission="team">
+                      <AdminTeam />
+                    </ProtectedRoute>
+                  }
+                />
               </Route>
+
+              {/* Notificações partilhadas */}
+              <Route path="/notifications" element={<ProtectedRoute allowedRoles={['PASSENGER', 'DRIVER', 'FLEET_MANAGER', 'SERVICE_ADMIN', 'SUPER_ADMIN']}><NotificationsPage /></ProtectedRoute>} />
+              <Route path="/passenger/notifications" element={<ProtectedRoute allowedRoles={['PASSENGER', 'SUPER_ADMIN']}><NotificationsPage /></ProtectedRoute>} />
 
               {/* Passageiro */}
               <Route path="/home" element={<ProtectedRoute allowedRoles={['PASSENGER', 'SUPER_ADMIN']}><HomePassenger /></ProtectedRoute>} />

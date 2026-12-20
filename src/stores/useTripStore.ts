@@ -469,6 +469,9 @@ export const useTripStore = create<TripState>()(
 
                     const promo = get().activePromo;
                     const finalPrice = EliftIntelligence.applyPromoDiscount(details.price, promo);
+                    const cleanGuestName = details.guestName?.trim() || '';
+                    const cleanGuestPhone = details.guestPhone?.trim() || '';
+                    const cleanNotes = details.notes?.trim() || '';
 
                     // Prepare payload for Service
                     const securityPin = EliftIntelligence.generateSecurityPin();
@@ -490,6 +493,9 @@ export const useTripStore = create<TripState>()(
                         dest_lng: details.destLng,
                         security_pin: securityPin,
                         trip_version: 1,
+                        ...(cleanGuestName ? { guest_name: cleanGuestName } : {}),
+                        ...(cleanGuestPhone ? { guest_phone: cleanGuestPhone } : {}),
+                        ...(cleanNotes ? { pickup_notes: cleanNotes } : {}),
                     };
 
                     // Reconcile active rows before creation and after ambiguous insert errors.
@@ -1127,6 +1133,9 @@ export const useTripStore = create<TripState>()(
                     completedAt: typeof trip.completed_at === 'string'
                         ? trip.completed_at
                         : (typeof trip.updated_at === 'string' ? trip.updated_at : null),
+                    guestName: typeof trip.guest_name === 'string' && trip.guest_name.trim() ? trip.guest_name.trim() : undefined,
+                    guestPhone: typeof trip.guest_phone === 'string' && trip.guest_phone.trim() ? trip.guest_phone.trim() : undefined,
+                    notes: typeof trip.pickup_notes === 'string' && trip.pickup_notes.trim() ? trip.pickup_notes.trim() : undefined,
                 };
             },
 

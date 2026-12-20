@@ -9,6 +9,7 @@ import {
     Search,
 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
+import { ConfirmDialog } from '../../components/ui/confirm-dialog';
 import {
     PLACE_CATEGORIES,
 } from '../../services/map-contributions.validation';
@@ -31,6 +32,7 @@ export default function AdminMapContributions() {
     const [loading, setLoading] = useState(true);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
     const [actingId, setActingId] = useState<string | null>(null);
+    const [rejectTargetId, setRejectTargetId] = useState<string | null>(null);
     const [previewCoords, setPreviewCoords] = useState<{ lat: number; lng: number } | null>(null);
 
     // Quick add official place form
@@ -69,18 +71,15 @@ export default function AdminMapContributions() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [activeTab, statusFilter]);
 
-    const handleReview = async (id: string, decision: 'approved' | 'rejected') => {
+    const handleReview = async (id: string, decision: 'approved' | 'rejected', reason?: string) => {
         setActingId(id);
         setErrorMsg(null);
         try {
-            let reason: string | undefined;
-            if (decision === 'rejected') {
-                const entered = window.prompt('Motivo da recusa (opcional):') ?? undefined;
-                reason = entered;
-            }
             await MapContributionsService.reviewContribution(id, decision, reason, true);
+            setRejectTargetId(null);
             await loadData();
         } catch (err: unknown) {
+            setRejectTargetId(null);
             setErrorMsg(err instanceof Error ? err.message : 'Erro ao rever contribuição.');
         } finally {
             setActingId(null);
@@ -252,7 +251,7 @@ export default function AdminMapContributions() {
                                                         size="sm"
                                                         variant="outline"
                                                         disabled={actingId === item.id}
-                                                        onClick={() => void handleReview(item.id, 'rejected')}
+                                                        onClick={() => setRejectTargetId(item.id)}
                                                         className="text-red-600 border-red-200 hover:bg-red-50 font-bold gap-1"
                                                     >
                                                         <X size={14} /> Recusar
@@ -427,6 +426,18 @@ export default function AdminMapContributions() {
                     </div>
                 </div>
             )}
+
+            <ConfirmDialog
+                open={Boolean(rejectTargetId)}
+                title="Recusar contribuição de mapa"
+                description="Esta sugestão não será publicada no catálogo público de Moçambique."
+                confirmLabel="Confirmar Recusa"
+                promptLabel="Motivo da recusa (opcional)"
+                promptPlaceholder="Ex: Nome genérico, duplicado ou coordenadas imprecisas"
+                loading={Boolean(rejectTargetId && actingId === rejectTargetId)}
+                onConfirm={(reason) => rejectTargetId && void handleReview(rejectTargetId, 'rejected', reason)}
+                onCancel={() => setRejectTargetId(null)}
+            />
         </div>
     );
 }

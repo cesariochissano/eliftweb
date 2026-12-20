@@ -1,11 +1,14 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
-import { ArrowLeft, User, Mail, Phone, Camera, Save, Users } from 'lucide-react';
+import { User, Mail, Phone, Camera, Save, Users } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { EmergencyContactsCard } from '../../components/safety/EmergencyContactsCard';
 import { useAuthStore, type AuthProfile } from '../../stores/useAuthStore';
+import { MobilePageShell } from '../../components/navigation/MobilePageShell';
+import { AvatarCropModal } from '../../components/ui/avatar-crop-modal';
+import { uploadAdjustedProfileAvatar } from '../../services/avatar.service';
 
 interface EditableProfile extends AuthProfile {
     id: string;
@@ -22,6 +25,7 @@ export default function PassengerProfile() {
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [profile, setProfile] = useState<EditableProfile | null>(null);
+    const [cropFile, setCropFile] = useState<File | null>(null);
     const [msg, setMsg] = useState<{ type: 'success' | 'error', text: string } | null>(null);
 
     useEffect(() => {
@@ -89,22 +93,15 @@ export default function PassengerProfile() {
 
     if (loading) {
         return (
-            <div className="min-h-dvh flex items-center justify-center bg-white">
-                <div className="animate-spin w-8 h-8 border-4 border-primary border-t-transparent rounded-full" />
+            <div className="min-h-dvh flex items-center justify-center bg-[#f7f8f6]">
+                <div className="animate-spin w-8 h-8 border-4 border-[#10d772] border-t-transparent rounded-full" />
             </div>
         );
     }
 
     return (
-        <div className="min-h-dvh bg-[#f7f8f6] flex flex-col">
-            <header className="bg-white px-4 pb-3.5 pt-header-safe border-b border-gray-200/80 flex items-center gap-3 sticky top-0 z-10">
-                <Button variant="ghost" size="icon" onClick={() => navigate(-1)} aria-label="Voltar">
-                    <ArrowLeft size={22} />
-                </Button>
-                <h1 className="text-lg font-extrabold text-[#101b0d]">Meu Perfil</h1>
-            </header>
-
-            <main className="flex-1 p-5 sm:p-6 pb-screen-safe">
+        <MobilePageShell title="Meu Perfil">
+            <div className="p-1">
                 <div className="flex flex-col items-center mb-7">
                     <div className="relative group cursor-pointer">
                         <div className="w-24 h-24 bg-[#101b0d] rounded-full flex items-center justify-center overflow-hidden border-2 border-[#10d772] shadow-lg">
@@ -122,44 +119,12 @@ export default function PassengerProfile() {
                             type="file"
                             accept="image/*"
                             className="hidden"
-                            onChange={async (e) => {
+                            onChange={(e) => {
                                 const file = e.target.files?.[0];
+                                e.target.value = '';
                                 if (!file || !profile) return;
-
-                                setSaving(true);
                                 setMsg(null);
-                                try {
-                                    const fileExt = file.name.split('.').pop();
-                                    const fileName = `${profile.id}-${Date.now()}.${fileExt}`;
-                                    const { error: uploadError } = await supabase.storage
-                                        .from('avatars')
-                                        .upload(fileName, file, { upsert: true });
-
-                                    if (uploadError) throw uploadError;
-
-                                    const { data: { publicUrl } } = supabase.storage
-                                        .from('avatars')
-                                        .getPublicUrl(fileName);
-
-                                    const publicUrlWithParams = `${publicUrl}?t=${Date.now()}`;
-
-                                    const { data: updated, error: updateError } = await supabase
-                                        .from('profiles')
-                                        .update({ avatar_url: publicUrlWithParams })
-                                        .eq('id', profile.id)
-                                        .select('*')
-                                        .single();
-
-                                    if (updateError) throw updateError;
-                                    setProfile(updated);
-                                    setStoreProfile(updated);
-                                    setMsg({ type: 'success', text: 'Foto atualizada!' });
-                                } catch (error: unknown) {
-                                    console.error(error);
-                                    setMsg({ type: 'error', text: 'Erro ao carregar foto.' });
-                                } finally {
-                                    setSaving(false);
-                                }
+                                setCropFile(file);
                             }}
                         />
                     </div>
@@ -178,7 +143,7 @@ export default function PassengerProfile() {
                             <Input
                                 value={profile?.first_name || ''}
                                 onChange={e => setProfile(profile ? { ...profile, first_name: e.target.value } : null)}
-                                className="bg-gray-50"
+                                className="bg-white rounded-2xl border-gray-200/80"
                             />
                         </div>
                         <div>
@@ -186,7 +151,7 @@ export default function PassengerProfile() {
                             <Input
                                 value={profile?.last_name || ''}
                                 onChange={e => setProfile(profile ? { ...profile, last_name: e.target.value } : null)}
-                                className="bg-gray-50"
+                                className="bg-white rounded-2xl border-gray-200/80"
                             />
                         </div>
                     </div>
@@ -211,7 +176,7 @@ export default function PassengerProfile() {
                                 type="email"
                                 value={profile?.email || ''}
                                 onChange={e => setProfile(profile ? { ...profile, email: e.target.value } : null)}
-                                className="bg-gray-50 pl-10"
+                                className="bg-white rounded-2xl border-gray-200/80 pl-10"
                             />
                             <Mail size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                         </div>
@@ -221,7 +186,7 @@ export default function PassengerProfile() {
 
                     {isAdmin && (
                         <Button
-                            className="w-full h-14 bg-gray-900 text-white font-bold gap-2 mt-4 hover:bg-black"
+                            className="w-full h-14 rounded-full bg-gray-900 text-white font-bold gap-2 mt-4 hover:bg-black"
                             onClick={() => navigate('/admin')}
                         >
                             <Users size={20} />
@@ -229,12 +194,46 @@ export default function PassengerProfile() {
                         </Button>
                     )}
 
-                    <Button className="w-full h-14 text-lg font-bold gap-2 mt-8" onClick={() => void handleSave()} disabled={saving}>
+                    <Button className="w-full h-14 rounded-full bg-[#101b0d] hover:bg-black text-white text-base font-extrabold gap-2 mt-8" onClick={() => void handleSave()} disabled={saving}>
                         {saving ? <div className="animate-spin w-5 h-5 border-2 border-white border-t-transparent rounded-full" /> : <Save size={20} />}
                         Guardar Alterações
                     </Button>
                 </div>
-            </main>
-        </div>
+            </div>
+            <AvatarCropModal
+                open={Boolean(cropFile)}
+                file={cropFile}
+                saving={saving}
+                onConfirm={async (cropped) => {
+                    if (!profile) return;
+                    setSaving(true);
+                    setMsg(null);
+                    try {
+                        const { avatarUrl: nextUrl, updatedProfile } = await uploadAdjustedProfileAvatar({
+                            userId: profile.id,
+                            blob: cropped.blob,
+                            mimeType: cropped.mimeType,
+                            ext: cropped.ext,
+                            persistToProfile: true,
+                        });
+                        const merged: EditableProfile = updatedProfile
+                            ? (updatedProfile as EditableProfile)
+                            : { ...profile, avatar_url: nextUrl };
+                        setProfile(merged);
+                        setStoreProfile(merged);
+                        setCropFile(null);
+                        setMsg({ type: 'success', text: 'Foto ajustada e actualizada com sucesso!' });
+                    } catch (err) {
+                        setMsg({
+                            type: 'error',
+                            text: err instanceof Error ? err.message : 'Erro ao actualizar foto de perfil.',
+                        });
+                    } finally {
+                        setSaving(false);
+                    }
+                }}
+                onCancel={() => !saving && setCropFile(null)}
+            />
+        </MobilePageShell>
     );
 }

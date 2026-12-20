@@ -44,11 +44,16 @@ test('accepts a complete cash request with valid Maputo coordinates', () => {
     assert.equal(validateTripRequest(validRequest), null);
 });
 
-test('rejects incomplete, invalid-fare, invalid-service, and wallet requests', () => {
+test('rejects incomplete, invalid-fare, invalid-service, and invalid guest-rider requests', () => {
     assert.match(validateTripRequest({ ...validRequest, origin: ' ' }), /origem e o destino/);
     assert.match(validateTripRequest({ ...validRequest, price: Number.NaN }), /tarifa calculada/);
     assert.match(validateTripRequest({ ...validRequest, serviceId: 'unknown' }), /serviço seleccionado/);
     assert.match(validateTripRequest({ ...validRequest, paymentMethod: 'WALLET' }), /carteira.*indisponível/);
     assert.match(validateTripRequest({ ...validRequest, paymentMethod: 'CARD' }), /método de pagamento/);
-    assert.match(validateTripRequest({ ...validRequest, guestPhone: '841234567' }), /Pedidos para terceiros/);
+    assert.match(validateTripRequest({ ...validRequest, guestPhone: '841234567' }), /nome de quem vai viajar/);
+    assert.match(validateTripRequest({ ...validRequest, guestName: 'Ana', guestPhone: '123' }), /número de telemóvel válido/);
+    assert.equal(
+        validateTripRequest({ ...validRequest, guestName: 'Ana Mabunda', guestPhone: '84 123 4567', notes: 'Portão verde' }),
+        null
+    );
 });

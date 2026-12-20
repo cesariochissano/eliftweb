@@ -122,6 +122,12 @@ export default function HomePassenger() {
     const [mapPickTarget, setMapPickTarget] = useState<'pickup' | 'destination' | null>(null);
     const [mapPickPreview, setMapPickPreview] = useState<{ lat: number; lng: number; address: string; isResolving?: boolean } | null>(null);
     const [mapPickSuggestedName, setMapPickSuggestedName] = useState('');
+    const [guestRider, setGuestRider] = useState<{
+        enabled: boolean;
+        name: string;
+        phone: string;
+        notes: string;
+    }>({ enabled: false, name: '', phone: '', notes: '' });
 
     // Real-time Assigned & Candidate Driver Tracking
     const [driverTracking, setDriverTracking] = useState<DriverTrackingState | null>(null);
@@ -281,6 +287,7 @@ export default function HomePassenger() {
         setMapPickTarget(null);
         setMapPickPreview(null);
         setMapPickSuggestedName('');
+        setGuestRider({ enabled: false, name: '', phone: '', notes: '' });
         setDestination(null);
         setActiveInput(null);
         setSheetSnapIndex(0);
@@ -289,6 +296,7 @@ export default function HomePassenger() {
     const handleTripEnded = () => {
         setDestination(null);
         setActiveInput(null);
+        setGuestRider({ enabled: false, name: '', phone: '', notes: '' });
         setDriverTracking(null);
         prevDriverLocationRef.current = null;
         setSheetSnapIndex(0);
@@ -1120,6 +1128,8 @@ export default function HomePassenger() {
                 setSheetSnapIndex(0);
             }}
             onRequestSheetExpand={handleRequestSheetExpand}
+            guestRider={guestRider}
+            onGuestRiderChange={setGuestRider}
         />
     );
 
@@ -1160,7 +1170,7 @@ export default function HomePassenger() {
                     <>
                         <aside className="w-[420px] xl:w-[440px] shrink-0 h-full bg-[#f7f8f6] border-r border-gray-200/80 z-20 shadow-xl flex flex-col overflow-hidden">
                             {status === 'IDLE' ? (
-                                <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-white pt-3">
+                                <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-white">
                                     {renderTripRequestForm()}
                                 </div>
                             ) : (
@@ -1244,42 +1254,48 @@ export default function HomePassenger() {
                             receiverName={activeDriverName}
                         />
 
-                        {/* BOTTOM SHEET */}
-                        <UnifiedBottomSheet
-                            snapPoints={
-                                mapPickTarget ? (configuringPlaceSlot ? [210] : [300, 390]) :
-                                    currentSheetState === 'SEARCH' ? [0.92] :
-                                        currentSheetState === 'SELECT' ? [0.60, 0.88] :
-                                            status === 'REQUESTING' ? [415, 0.78] :
-                                                status === 'ACCEPTED' ? [305, 0.74] :
-                                                    status === 'ARRIVED' ? [370, 0.80] :
-                                                        status === 'IN_PROGRESS' ? [164, 0.56] :
-                                                            status === 'COMPLETED' ? [0.80, 0.92] :
-                                                                status === 'CANCELLED' ? [290] : [0.55]
-                            }
-                            currentIndex={sheetSnapIndex}
-                            onSnapChange={(idx) => setSheetSnapIndex(idx)}
-                            isDismissible={currentSheetState === 'SEARCH' && !mapPickTarget}
-                            onDismiss={handleDismiss}
-                            Backdrop={false}
-                            className="shadow-2xl bg-white md:max-w-[540px] md:mx-auto"
-                        >
-                            {status === 'IDLE' ? (
-                                renderTripRequestForm()
-                            ) : (
-                                <TripActiveView
-                                    onChatOpen={() => setIsChatOpen(true)}
-                                    onSosOpen={() => setIsSosOpen(true)}
-                                    onTripEnded={handleTripEnded}
-                                    driverEtaMinutes={driverEtaMinutes}
-                                    offeredDriverName={activeOfferedDriverName}
-                                    noDriversExhausted={noDriversExhausted}
-                                    onRetryDispatch={() => void handleRetryDispatch()}
-                                    onChangeService={handleChangeServiceFromRequesting}
-                                    onRequestSheetExpand={handleRequestSheetExpand}
-                                />
-                            )}
-                        </UnifiedBottomSheet>
+                        {/* NORMAL LOCATION SCREEN OR BOTTOM SHEET */}
+                        {currentSheetState === 'SEARCH' && !mapPickTarget ? (
+                            <div className="fixed inset-0 z-[500] h-dvh w-full bg-[#f7f8f6] flex flex-col overflow-hidden md:max-w-[540px] md:mx-auto">
+                                {renderTripRequestForm()}
+                            </div>
+                        ) : (
+                            <UnifiedBottomSheet
+                                snapPoints={
+                                    mapPickTarget ? (configuringPlaceSlot ? [210] : [300, 390]) :
+                                        currentSheetState === 'SEARCH' ? [0.92] :
+                                            currentSheetState === 'SELECT' ? [0.60, 0.88] :
+                                                status === 'REQUESTING' ? [415, 0.78] :
+                                                    status === 'ACCEPTED' ? [305, 0.74] :
+                                                        status === 'ARRIVED' ? [370, 0.80] :
+                                                            status === 'IN_PROGRESS' ? [164, 0.56] :
+                                                                status === 'COMPLETED' ? [0.80, 0.92] :
+                                                                    status === 'CANCELLED' ? [290] : [0.55]
+                                }
+                                currentIndex={sheetSnapIndex}
+                                onSnapChange={(idx) => setSheetSnapIndex(idx)}
+                                isDismissible={currentSheetState === 'SEARCH' && !mapPickTarget}
+                                onDismiss={handleDismiss}
+                                Backdrop={false}
+                                className="shadow-2xl bg-white md:max-w-[540px] md:mx-auto"
+                            >
+                                {status === 'IDLE' ? (
+                                    renderTripRequestForm()
+                                ) : (
+                                    <TripActiveView
+                                        onChatOpen={() => setIsChatOpen(true)}
+                                        onSosOpen={() => setIsSosOpen(true)}
+                                        onTripEnded={handleTripEnded}
+                                        driverEtaMinutes={driverEtaMinutes}
+                                        offeredDriverName={activeOfferedDriverName}
+                                        noDriversExhausted={noDriversExhausted}
+                                        onRetryDispatch={() => void handleRetryDispatch()}
+                                        onChangeService={handleChangeServiceFromRequesting}
+                                        onRequestSheetExpand={handleRequestSheetExpand}
+                                    />
+                                )}
+                            </UnifiedBottomSheet>
+                        )}
                     </>
                 )}
 

@@ -61,3 +61,23 @@ export function formatAuthErrorMessage(error: unknown, fallback: string): string
 
     return msg;
 }
+
+export const ELIFT_ONBOARDING_SEEN_KEY = 'elift_onboarding_seen_v1';
+
+export function hasSeenWelcomeOnboarding(storage?: Pick<Storage, 'getItem'> | null): boolean {
+    try {
+        const target = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
+        return target?.getItem(ELIFT_ONBOARDING_SEEN_KEY) === '1';
+    } catch {
+        return true;
+    }
+}
+
+export function markWelcomeOnboardingSeen(storage?: Pick<Storage, 'setItem'> | null): void {
+    try {
+        const target = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
+        target?.setItem(ELIFT_ONBOARDING_SEEN_KEY, '1');
+    } catch {
+        // Ignore restricted storage contexts.
+    }
+}

@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { ChevronLeft, Send, AlertCircle } from 'lucide-react';
+import { Send, AlertCircle } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { supabase } from '../../lib/supabase';
+import { MobilePageShell } from '../../components/navigation/MobilePageShell';
 
 export default function ContactSupport() {
     const navigate = useNavigate();
@@ -116,16 +117,8 @@ export default function ContactSupport() {
     }
 
     return (
-        <div className="min-h-dvh bg-white font-sans flex flex-col">
-            <div className="bg-white pt-header-safe pb-3.5 px-4 flex items-center justify-between sticky top-0 z-10 shadow-sm">
-                <button type="button" onClick={() => navigate(-1)} aria-label="Voltar" className="w-10 h-10 rounded-full bg-gray-50 flex items-center justify-center hover:bg-gray-100 transition-colors">
-                    <ChevronLeft size={24} className="text-black" />
-                </button>
-                <h1 className="text-lg font-bold text-black">Contactar Suporte</h1>
-                <div className="w-10" />
-            </div>
-
-            <div className="flex-1 px-6 pt-6 max-w-lg mx-auto w-full">
+        <MobilePageShell title="Contactar Suporte">
+            <div className="space-y-4">
                 {tripId && (
                     <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-gray-50 border border-gray-200 text-xs font-medium text-gray-600">
                         Associado à viagem <span className="font-bold text-gray-900">#{tripId.slice(0, 8)}</span>
@@ -219,17 +212,15 @@ export default function ContactSupport() {
                         </div>
                     )}
                 </div>
-            </div>
 
-            <div className="p-5 sm:p-6 pb-screen-safe bg-white border-t border-gray-50 max-w-lg mx-auto w-full">
                 <Button
-                    className="w-full h-14 rounded-2xl bg-[#101b0d] text-white hover:bg-black font-bold shadow-lg text-base"
+                    className="w-full h-14 rounded-full bg-[#101b0d] text-white hover:bg-black font-bold shadow-lg text-base"
                     disabled={!message.trim() || loading}
                     onClick={() => void handleSubmit()}
                 >
                     {loading ? 'A enviar...' : 'Enviar pedido'}
                 </Button>
             </div>
-        </div>
+        </MobilePageShell>
     );
 }

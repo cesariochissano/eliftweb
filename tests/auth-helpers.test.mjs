@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {
     formatAuthErrorMessage,
     formatMozPhoneDisplay,
+    hasSeenWelcomeOnboarding,
     isValidMozPhoneDigits,
+    markWelcomeOnboardingSeen,
     normalizeMozPhoneDigits,
 } from '../src/pages/auth/auth-helpers.ts';
 
@@ -34,4 +36,17 @@ test('translates common Supabase Auth errors into natural Portuguese messages', 
         formatAuthErrorMessage(null, 'Falha padrão'),
         'Falha padrão'
     );
+});
+
+test('tracks first-open welcome onboarding completion cleanly', () => {
+    const store = new Map();
+    const fakeStorage = {
+        getItem: (key) => store.get(key) ?? null,
+        setItem: (key, val) => {
+            store.set(key, val);
+        },
+    };
+    assert.equal(hasSeenWelcomeOnboarding(fakeStorage), false);
+    markWelcomeOnboardingSeen(fakeStorage);
+    assert.equal(hasSeenWelcomeOnboarding(fakeStorage), true);
 });

@@ -1,9 +1,10 @@
-import { ArrowLeft, Globe, Shield, ChevronRight } from 'lucide-react';
+import { Globe, Shield, ChevronRight } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '../../components/ui/button';
 import { useAuthStore } from '../../stores/useAuthStore';
 import { OtherSessionsRevokeAction } from '../../components/auth/OtherSessionsRevokeAction';
 import { DevicePermissionsSection } from '../../components/permissions/DevicePermissionsSection';
+import { MobilePageShell } from '../../components/navigation/MobilePageShell';
 
 export default function PassengerSettings() {
     const navigate = useNavigate();
@@ -15,15 +16,8 @@ export default function PassengerSettings() {
     };
 
     return (
-        <div className="min-h-dvh bg-[#f7f8f6] flex flex-col">
-            <header className="bg-white px-4 pb-3.5 pt-header-safe border-b border-gray-200/80 flex items-center gap-4 sticky top-0 z-10">
-                <Button variant="ghost" size="icon" onClick={() => navigate(-1)} aria-label="Voltar">
-                    <ArrowLeft size={22} />
-                </Button>
-                <h1 className="text-lg font-extrabold text-[#101b0d]">Definições</h1>
-            </header>
-
-            <main className="flex-1 p-4 pb-screen-safe space-y-6 max-w-lg mx-auto w-full">
+        <MobilePageShell title="Definições">
+            <div className="space-y-6">
                 {/* Real Permissions & GPS Calibration */}
                 <DevicePermissionsSection role="passenger" />
 
@@ -65,17 +59,17 @@ export default function PassengerSettings() {
                     </div>
                 </section>
 
-                <div className="pt-8">
+                <div className="pt-4">
                     <Button
                         variant="outline"
-                        className="w-full text-red-500 border-red-100 hover:bg-red-50 h-14 font-bold"
+                        className="w-full rounded-full text-red-600 border-red-200 bg-white hover:bg-red-50 h-13 font-bold"
                         onClick={() => void handleLogout()}
                     >
                         Terminar sessão neste dispositivo
                     </Button>
                     <p className="text-center text-xs text-gray-400 mt-4">eLift Passageiro • v1.0</p>
                 </div>
-            </main>
-        </div>
+            </div>
+        </MobilePageShell>
     );
 }

@@ -114,16 +114,11 @@ export default function RoleSelection() {
     };
 
     return (
-        <AuthPageShell showLogo>
-            <div className="mb-6">
-                <h1 className="text-[26px] sm:text-3xl font-extrabold tracking-tight text-[#101b0d] leading-tight mb-1.5">
-                    Como quer usar a eLift?
-                </h1>
-                <p className="text-sm text-[#6b7280] leading-relaxed">
-                    Escolha o seu perfil principal. Pode ajustar ou solicitar outro acesso mais tarde.
-                </p>
-            </div>
-
+        <AuthPageShell
+            showLogo
+            title="Como quer usar a eLift?"
+            subtitle="Escolha o seu perfil principal. Pode ajustar ou solicitar outro acesso mais tarde."
+        >
             <div className="grid grid-cols-1 xs:grid-cols-2 gap-3.5 mb-6">
                 <div className="xs:col-span-2">
                     <RoleCard
@@ -167,7 +162,7 @@ export default function RoleSelection() {
             <div className="mt-auto pt-2">
                 <Button
                     type="button"
-                    className="w-full h-14 rounded-2xl bg-[#101b0d] hover:bg-black text-white text-base font-extrabold shadow-sm group"
+                    className="w-full h-14 rounded-full bg-[#101b0d] hover:bg-black text-white text-base font-extrabold shadow-md group"
                     disabled={!selectedRole || isLoading}
                     onClick={() => void handleContinue()}
                 >

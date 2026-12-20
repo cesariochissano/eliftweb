@@ -40,9 +40,9 @@ export const TripNotification: React.FC<TripNotificationProps> = ({
     const getBgColor = () => {
         switch (type) {
             case 'success': return 'bg-[#10d772]'; // eLift Green
-            case 'arrival': return 'bg-black';
-            case 'info': return 'bg-blue-600';
-            default: return 'bg-gray-900';
+            case 'arrival': return 'bg-[#101b0d]';
+            case 'info': return 'bg-[#101b0d]';
+            default: return 'bg-[#101b0d]';
         }
     };
 

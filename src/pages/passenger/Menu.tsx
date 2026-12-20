@@ -1,21 +1,46 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Pencil, ChevronRight, LogOut, ArrowLeft, Shield, Car, Truck, MapPinned } from 'lucide-react';
-import type { LucideIcon } from 'lucide-react';
+import {
+    ArrowLeft,
+    Bell,
+    Car,
+    ChevronRight,
+    Headphones,
+    History,
+    LogOut,
+    MapPinned,
+    Pencil,
+    Settings,
+    Shield,
+    Ticket,
+    Truck,
+    Wallet,
+    type LucideIcon,
+} from 'lucide-react';
 import { useAuthStore } from '../../stores/useAuthStore';
 import { MapContributionsService, type MapContributionStats } from '../../services/map-contributions.service';
+import { NotificationsCenterService } from '../../services/notifications-center.service';
 import { PassengerBottomNav } from '../../components/navigation/PassengerBottomNav';
 import { PwaInstallCard } from '../../components/pwa/PwaInstallCard';
+
+interface AccountMenuItem {
+    label: string;
+    path: string;
+    icon: LucideIcon;
+    badge?: string;
+}
 
 export default function Menu() {
     const navigate = useNavigate();
     const { user, profile, fetchProfile, logout: authLogout } = useAuthStore();
     const [mapStats, setMapStats] = useState<MapContributionStats | null>(null);
+    const [unreadNotifs, setUnreadNotifs] = useState(0);
 
     useEffect(() => {
         if (user?.id) {
             void fetchProfile(user.id);
             void MapContributionsService.getMyStats().then(setMapStats);
+            void NotificationsCenterService.countUnread().then(setUnreadNotifs).catch(() => undefined);
         }
     }, [user?.id, fetchProfile]);
 
@@ -34,29 +59,78 @@ export default function Menu() {
             ? `${mapStats.approvedCount}/20`
             : undefined;
 
-    const menuItems: Array<{ label: string; path: string; icon?: LucideIcon; badge?: string }> = [
-        { label: 'Histórico de Viagens', path: '/passenger/trips' },
-        { label: 'Carteira e Pagamentos', path: '/passenger/wallet' },
-        { label: 'Código Promocional', path: '/passenger/promotions' },
-        { label: 'Melhorar o Mapa', path: '/improve-map', icon: MapPinned, badge: improveMapBadge },
-        { label: 'Suporte', path: '/passenger/support' },
-        { label: 'Definições', path: '/passenger/settings' },
-    ];
-
-    if (profile?.role === 'DRIVER' || profile?.role === 'SUPER_ADMIN') {
-        menuItems.unshift({ label: 'Painel do Motorista', path: '/driver/dashboard', icon: Car });
+    const managementItems: AccountMenuItem[] = [];
+    if (profile?.role === 'SUPER_ADMIN' || profile?.role === 'SERVICE_ADMIN') {
+        managementItems.push({ label: 'Painel Admin', path: '/admin', icon: Shield });
     }
     if (profile?.role === 'FLEET_MANAGER' || profile?.role === 'SUPER_ADMIN') {
-        menuItems.unshift({ label: 'Painel do Frotista', path: '/fleet/dashboard', icon: Truck });
+        managementItems.push({ label: 'Painel do Frotista', path: '/fleet/dashboard', icon: Truck });
     }
-    if (profile?.role === 'SUPER_ADMIN' || profile?.role === 'SERVICE_ADMIN') {
-        menuItems.unshift({ label: 'Painel Admin', path: '/admin', icon: Shield });
+    if (profile?.role === 'DRIVER' || profile?.role === 'SUPER_ADMIN') {
+        managementItems.push({ label: 'Painel do Motorista', path: '/driver/dashboard', icon: Car });
     }
 
+    const accountItems: AccountMenuItem[] = [
+        { label: 'Histórico de Viagens', path: '/passenger/trips', icon: History },
+        {
+            label: 'Notificações',
+            path: '/passenger/notifications',
+            icon: Bell,
+            badge: unreadNotifs > 0 ? String(unreadNotifs) : undefined,
+        },
+        { label: 'Carteira e Pagamentos', path: '/passenger/wallet', icon: Wallet },
+        { label: 'Código Promocional', path: '/passenger/promotions', icon: Ticket },
+        { label: 'Melhorar o Mapa', path: '/improve-map', icon: MapPinned, badge: improveMapBadge },
+    ];
+
+    const supportItems: AccountMenuItem[] = [
+        { label: 'Suporte', path: '/passenger/support', icon: Headphones },
+        { label: 'Definições', path: '/passenger/settings', icon: Settings },
+    ];
+
+    const renderGroup = (title: string, items: AccountMenuItem[]) => (
+        <section className="space-y-2">
+            <h2 className="text-[11px] font-extrabold uppercase tracking-wider text-gray-400 px-2">
+                {title}
+            </h2>
+            <div className="bg-white rounded-3xl border border-gray-200/80 shadow-sm divide-y divide-gray-100 overflow-hidden">
+                {items.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                        <button
+                            key={item.path}
+                            type="button"
+                            onClick={() => navigate(item.path)}
+                            className="group flex items-center justify-between w-full px-4 py-3.5 hover:bg-[#f7f8f6] transition-colors text-left"
+                        >
+                            <span className="flex items-center gap-3.5 min-w-0">
+                                <span className="w-9 h-9 rounded-full bg-[#f7f8f6] border border-gray-200/60 flex items-center justify-center shrink-0 text-[#0a9e52] group-hover:bg-[#10d772]/15 transition-colors">
+                                    <Icon size={17} />
+                                </span>
+                                <span className="text-sm font-extrabold text-[#101b0d] truncate">
+                                    {item.label}
+                                </span>
+                            </span>
+
+                            <span className="flex items-center gap-2 shrink-0">
+                                {item.badge && (
+                                    <span className="px-2.5 py-0.5 rounded-full bg-[#10d772]/15 text-[#0a9e52] text-[11px] font-extrabold">
+                                        {item.badge}
+                                    </span>
+                                )}
+                                <ChevronRight size={18} className="text-gray-300 group-hover:text-[#0a9e52] transition-colors" />
+                            </span>
+                        </button>
+                    );
+                })}
+            </div>
+        </section>
+    );
+
     return (
-        <div className="min-h-dvh bg-[#f7f8f6] flex flex-col font-sans pb-nav-safe">
-            {/* Header Section (Contrast by Intent) */}
-            <div className="bg-[#101b0d] pt-header-safe pb-8 px-6 flex flex-col items-center relative rounded-b-[2.5rem] shadow-sm">
+        <div className="h-dvh w-full bg-[#f7f8f6] flex flex-col overflow-hidden font-sans">
+            {/* Fixed Contrast Header Hero (Intact, Never Scrolls Off) */}
+            <header className="shrink-0 bg-[#101b0d] pt-header-safe pb-7 px-6 flex flex-col items-center relative rounded-b-[2.5rem] shadow-md z-20">
                 <button
                     type="button"
                     onClick={() => navigate(-1)}
@@ -67,7 +141,7 @@ export default function Menu() {
                 </button>
 
                 {/* Avatar */}
-                <div className="relative mb-4 mt-8">
+                <div className="relative mb-3.5 mt-6">
                     <div className="w-24 h-24 rounded-full bg-black/50 border-2 border-[#10d772] overflow-hidden shadow-lg flex items-center justify-center">
                         {profile?.avatar_url ? (
                             <img src={profile.avatar_url} alt={fullName} className="w-full h-full object-cover" />
@@ -85,61 +159,39 @@ export default function Menu() {
                     </button>
                 </div>
 
-                <h1 className="text-2xl font-black text-white mb-0.5 capitalize">{fullName}</h1>
+                <h1 className="text-2xl font-black text-white mb-0.5 capitalize text-center">{fullName}</h1>
                 {contactLine && (
-                    <p className="text-gray-400 text-sm font-medium">
+                    <p className="text-gray-400 text-sm font-medium text-center truncate max-w-full">
                         {contactLine}
                     </p>
                 )}
-            </div>
+            </header>
 
-            {/* Menu List */}
-            <div className="flex-1 px-5 sm:px-6 pt-6 pb-4">
-                <div className="max-w-lg mx-auto mb-5">
+            {/* Scrollable Body Only */}
+            <main className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-6 pt-5 pb-6">
+                <div className="max-w-lg mx-auto space-y-5">
                     <PwaInstallCard />
+
+                    {managementItems.length > 0 && renderGroup('Gestão & Painéis', managementItems)}
+                    {renderGroup('Viagens & Conta', accountItems)}
+                    {renderGroup('Ajuda & Sistema', supportItems)}
+
+                    <div className="pt-1 pb-2">
+                        <button
+                            type="button"
+                            onClick={() => void handleSignOut()}
+                            className="flex items-center justify-center gap-2 w-full text-red-600 font-bold text-sm bg-white border border-red-200/80 hover:bg-red-50 h-12 rounded-full transition-all shadow-sm"
+                        >
+                            <LogOut size={17} />
+                            Terminar Sessão
+                        </button>
+                    </div>
                 </div>
-                <div className="max-w-lg mx-auto flex flex-col gap-2.5">
-                    {menuItems.map((item) => {
-                        const Icon = item.icon;
-                        return (
-                            <button
-                                key={item.path}
-                                type="button"
-                                onClick={() => navigate(item.path)}
-                                className="group flex items-center justify-between w-full px-5 py-4 hover:border-[#10d772]/50 rounded-3xl transition-all duration-200 border border-gray-200/80 bg-white shadow-sm"
-                            >
-                                <span className="flex items-center gap-3 text-sm font-extrabold text-[#101b0d]">
-                                    {Icon && <Icon size={18} className="text-[#0a9e52]" />}
-                                    {item.label}
-                                </span>
+            </main>
 
-                                <span className="flex items-center gap-2">
-                                    {item.badge && (
-                                        <span className="px-2.5 py-0.5 rounded-full bg-[#10d772]/15 text-[#0a9e52] text-[11px] font-extrabold">
-                                            {item.badge}
-                                        </span>
-                                    )}
-                                    <ChevronRight size={18} className="text-gray-300 group-hover:text-[#0a9e52] transition-colors" />
-                                </span>
-                            </button>
-                        );
-                    })}
-                </div>
+            <div className="shrink-0 z-30">
+                <PassengerBottomNav mode="contained" />
             </div>
-
-            {/* Sign Out */}
-            <div className="px-6 pt-2 pb-4 mt-auto max-w-lg mx-auto w-full">
-                <button
-                    type="button"
-                    onClick={() => void handleSignOut()}
-                    className="flex items-center justify-center gap-2 w-full text-red-600 font-bold text-sm bg-white border border-red-200/80 hover:bg-red-50 h-12 rounded-full transition-all"
-                >
-                    <LogOut size={17} />
-                    Terminar Sessão
-                </button>
-            </div>
-
-            <PassengerBottomNav />
         </div>
     );
 }

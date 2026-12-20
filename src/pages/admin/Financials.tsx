@@ -1,204 +1,390 @@
-import { useState, useEffect } from 'react';
-import { supabase } from '../../lib/supabase';
+import { useEffect, useMemo, useState } from 'react';
 import {
-    TrendingUp, PieChart, Activity,
-    Download, Calendar, ArrowUpRight, ArrowDownRight
+    Activity,
+    AlertTriangle,
+    ArrowDownRight,
+    ArrowUpRight,
+    Download,
+    PieChart,
+    TrendingUp,
 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
+import { InlineFeedbackBanner } from '../../components/ui/confirm-dialog';
+import { supabase } from '../../lib/supabase';
+import { formatMzn, isTripWithinPeriod } from '../../services/fleet-core';
+import { formatSupabaseError } from '../../services/trip-dispatch-core';
+import { parseTripMoney } from '../../services/trip-request.validation';
+import type { FinancialPeriodFilter } from '../../types/fleet';
+
+interface AdminTripRow {
+    id: string;
+    price: number | string | null;
+    status: string;
+    created_at: string;
+    completed_at: string | null;
+}
+
+interface AdminTxRow {
+    id: string;
+    amount: number | string;
+    type: string;
+    description: string | null;
+    created_at: string;
+    driverName: string;
+}
+
+interface NegativeWalletSummary {
+    count: number;
+    totalDebt: number;
+}
+
+const PERIOD_OPTIONS: Array<{ id: FinancialPeriodFilter; label: string }> = [
+    { id: 'today', label: 'Hoje' },
+    { id: '7d', label: '7 Dias' },
+    { id: '30d', label: '30 Dias' },
+    { id: 'all', label: 'Tudo' },
+];
 
 export default function AdminFinancials() {
-    const [stats, setStats] = useState({
-        totalGross: 0,
-        totalPlatformProfit: 0,
-        totalPayouts: 0,
-        pendingBalance: 0
-    });
-    const [transactions, setTransactions] = useState<any[]>([]);
+    const [period, setPeriod] = useState<FinancialPeriodFilter>('30d');
+    const [trips, setTrips] = useState<AdminTripRow[]>([]);
+    const [transactions, setTransactions] = useState<AdminTxRow[]>([]);
+    const [negativeWallets, setNegativeWallets] = useState<NegativeWalletSummary>({ count: 0, totalDebt: 0 });
     const [loading, setLoading] = useState(true);
+    const [feedback, setFeedback] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
 
     useEffect(() => {
-        fetchFinancialData();
+        let active = true;
+        const load = async () => {
+            setLoading(true);
+            try {
+                const [tripsRes, txRes, walletsRes] = await Promise.all([
+                    supabase
+                        .from('trips')
+                        .select('id, price, status, created_at, completed_at')
+                        .eq('status', 'COMPLETED')
+                        .order('created_at', { ascending: false })
+                        .limit(1000),
+                    supabase
+                        .from('transactions')
+                        .select(
+                            `
+                            id,
+                            amount,
+                            type,
+                            description,
+                            created_at,
+                            driver:driver_id (
+                                profiles:id (first_name, last_name)
+                            )
+                        `
+                        )
+                        .order('created_at', { ascending: false })
+                        .limit(200),
+                    supabase.from('driver_wallets').select('balance').lt('balance', 0),
+                ]);
+
+                if (!active) return;
+
+                if (tripsRes.error) throw tripsRes.error;
+                if (txRes.error) throw txRes.error;
+
+                const mappedTx: AdminTxRow[] = ((txRes.data ?? []) as Array<Record<string, unknown>>).map((row) => {
+                    const driverObj = Array.isArray(row.driver)
+                        ? (row.driver[0] as Record<string, unknown> | undefined)
+                        : (row.driver as Record<string, unknown> | null);
+                    const profRaw = driverObj?.profiles;
+                    const prof = Array.isArray(profRaw)
+                        ? (profRaw[0] as Record<string, unknown> | undefined)
+                        : (profRaw as Record<string, unknown> | null);
+                    const name = [prof?.first_name, prof?.last_name].filter(Boolean).join(' ').trim();
+                    return {
+                        id: String(row.id),
+                        amount: (row.amount ?? 0) as number | string,
+                        type: String(row.type ?? 'CREDIT'),
+                        description: typeof row.description === 'string' ? row.description : null,
+                        created_at: String(row.created_at ?? ''),
+                        driverName: name || 'Motorista eLift',
+                    };
+                });
+
+                const negRows = (walletsRes.data ?? []) as Array<{ balance: number | string | null }>;
+                const totalDebt = negRows.reduce((acc, w) => {
+                    const val = parseTripMoney(w.balance);
+                    return acc + (Number.isFinite(val) && val < 0 ? Math.abs(val) : 0);
+                }, 0);
+
+                setTrips((tripsRes.data ?? []) as AdminTripRow[]);
+                setTransactions(mappedTx);
+                setNegativeWallets({ count: negRows.length, totalDebt: Math.round(totalDebt) });
+            } catch (err) {
+                if (active) {
+                    setFeedback({
+                        type: 'error',
+                        text: formatSupabaseError(err, 'Erro ao processar dados financeiros globais.'),
+                    });
+                }
+            } finally {
+                if (active) setLoading(false);
+            }
+        };
+
+        void load();
+        return () => {
+            active = false;
+        };
     }, []);
 
-    const fetchFinancialData = async () => {
-        setLoading(true);
-        try {
-            // 1. Fetch Total Gross from Trips
-            const { data: trips } = await supabase
-                .from('trips')
-                .select('price')
-                .eq('status', 'COMPLETED');
+    const stats = useMemo(() => {
+        const periodTrips = trips.filter((t) => isTripWithinPeriod(t, period));
+        const totalGross = periodTrips.reduce((acc, t) => {
+            const val = parseTripMoney(t.price);
+            return acc + (Number.isFinite(val) && val > 0 ? val : 0);
+        }, 0);
 
-            const totalGross = trips?.reduce((acc: number, trip: any) => acc + (trip.price || 0), 0) || 0;
+        const periodTx = transactions.filter((tx) =>
+            isTripWithinPeriod({ created_at: tx.created_at, completed_at: null }, period)
+        );
+        const totalPlatformProfit = Math.abs(
+            periodTx
+                .filter((tx) => tx.type === 'DEBIT')
+                .reduce((acc, tx) => {
+                    const val = parseTripMoney(tx.amount);
+                    return acc + (Number.isFinite(val) ? val : 0);
+                }, 0)
+        );
 
-            // 2. Fetch Platform Profit (DEBIT transactions to drivers that are commissions)
-            const { data: debits } = await supabase
-                .from('transactions')
-                .select('amount')
-                .eq('type', 'DEBIT');
+        const netDriversAndFleets = Math.max(0, totalGross - totalPlatformProfit);
+        const platformSharePct =
+            totalGross > 0 ? Number(((totalPlatformProfit / totalGross) * 100).toFixed(1)) : 0;
 
-            // Commission is stored as negative in transactions (as a debit to driver)
-            // Profit for eLift is the absolute sum of these commissions.
-            const totalPlatformProfit = Math.abs(debits?.reduce((acc: number, tx: any) => acc + (tx.amount || 0), 0) || 0);
+        return {
+            tripCount: periodTrips.length,
+            totalGross: Math.round(totalGross),
+            totalPlatformProfit: Math.round(totalPlatformProfit),
+            netDriversAndFleets: Math.round(netDriversAndFleets),
+            platformSharePct,
+            visibleTx: periodTx.slice(0, 20),
+        };
+    }, [trips, transactions, period]);
 
-            // 3. Recent Transactions
-            const { data: recentTx } = await supabase
-                .from('transactions')
-                .select(`
-                    *,
-                    driver:driver_id (
-                        profiles:id (first_name, last_name)
-                    )
-                `)
-                .order('created_at', { ascending: false })
-                .limit(10);
-
-            setStats({
-                totalGross,
-                totalPlatformProfit,
-                totalPayouts: totalGross - totalPlatformProfit,
-                pendingBalance: 0 // Logic for pending withdrawals
-            });
-            setTransactions(recentTx || []);
-
-        } catch (error) {
-            console.error('Error fetching financial data:', error);
-        } finally {
-            setLoading(false);
-        }
+    const handleExportCsv = () => {
+        const headers = ['Data', 'Entidade', 'Tipo', 'Descrição', 'Valor (MT)'];
+        const lines = stats.visibleTx.map((tx) => {
+            const val = parseTripMoney(tx.amount);
+            return [
+                new Date(tx.created_at).toISOString(),
+                tx.driverName,
+                tx.type,
+                tx.description || 'Movimento',
+                Number.isFinite(val) ? val : 0,
+            ]
+                .map((c) => `"${String(c).replace(/"/g, '""')}"`)
+                .join(',');
+        });
+        const csv = [headers.join(','), ...lines].join('\n');
+        const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `elift-admin-financeiro-${period}.csv`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+        setFeedback({ type: 'ok', text: 'Relatório financeiro CSV exportado.' });
     };
 
     return (
-        <div className="space-y-8 animate-in fade-in duration-500">
-            <header className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="space-y-6">
+            <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                    <h1 className="text-2xl font-black text-gray-900 tracking-tighter">Financeiro Global</h1>
-                    <p className="text-sm font-medium text-gray-400">Visão em tempo real de transações e fluxos de caixa.</p>
+                    <h1 className="text-2xl font-black text-[#101b0d] tracking-tight">Financeiro Global</h1>
+                    <p className="text-sm text-gray-500">
+                        Volume bruto de viagens concluídas em MT, comissões registadas e carteiras em aberto.
+                    </p>
                 </div>
-                <div className="flex gap-2">
-                    <Button variant="outline" className="gap-2 text-xs font-black uppercase tracking-wider rounded-xl border-gray-200">
-                        <Calendar size={14} /> Últimos 30 dias
-                    </Button>
-                    <Button variant="outline" size="icon" className="text-gray-400 rounded-xl border-gray-200">
-                        <Download size={18} />
+                <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1 bg-white border border-gray-200/80 rounded-full p-1">
+                        {PERIOD_OPTIONS.map((opt) => (
+                            <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => setPeriod(opt.id)}
+                                className={`px-3 py-1.5 rounded-full text-xs font-extrabold transition-all ${
+                                    period === opt.id ? 'bg-[#101b0d] text-white' : 'text-gray-600'
+                                }`}
+                            >
+                                {opt.label}
+                            </button>
+                        ))}
+                    </div>
+                    <Button
+                        type="button"
+                        size="sm"
+                        onClick={handleExportCsv}
+                        className="h-10 rounded-full bg-[#101b0d] hover:bg-black text-white font-extrabold text-xs px-4"
+                    >
+                        <Download size={14} className="mr-1.5 text-[#10d772]" /> Exportar CSV
                     </Button>
                 </div>
             </header>
 
-            <div className="w-full space-y-8">
-                {/* Metrics Grid */}
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                    <div className="bg-white p-6 rounded-3xl border border-gray-100 shadow-sm">
-                        <div className="text-gray-400 text-[10px] font-black uppercase tracking-widest mb-1">Volume Total (Gross)</div>
-                        <div className="text-2xl font-black text-gray-900">{stats.totalGross.toLocaleString()} MT</div>
-                        <div className="flex items-center gap-1 text-green-500 text-xs font-bold mt-2">
-                            <ArrowUpRight size={14} /> +12% vs last month
-                        </div>
-                    </div>
+            <InlineFeedbackBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
 
-                    <div className="bg-gray-900 p-6 rounded-3xl border border-gray-800 shadow-lg shadow-gray-200">
-                        <div className="text-gray-400 text-[10px] font-black uppercase tracking-widest mb-1">Lucro eLift (Comissões)</div>
-                        <div className="text-2xl font-black text-[#10d772]">{stats.totalPlatformProfit.toLocaleString()} MT</div>
-                        <div className="flex items-center gap-1 text-[#10d772]/60 text-xs font-bold mt-2">
-                            <TrendingUp size={14} /> Margem saudável
-                        </div>
+            {/* 4 Real KPI Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-white p-5 rounded-3xl border border-gray-200/80 shadow-sm">
+                    <div className="text-gray-500 text-[10px] font-extrabold uppercase tracking-wider mb-1">
+                        Volume Bruto ({stats.tripCount} vgs)
                     </div>
+                    <div className="text-2xl font-black text-[#101b0d] tabular-nums">{formatMzn(stats.totalGross)}</div>
+                    <div className="text-xs text-gray-500 mt-1.5">Soma real de corridas concluídas</div>
+                </div>
 
-                    <div className="bg-white p-6 rounded-3xl border border-gray-100 shadow-sm">
-                        <div className="text-gray-400 text-[10px] font-black uppercase tracking-widest mb-1">Pagamentos (Motorista/Frota)</div>
-                        <div className="text-2xl font-black text-gray-900">{stats.totalPayouts.toLocaleString()} MT</div>
-                        <div className="text-gray-400 text-xs font-bold mt-2">88.5% do volume total</div>
+                <div className="bg-[#101b0d] text-white p-5 rounded-3xl shadow-xl">
+                    <div className="text-gray-400 text-[10px] font-extrabold uppercase tracking-wider mb-1">
+                        Comissões Registadas (DEBIT)
                     </div>
-
-                    <div className="bg-white p-6 rounded-3xl border border-gray-100 shadow-sm">
-                        <div className="text-gray-400 text-[10px] font-black uppercase tracking-widest mb-1">Balanço Pendente</div>
-                        <div className="text-2xl font-black text-blue-600">0 MT</div>
-                        <div className="text-gray-400 text-xs font-bold mt-2">Pronto para saque</div>
+                    <div className="text-2xl font-black text-[#10d772] tabular-nums">
+                        {formatMzn(stats.totalPlatformProfit)}
+                    </div>
+                    <div className="flex items-center gap-1 text-[#10d772] text-xs font-bold mt-1.5">
+                        <TrendingUp size={13} /> {stats.platformSharePct}% sobre o bruto do período
                     </div>
                 </div>
 
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-                    {/* Recent Transactions */}
-                    <div className="lg:col-span-2 space-y-4">
-                        <h2 className="text-lg font-black text-gray-900 flex items-center gap-2">
-                            <Activity className="text-primary" size={20} /> Transações Recentes
-                        </h2>
+                <div className="bg-white p-5 rounded-3xl border border-gray-200/80 shadow-sm">
+                    <div className="text-gray-500 text-[10px] font-extrabold uppercase tracking-wider mb-1">
+                        Líquido Motoristas / Frotas
+                    </div>
+                    <div className="text-2xl font-black text-[#101b0d] tabular-nums">
+                        {formatMzn(stats.netDriversAndFleets)}
+                    </div>
+                    <div className="text-xs text-gray-500 mt-1.5">Bruto menos débitos registados</div>
+                </div>
 
-                        <div className="bg-white rounded-3xl border border-gray-100 shadow-sm overflow-hidden">
-                            {loading ? (
-                                <div className="p-20 flex justify-center"><div className="animate-spin w-8 h-8 border-4 border-primary border-t-transparent rounded-full" /></div>
-                            ) : (
-                                <table className="w-full text-left font-sans">
-                                    <thead className="bg-gray-50 border-b border-gray-100">
+                <div className="bg-white p-5 rounded-3xl border border-gray-200/80 shadow-sm">
+                    <div className="text-gray-500 text-[10px] font-extrabold uppercase tracking-wider mb-1">
+                        Carteiras em Dívida
+                    </div>
+                    <div className="text-2xl font-black text-amber-600 tabular-nums">
+                        {formatMzn(negativeWallets.totalDebt)}
+                    </div>
+                    <div className="text-xs text-gray-500 mt-1.5">
+                        {negativeWallets.count} {negativeWallets.count === 1 ? 'motorista com saldo negativo' : 'motoristas com saldo negativo'}
+                    </div>
+                </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                {/* Recent Transactions */}
+                <div className="lg:col-span-2 space-y-3">
+                    <h2 className="text-base font-extrabold text-[#101b0d] flex items-center gap-2">
+                        <Activity className="text-[#0a9e52]" size={18} /> Movimentos Recentes ({stats.visibleTx.length})
+                    </h2>
+
+                    <div className="bg-white rounded-3xl border border-gray-200/80 shadow-sm overflow-hidden">
+                        {loading ? (
+                            <div className="p-12 text-center text-sm text-gray-400">A carregar movimentos…</div>
+                        ) : stats.visibleTx.length === 0 ? (
+                            <div className="p-12 text-center text-sm text-gray-500">
+                                Sem transacções registadas no período seleccionado.
+                            </div>
+                        ) : (
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-left">
+                                    <thead className="bg-[#f7f8f6] border-b border-gray-100 text-[10px] font-extrabold text-gray-500 uppercase tracking-wider">
                                         <tr>
-                                            <th className="p-4 text-[10px] font-black text-gray-400 uppercase tracking-widest">Data</th>
-                                            <th className="p-4 text-[10px] font-black text-gray-400 uppercase tracking-widest">Entidade</th>
-                                            <th className="p-4 text-[10px] font-black text-gray-400 uppercase tracking-widest">Tipo</th>
-                                            <th className="p-4 text-[10px] font-black text-gray-400 uppercase tracking-widest text-right">Valor</th>
+                                            <th className="p-4">Data</th>
+                                            <th className="p-4">Entidade</th>
+                                            <th className="p-4">Tipo</th>
+                                            <th className="p-4 text-right">Valor</th>
                                         </tr>
                                     </thead>
-                                    <tbody className="divide-y divide-gray-50">
-                                        {transactions.map((tx) => (
-                                            <tr key={tx.id} className="hover:bg-gray-50 transition-colors">
-                                                <td className="p-4 text-xs text-gray-500 font-medium">
-                                                    {new Date(tx.created_at).toLocaleDateString()}
-                                                </td>
-                                                <td className="p-4">
-                                                    <div className="text-xs font-bold text-gray-900">
-                                                        {tx.driver?.profiles?.first_name} {tx.driver?.profiles?.last_name}
-                                                    </div>
-                                                    <div className="text-[10px] text-gray-400 font-mono">{tx.id.slice(0, 8)}</div>
-                                                </td>
-                                                <td className="p-4">
-                                                    <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase ${tx.type === 'CREDIT' ? 'bg-green-100 text-green-700' : 'bg-orange-100 text-orange-700'
-                                                        }`}>
-                                                        {tx.type}
-                                                    </span>
-                                                </td>
-                                                <td className={`p-4 text-right font-black text-sm ${tx.amount < 0 ? 'text-red-500' : 'text-green-600'}`}>
-                                                    {tx.amount > 0 ? '+' : ''}{tx.amount.toLocaleString()} MT
-                                                </td>
-                                            </tr>
-                                        ))}
+                                    <tbody className="divide-y divide-gray-100 text-sm">
+                                        {stats.visibleTx.map((tx) => {
+                                            const val = parseTripMoney(tx.amount);
+                                            const safeVal = Number.isFinite(val) ? val : 0;
+                                            const isCredit = tx.type === 'CREDIT';
+                                            return (
+                                                <tr key={tx.id} className="hover:bg-[#f7f8f6]/60">
+                                                    <td className="p-4 text-xs text-gray-500">
+                                                        {new Date(tx.created_at).toLocaleDateString('pt-MZ')}
+                                                    </td>
+                                                    <td className="p-4">
+                                                        <div className="text-xs font-extrabold text-[#101b0d]">
+                                                            {tx.driverName}
+                                                        </div>
+                                                        <div className="text-[11px] text-gray-400">
+                                                            {tx.description || tx.id.slice(0, 8)}
+                                                        </div>
+                                                    </td>
+                                                    <td className="p-4">
+                                                        <span
+                                                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                                                                isCredit
+                                                                    ? 'bg-[#10d772]/15 text-[#0a9e52]'
+                                                                    : 'bg-red-50 text-red-700'
+                                                            }`}
+                                                        >
+                                                            {tx.type}
+                                                        </span>
+                                                    </td>
+                                                    <td
+                                                        className={`p-4 text-right font-black tabular-nums ${
+                                                            safeVal < 0 ? 'text-red-600' : 'text-[#0a9e52]'
+                                                        }`}
+                                                    >
+                                                        {safeVal > 0 ? '+' : ''}
+                                                        {formatMzn(safeVal)}
+                                                    </td>
+                                                </tr>
+                                            );
+                                        })}
                                     </tbody>
                                 </table>
-                            )}
-                        </div>
+                            </div>
+                        )}
                     </div>
+                </div>
 
-                    {/* Financial Health / Alerts */}
-                    <div className="space-y-4">
-                        <h2 className="text-lg font-black text-gray-900 flex items-center gap-2">
-                            <PieChart className="text-primary" size={20} /> Saúde Financeira
-                        </h2>
+                {/* Real Operational Financial Notes */}
+                <div className="space-y-3">
+                    <h2 className="text-base font-extrabold text-[#101b0d] flex items-center gap-2">
+                        <PieChart className="text-[#0a9e52]" size={18} /> Estado de Carteiras
+                    </h2>
 
-                        <div className="bg-white rounded-3xl border border-gray-100 p-6 shadow-sm space-y-6">
-                            <div>
-                                <div className="flex justify-between text-xs font-bold mb-2">
-                                    <span className="text-gray-500 uppercase">Payouts Processados</span>
-                                    <span className="text-gray-900">92%</span>
-                                </div>
-                                <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
-                                    <div className="h-full bg-primary" style={{ width: '92%' }} />
-                                </div>
-                            </div>
-
-                            <div className="p-4 bg-orange-50 border border-orange-100 rounded-2xl">
-                                <div className="flex gap-3">
-                                    <ArrowDownRight className="text-orange-600 shrink-0" size={20} />
-                                    <div>
-                                        <div className="text-xs font-bold text-orange-900 uppercase">Atenção Necessária</div>
-                                        <p className="text-[11px] text-orange-700 mt-1">
-                                            3 motoristas detectados com saldo negativo superior a 1500 MT. Risco de inadimplência.
-                                        </p>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <Button className="w-full bg-[#10d772] hover:bg-[#0ec266] text-[#101b0d] font-black uppercase tracking-wider text-xs h-12 rounded-full">
-                                Conciliar Todas as Taxas
-                            </Button>
+                    <div className="bg-white rounded-3xl border border-gray-200/80 p-5 shadow-sm space-y-4">
+                        <div className="bg-[#f7f8f6] rounded-2xl p-4 space-y-1">
+                            <p className="text-xs font-extrabold text-[#101b0d] flex items-center gap-1.5">
+                                <ArrowUpRight size={14} className="text-[#0a9e52]" /> Operação actual: Dinheiro (CASH)
+                            </p>
+                            <p className="text-xs text-gray-600 leading-relaxed">
+                                Os totais de volume bruto são calculados directamente das viagens concluídas usando conversão monetária segura (`parseTripMoney`).
+                            </p>
                         </div>
+
+                        {negativeWallets.count > 0 ? (
+                            <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl flex gap-3">
+                                <AlertTriangle className="text-amber-600 shrink-0" size={19} />
+                                <div>
+                                    <p className="text-xs font-extrabold text-amber-900">
+                                        {negativeWallets.count} carteira(s) com saldo devedor
+                                    </p>
+                                    <p className="text-[11px] text-amber-800 mt-0.5">
+                                        Total acumulado por regularizar: {formatMzn(negativeWallets.totalDebt)}.
+                                    </p>
+                                </div>
+                            </div>
+                        ) : (
+                            <div className="p-4 bg-[#10d772]/10 border border-[#10d772]/30 rounded-2xl flex gap-3">
+                                <ArrowDownRight className="text-[#0a9e52] shrink-0" size={19} />
+                                <p className="text-xs font-bold text-[#101b0d]">
+                                    Nenhuma carteira de motorista com saldo negativo neste momento.
+                                </p>
+                            </div>
+                        )}
                     </div>
                 </div>
             </div>

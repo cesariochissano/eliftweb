@@ -5,6 +5,11 @@ import { useDriverStore } from './useDriverStore';
 import { useTripStore } from './useTripStore';
 import { syncDevicePushSubscription, unsubscribeCurrentDevicePush } from '../services/push-subscription.service';
 import {
+    AdminAccessService,
+    buildFallbackAdminAccessFromRole,
+    type AdminAccessState,
+} from '../services/admin-access.service';
+import {
     ELIFT_AUTH_STORAGE_KEY,
     executeScopedSignOut,
     resolveProfileOnFetchError,
@@ -43,6 +48,7 @@ interface SetUserOptions {
 interface AuthState {
     user: AuthUser | null;
     profile: AuthProfile | null;
+    adminAccess: AdminAccessState | null;
     profileError: string | null;
     loading: boolean;
     initialized: boolean;
@@ -83,11 +89,14 @@ async function clearDomainStoresLocally(): Promise<void> {
 export const useAuthStore = create<AuthState>((set, get) => ({
     user: null,
     profile: null,
+    adminAccess: null,
     profileError: null,
     loading: true,
     initialized: false,
 
     fetchProfile: async (userId: string) => {
+        await AdminAccessService.claimPendingInviteIfAny();
+
         const { data: profile, error } = await supabase
             .from('profiles')
             .select('*')
@@ -105,18 +114,39 @@ export const useAuthStore = create<AuthState>((set, get) => ({
                 set({ profile: preservedProfile, profileError: null, loading: false, initialized: true });
                 return preservedProfile;
             }
-            set({ profile: null, profileError: error.message, loading: false, initialized: true });
+            set({ profile: null, adminAccess: null, profileError: error.message, loading: false, initialized: true });
             return null;
         }
 
-        set({ profile: profile ?? null, profileError: null, loading: false, initialized: true });
+        let nextAdminAccess: AdminAccessState | null = null;
+        if (profile && (profile.role === 'SUPER_ADMIN' || profile.role === 'SERVICE_ADMIN')) {
+            nextAdminAccess = await AdminAccessService.getMyAccess(profile.role);
+        }
+
+        set({
+            profile: profile ?? null,
+            adminAccess: nextAdminAccess,
+            profileError: null,
+            loading: false,
+            initialized: true,
+        });
         if (profile) {
             void syncDevicePushSubscription();
         }
         return profile ?? null;
     },
 
-    setProfile: (profile) => set({ profile, profileError: null, loading: false, initialized: true }),
+    setProfile: (profile) =>
+        set((state) => ({
+            profile,
+            adminAccess:
+                profile && (profile.role === 'SUPER_ADMIN' || profile.role === 'SERVICE_ADMIN')
+                    ? state.adminAccess ?? buildFallbackAdminAccessFromRole(profile.role)
+                    : null,
+            profileError: null,
+            loading: false,
+            initialized: true,
+        })),
 
     setUser: (user, options) => {
         const previousUserId = get().user?.id ?? useTripStore.getState().userId ?? null;
@@ -126,7 +156,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             if (userChanged) {
                 void clearDomainStoresLocally();
             }
-            set({ user: null, profile: null, profileError: null, loading: false, initialized: true });
+            set({ user: null, profile: null, adminAccess: null, profileError: null, loading: false, initialized: true });
             return;
         }
 
@@ -155,7 +185,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
     clearClientAuthState: async () => {
         await clearDomainStoresLocally();
-        set({ user: null, profile: null, profileError: null, loading: false, initialized: true });
+        set({ user: null, profile: null, adminAccess: null, profileError: null, loading: false, initialized: true });
     },
 
     logout: async (scope: SignOutScope = 'local') => {

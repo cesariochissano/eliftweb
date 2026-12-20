@@ -144,18 +144,34 @@ export function DriverRequestCard({
                 </div>
 
                 {/* Passenger Mini Info */}
-                <div className="flex items-center gap-3 bg-[#f7f8f6] px-3 py-2.5 rounded-xl border border-gray-200/70">
-                    <div className="w-9 h-9 bg-white border border-gray-200 rounded-full flex items-center justify-center text-gray-600 shrink-0">
-                        <User size={18} />
+                <div className="bg-[#f7f8f6] px-3 py-2.5 rounded-xl border border-gray-200/70 space-y-1.5">
+                    <div className="flex items-center gap-3">
+                        <div className="w-9 h-9 bg-white border border-gray-200 rounded-full flex items-center justify-center text-gray-600 shrink-0">
+                            <User size={18} />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-extrabold text-sm text-[#101b0d] truncate">
+                                    {trip.guestName || trip.passengerName || 'Passageiro eLift'}
+                                </span>
+                                {trip.guestName && (
+                                    <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-[#10d772]/15 text-[#0a9e52]">
+                                        Pedido para terceiro
+                                    </span>
+                                )}
+                            </div>
+                            <span className="text-[11px] font-medium text-gray-500 block truncate">
+                                {trip.guestPhone
+                                    ? `Contacto na recolha: ${trip.guestPhone}`
+                                    : 'Oferta sequencial directa para si'}
+                            </span>
+                        </div>
                     </div>
-                    <div className="min-w-0">
-                        <span className="font-extrabold text-sm text-[#101b0d] block truncate">
-                            {trip.passengerName || 'Passageiro eLift'}
-                        </span>
-                        <span className="text-[11px] font-medium text-gray-500">
-                            Oferta sequencial directa para si
-                        </span>
-                    </div>
+                    {trip.notes && (
+                        <p className="text-[11px] font-semibold text-[#101b0d] bg-white rounded-lg px-2.5 py-1.5 border border-gray-200/70">
+                            Nota: {trip.notes}
+                        </p>
+                    )}
                 </div>
 
                 {errorMessage && (
