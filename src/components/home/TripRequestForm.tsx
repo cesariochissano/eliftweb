@@ -4,29 +4,26 @@ import { motion } from 'framer-motion';
 import {
     ArrowLeft,
     Clock,
-    Wallet,
     Banknote,
     Navigation,
-    Bookmark,
     Home as HomeIcon,
     Briefcase,
     MapPin,
     Trash2,
     Ticket,
     X,
-    ChevronDown,
-    ChevronUp,
     AlertCircle,
     MapPinned,
-    Plus,
     Check,
     RotateCcw,
     Store,
     Lock,
     Users,
     Phone,
+    Info,
 } from 'lucide-react';
 import DestinationHeader from './DestinationHeader';
+import { QuickSavePlaceButton } from './QuickSavePlaceButton';
 import { useTripStore } from '../../stores/useTripStore';
 import { EliftIntelligence } from '../../lib/elift-intelligence';
 import { normalizeGuestPhone } from '../../services/trip-request.validation';
@@ -86,15 +83,16 @@ interface ServiceOption {
     id: 'drive' | 'txopela' | 'bike' | 'carga';
     title: string;
     desc: string;
+    shortDesc: string;
     badge?: string;
     image: string;
 }
 
 const SERVICES: ServiceOption[] = [
-    { id: 'drive', title: 'Lift Drive', desc: '4 lugares • Ar condicionado', badge: 'CONFORTO', image: car3d },
-    { id: 'txopela', title: 'Lift Txopela', desc: 'Rápido e económico na cidade', image: tuktuk3d },
-    { id: 'bike', title: 'Lift Bike', desc: 'Ágil para evitar trânsito', image: bike3d },
-    { id: 'carga', title: 'Lift Carga', desc: 'Mercadorias e mudanças', badge: 'NOVO', image: truck3d },
+    { id: 'drive', title: 'Lift Drive', desc: '4 lugares • Ar condicionado', shortDesc: '4 lugares • A/C', badge: 'CONFORTO', image: car3d },
+    { id: 'txopela', title: 'Lift Txopela', desc: 'Rápido e económico na cidade', shortDesc: 'Económico', image: tuktuk3d },
+    { id: 'bike', title: 'Lift Bike', desc: 'Ágil para evitar trânsito', shortDesc: 'Mais ágil', image: bike3d },
+    { id: 'carga', title: 'Lift Carga', desc: 'Mercadorias e mudanças', shortDesc: 'Mercadorias', badge: 'NOVO', image: truck3d },
 ];
 
 const getAddressSafe = (location: { address?: string } | string | null | undefined): string => {
@@ -167,9 +165,7 @@ export function TripRequestForm({
     const [suggestions, setSuggestions] = useState<LocationResult[]>([]);
     const [isSearchingPlaces, setIsSearchingPlaces] = useState(false);
     const [isResolvingSelection, setIsResolvingSelection] = useState(false);
-    const [savingLabel, setSavingLabel] = useState<'home' | 'work' | 'other' | null>(null);
-    const [showCustomFavoriteInput, setShowCustomFavoriteInput] = useState(false);
-    const [customFavoriteName, setCustomFavoriteName] = useState('');
+    const [savingLabel, setSavingLabel] = useState<'home' | 'work' | null>(null);
     const [customMapPlaceName, setCustomMapPlaceName] = useState('');
     const [saveMapPlacePrivate, setSaveMapPlacePrivate] = useState(false);
     const [isConfirmingMapPick, setIsConfirmingMapPick] = useState(false);
@@ -202,16 +198,16 @@ export function TripRequestForm({
         setSaveMapPlacePrivate(clean.length >= 2 && !configuringPlaceSlot);
     }, [mapPickTarget, mapPickSuggestedName, configuringPlaceSlot]);
     const [isCalculating, setIsCalculating] = useState(false);
-    const customFavoriteRef = useRef<HTMLDivElement | null>(null);
     const fareDetailsRef = useRef<HTMLDivElement | null>(null);
+    const prevSnapIndexRef = useRef(currentSnapIndex);
 
     useEffect(() => {
-        if (!showCustomFavoriteInput) return;
-        const timer = window.setTimeout(() => {
-            customFavoriteRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        }, 180);
-        return () => window.clearTimeout(timer);
-    }, [showCustomFavoriteInput]);
+        if (prevSnapIndexRef.current !== currentSnapIndex && currentSnapIndex === 0) {
+            setShowFareDetails(false);
+            setShowGuestForm(false);
+        }
+        prevSnapIndexRef.current = currentSnapIndex;
+    }, [currentSnapIndex]);
 
     useEffect(() => {
         if (!showFareDetails) return;
@@ -505,34 +501,6 @@ export function TripRequestForm({
         return { prices: nextPrices, orderSummary: nextSummary };
     }, [hasValidRouteCoords, routeQuote, activePromo, selectedService]);
 
-    const handleQuickSaveDestination = async (type: 'home' | 'work' | 'other', customName?: string) => {
-        if (!destination) return;
-        const resolvedName = type === 'home'
-            ? 'Casa'
-            : type === 'work'
-                ? 'Trabalho'
-                : (customName?.trim() || destination.address.split(',')[0] || 'Favorito');
-        setSavingLabel(type);
-        setPlaceActionError(null);
-        try {
-            await savePlace({
-                name: resolvedName,
-                address: destination.address,
-                lat: destination.lat,
-                lng: destination.lng,
-                type
-            });
-            if (type === 'other') {
-                setShowCustomFavoriteInput(false);
-                setCustomFavoriteName('');
-            }
-        } catch {
-            setPlaceActionError('Não foi possível guardar este local. Tente novamente.');
-        } finally {
-            setSavingLabel(null);
-        }
-    };
-
     const handleDeleteSavedPlace = async (id: string) => {
         setPlaceActionError(null);
         try {
@@ -544,9 +512,6 @@ export function TripRequestForm({
 
     const isSearchOpen = Boolean(configuringPlaceSlot) || !destination || activeInput !== null;
     const isExpanded = showFareDetails || currentSnapIndex === 1;
-    const alreadySavedDestination = destination && savedPlaces.some(
-        (p) => Math.abs(p.lat - destination.lat) < 0.0002 && Math.abs(p.lng - destination.lng) < 0.0002
-    );
 
     const filteredSavedPlaces = savedPlaces.filter((place) => {
         const q = normalizeSearchText(searchQuery);
@@ -885,7 +850,7 @@ export function TripRequestForm({
                 ) : (
                     <>
                         <div className="hidden lg:block">
-                            <div className="flex items-center justify-between mb-2">
+                            <div className="flex items-center justify-between gap-2 mb-2">
                                 {onBackToHome && (
                                     <button
                                         type="button"
@@ -896,11 +861,14 @@ export function TripRequestForm({
                                         <span>Início</span>
                                     </button>
                                 )}
-                                {displayedOrderSummary && (
-                                    <span className="text-xs font-bold text-[#0a9e52] bg-[#10d772]/15 px-2.5 py-0.5 rounded-full">
-                                        {displayedOrderSummary.distance.toFixed(1)} km • ~{displayedOrderSummary.duration} min
-                                    </span>
-                                )}
+                                <div className="flex items-center gap-2 ml-auto">
+                                    {displayedOrderSummary && (
+                                        <span className="text-xs font-bold text-[#0a9e52] bg-[#10d772]/15 px-2.5 py-0.5 rounded-full tabular-nums-elift">
+                                            {displayedOrderSummary.distance.toFixed(1)} km • ~{displayedOrderSummary.duration} min
+                                        </span>
+                                    )}
+                                    <QuickSavePlaceButton destination={destination} variant="inline" />
+                                </div>
                             </div>
                             <DestinationHeader
                                 origin={pickup?.address || currentAddress}
@@ -919,20 +887,29 @@ export function TripRequestForm({
                             />
                         </div>
 
-                        <div className="flex items-start justify-between gap-2 pt-0.5">
-                            <div>
-                                <h2 className="text-lg sm:text-xl font-extrabold text-[#101b0d] tracking-tight leading-tight">
-                                    Escolha a sua viagem
-                                </h2>
-                                <p className="text-[11px] sm:text-xs font-medium text-gray-500 mt-0.5">
-                                    Preços apresentados antes de confirmar
-                                </p>
+                        <div className="flex items-center justify-between gap-2 pt-0.5">
+                            <h2 className="text-base sm:text-lg font-extrabold text-[#101b0d] tracking-tight leading-tight">
+                                Escolha o Lift
+                            </h2>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                                {guestRider.enabled && onGuestRiderChange && (
+                                    <button
+                                        type="button"
+                                        onClick={toggleGuestRider}
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#101b0d] text-[#10d772] text-[10px] font-extrabold max-w-[110px]"
+                                    >
+                                        <Users size={10} className="shrink-0" />
+                                        <span className="truncate">
+                                            Para {guestRider.name.trim() ? guestRider.name.trim().split(' ')[0] : 'outro'}
+                                        </span>
+                                    </button>
+                                )}
+                                {displayedOrderSummary && (
+                                    <span className="lg:hidden shrink-0 text-[11px] font-bold text-[#0a9e52] bg-[#10d772]/15 px-2.5 py-1 rounded-full tabular-nums-elift">
+                                        {displayedOrderSummary.distance.toFixed(1)} km • ~{displayedOrderSummary.duration} min
+                                    </span>
+                                )}
                             </div>
-                            {displayedOrderSummary && (
-                                <span className="lg:hidden shrink-0 text-[11px] font-bold text-[#0a9e52] bg-[#10d772]/15 px-2.5 py-1 rounded-full">
-                                    {displayedOrderSummary.distance.toFixed(1)} km • ~{displayedOrderSummary.duration} min
-                                </span>
-                            )}
                         </div>
                     </>
                 )}
@@ -1138,239 +1115,225 @@ export function TripRequestForm({
                 </div>
             )}
 
-            {/* 3. SCREEN 2: VERTICAL CHOICE LIST (SCROLLABLE) + PINNED CTA FOOTER */}
+            {/* 3. SCREEN 2: PILO HORIZONTAL CAROUSEL (MOBILE) / 2x2 GRID (DESKTOP) + PINNED CTA FOOTER */}
             {!isSearchOpen && destination && (
                 <>
-                    <div className="flex-1 min-h-0 px-4 sm:px-5 py-1.5 overflow-y-auto overscroll-contain no-scrollbar space-y-2.5">
-                        {/* Guest Rider Selector + Save shortcut chips */}
-                        {onGuestRiderChange && (
-                            <div className="space-y-1.5">
-                                <div className="flex items-center justify-between gap-2">
-                                    <button
-                                        type="button"
-                                        onClick={toggleGuestRider}
-                                        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-extrabold transition-colors border ${
-                                            guestRider.enabled
-                                                ? 'bg-[#101b0d] text-[#10d772] border-[#101b0d]'
-                                                : 'bg-[#f7f8f6] text-[#101b0d] border-gray-200/80 hover:border-[#10d772]'
-                                        }`}
-                                    >
-                                        <Users size={12} />
-                                        {guestRider.enabled
-                                            ? `Viagem para: ${guestRider.name.trim() || 'Outra pessoa'} (Editar)`
-                                            : 'Para mim • Pedir para outra pessoa'}
-                                    </button>
-                                </div>
-                                {renderGuestRiderEditor(false)}
-                            </div>
-                        )}
-
-                        {!alreadySavedDestination && (
-                            <div className="space-y-1.5">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                    <button
-                                        type="button"
-                                        disabled={savingLabel !== null}
-                                        onClick={() => void handleQuickSaveDestination('home')}
-                                        className="text-[11px] font-bold text-gray-600 bg-gray-100 hover:bg-[#10d772]/15 hover:text-[#0a9e52] px-2.5 py-1 rounded-full flex items-center gap-1 transition-colors"
-                                    >
-                                        <Bookmark size={11} />
-                                        {savingLabel === 'home' ? 'A guardar...' : 'Guardar como Casa'}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        disabled={savingLabel !== null}
-                                        onClick={() => void handleQuickSaveDestination('work')}
-                                        className="text-[11px] font-bold text-gray-600 bg-gray-100 hover:bg-[#10d772]/15 hover:text-[#0a9e52] px-2.5 py-1 rounded-full flex items-center gap-1 transition-colors"
-                                    >
-                                        <Briefcase size={11} />
-                                        {savingLabel === 'work' ? 'A guardar...' : 'Guardar Trabalho'}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        disabled={savingLabel !== null}
-                                        onClick={() => {
-                                            const next = !showCustomFavoriteInput;
-                                            setShowCustomFavoriteInput(next);
-                                            onRequestSheetExpand?.(next);
-                                        }}
-                                        className="text-[11px] font-bold text-gray-600 bg-gray-100 hover:bg-[#10d772]/15 hover:text-[#0a9e52] px-2.5 py-1 rounded-full flex items-center gap-1 transition-colors"
-                                    >
-                                        <Plus size={11} />
-                                        Favorito
-                                    </button>
-                                </div>
-                                {showCustomFavoriteInput && (
-                                    <div ref={customFavoriteRef} className="flex items-center gap-2">
-                                        <input
-                                            type="text"
-                                            value={customFavoriteName}
-                                            onChange={(e) => setCustomFavoriteName(e.target.value)}
-                                            placeholder="Ex: Faculdade, Ginásio, Clínica"
-                                            className="flex-1 h-8 rounded-xl border border-gray-200 px-3 text-xs font-medium outline-none focus:border-[#10d772]"
-                                        />
-                                        <button
-                                            type="button"
-                                            disabled={!customFavoriteName.trim() || savingLabel !== null}
-                                            onClick={() => void handleQuickSaveDestination('other', customFavoriteName)}
-                                            className="h-8 px-3 rounded-xl bg-[#101b0d] text-white text-xs font-bold disabled:opacity-45"
-                                        >
-                                            Guardar
-                                        </button>
-                                    </div>
-                                )}
-                            </div>
-                        )}
-
-                        {/* Vertical Service List */}
-                        <div className="space-y-2" role="radiogroup" aria-label="Opções de Lift">
+                    <div className="flex-1 min-h-0 px-4 sm:px-5 pt-1 pb-2 overflow-y-auto overscroll-contain no-scrollbar">
+                        <div
+                            className="flex gap-2.5 overflow-x-auto snap-x snap-mandatory pb-1.5 -mx-4 px-4 sm:-mx-5 sm:px-5 no-scrollbar lg:mx-0 lg:px-0 lg:pb-0 lg:grid lg:grid-cols-2 lg:overflow-visible"
+                            role="radiogroup"
+                            aria-label="Opções de Lift"
+                        >
                             {SERVICES.map((service) => {
                                 const priceObj = displayedPrices[service.id];
                                 const isSelected = selectedService === service.id;
                                 return (
-                                    <motion.button
+                                    <div
                                         key={service.id}
-                                        type="button"
-                                        role="radio"
-                                        aria-checked={isSelected}
-                                        whileTap={{ scale: 0.99 }}
-                                        onClick={() => setSelectedService(service.id)}
-                                        className={`w-full flex items-center justify-between gap-3 px-3 py-2 rounded-2xl border-2 transition-all text-left ${
-                                            isSelected
-                                                ? 'border-[#10d772] bg-[#10d772]/[0.06] shadow-sm'
-                                                : 'border-gray-100 bg-white hover:border-gray-200'
-                                        }`}
+                                        className="relative w-[138px] sm:w-[146px] lg:w-full shrink-0 snap-start"
                                     >
-                                        <div className="flex items-center gap-3 min-w-0">
-                                            <div className="w-[52px] h-9 flex items-center justify-center shrink-0">
+                                        <motion.button
+                                            type="button"
+                                            role="radio"
+                                            aria-checked={isSelected}
+                                            whileTap={{ scale: 0.98 }}
+                                            onClick={(e) => {
+                                                setSelectedService(service.id);
+                                                e.currentTarget.scrollIntoView({
+                                                    behavior: 'smooth',
+                                                    inline: 'nearest',
+                                                    block: 'nearest',
+                                                });
+                                            }}
+                                            className={`w-full h-full min-h-[140px] lg:min-h-[108px] flex flex-col justify-between p-2.5 lg:p-2 rounded-2xl border-2 transition-all text-left ${
+                                                isSelected
+                                                    ? 'border-[#10d772] bg-[#10d772]/[0.07] shadow-sm'
+                                                    : 'border-gray-100 bg-white hover:border-gray-200'
+                                            }`}
+                                        >
+                                            <div className="flex items-center justify-between gap-1 min-h-[18px] lg:min-h-[16px] pr-5 lg:pr-0">
+                                                {service.badge ? (
+                                                    <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-[#10d772]/20 text-[#0a9e52] leading-none">
+                                                        {service.badge}
+                                                    </span>
+                                                ) : (
+                                                    <span />
+                                                )}
+                                            </div>
+
+                                            <div className="h-11 lg:h-9 flex items-center justify-center my-1 lg:my-0.5">
                                                 <img
                                                     src={service.image}
                                                     alt={service.title}
                                                     className="max-h-full max-w-full object-contain drop-shadow-sm"
                                                 />
                                             </div>
-                                            <div className="min-w-0">
-                                                <div className="flex items-center gap-1.5">
-                                                    <span className="font-extrabold text-sm text-[#101b0d]">
-                                                        {service.title}
-                                                    </span>
-                                                    {service.badge && (
-                                                        <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-[#10d772]/20 text-[#0a9e52]">
-                                                            {service.badge}
-                                                        </span>
+
+                                            <div>
+                                                <p className="font-extrabold text-[13px] text-[#101b0d] leading-tight">
+                                                    {service.title}
+                                                </p>
+                                                <p className="text-[11px] font-medium text-gray-500 leading-tight mt-0.5">
+                                                    {service.shortDesc}
+                                                </p>
+                                                <div className="mt-1.5 flex items-baseline gap-1.5">
+                                                    {isCalculating && !priceObj ? (
+                                                        <Skeleton className="h-4 w-14 rounded-md" />
+                                                    ) : (
+                                                        <>
+                                                            <span
+                                                                className={`text-[15px] font-black tabular-nums-elift ${
+                                                                    isSelected ? 'text-[#101b0d]' : 'text-gray-800'
+                                                                }`}
+                                                            >
+                                                                {priceObj ? `${priceObj.final} MT` : '--- MT'}
+                                                            </span>
+                                                            {priceObj && priceObj.final < priceObj.original && (
+                                                                <span className="text-[10px] text-gray-400 line-through tabular-nums-elift">
+                                                                    {priceObj.original}
+                                                                </span>
+                                                            )}
+                                                        </>
                                                     )}
                                                 </div>
-                                                <p className="text-xs font-medium text-gray-500 truncate mt-0.5">
-                                                    {displayedOrderSummary
-                                                        ? `~${displayedOrderSummary.duration} min • ${service.desc}`
-                                                        : service.desc}
-                                                </p>
                                             </div>
-                                        </div>
+                                        </motion.button>
 
-                                        <div className="text-right shrink-0">
-                                            {isCalculating && !priceObj ? (
-                                                <Skeleton className="h-5 w-14 rounded-md" />
-                                            ) : (
-                                                <>
-                                                    <span className={`text-[15px] font-black ${isSelected ? 'text-[#101b0d]' : 'text-gray-700'}`}>
-                                                        {priceObj ? `${priceObj.final} MT` : '--- MT'}
-                                                    </span>
-                                                    {priceObj && priceObj.final < priceObj.original && (
-                                                        <span className="block text-[11px] text-gray-400 line-through">
-                                                            {priceObj.original} MT
-                                                        </span>
-                                                    )}
-                                                </>
-                                            )}
-                                        </div>
-                                    </motion.button>
+                                        {isSelected && displayedOrderSummary && (
+                                            <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    const next = !isExpanded;
+                                                    setShowFareDetails(next);
+                                                    onRequestSheetExpand?.(next);
+                                                }}
+                                                aria-label={`Ver detalhes da tarifa ${service.title}`}
+                                                title="Ver detalhes da tarifa"
+                                                className={`lg:hidden absolute top-2 right-2 z-10 w-6 h-6 rounded-full flex items-center justify-center transition-colors ${
+                                                    isExpanded
+                                                        ? 'bg-[#101b0d] text-[#10d772]'
+                                                        : 'bg-[#10d772]/15 text-[#0a9e52] hover:bg-[#10d772]/25'
+                                                }`}
+                                            >
+                                                <Info size={13} />
+                                            </button>
+                                        )}
+                                    </div>
                                 );
                             })}
                         </div>
 
-                        {/* Expandable Fare Details */}
-                        {displayedOrderSummary && (
-                            <div className="border-t border-gray-100 pt-2">
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        const next = !showFareDetails;
-                                        setShowFareDetails(next);
-                                        onRequestSheetExpand?.(next);
-                                    }}
-                                    className="w-full flex items-center justify-between py-1 text-xs font-bold text-gray-600 hover:text-[#101b0d]"
+                        {/* Secondary details & guest rider revealed when sheet expands (~78%) or on Desktop */}
+                        <div className={isExpanded ? 'block space-y-2.5 pt-2.5' : 'hidden lg:block space-y-2 pt-2'}>
+                            {displayedOrderSummary && (
+                                <div
+                                    ref={fareDetailsRef}
+                                    className="rounded-2xl bg-[#f7f8f6] border border-gray-200/80 p-3 lg:p-2.5 text-xs text-gray-600 space-y-1.5 lg:space-y-1"
                                 >
-                                    <span>Ver detalhes da tarifa</span>
-                                    {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                                </button>
-                                {isExpanded && (
-                                    <div ref={fareDetailsRef} className="mt-1.5 rounded-xl bg-gray-50 p-2.5 text-xs text-gray-600 space-y-1.5">
-                                        <div className="flex justify-between">
-                                            <span>Serviço seleccionado</span>
-                                            <span className="font-bold text-[#101b0d]">{selectedServiceMeta?.title}</span>
-                                        </div>
-                                        <div className="flex justify-between">
-                                            <span>Distância e tempo</span>
-                                            <span className="font-bold text-[#101b0d]">
-                                                {displayedOrderSummary.distance.toFixed(1)} km • ~{displayedOrderSummary.duration} min
-                                            </span>
-                                        </div>
-                                        <div className="flex justify-between">
-                                            <span>Cálculo de rota</span>
-                                            <span className="font-semibold text-[#101b0d]">
-                                                {displayedOrderSummary.routeSource !== 'fallback' ? 'Trajeto rodoviário real' : 'Estimativa directa'}
-                                            </span>
-                                        </div>
+                                    <div className="flex items-center justify-between pb-1 border-b border-gray-200/70">
+                                        <span className="font-extrabold text-[#101b0d] text-[11px] uppercase tracking-wider">
+                                            Detalhes da tarifa
+                                        </span>
+                                        <span className="text-[11px] font-semibold text-[#0a9e52]">
+                                            Preço antes de confirmar
+                                        </span>
                                     </div>
-                                )}
-                            </div>
-                        )}
+                                    <div className="flex justify-between gap-2">
+                                        <span>Serviço</span>
+                                        <span className="font-bold text-[#101b0d] text-right">
+                                            {selectedServiceMeta?.title} • {selectedServiceMeta?.desc}
+                                        </span>
+                                    </div>
+                                    <div className="flex justify-between gap-2">
+                                        <span>Distância e tempo</span>
+                                        <span className="font-bold text-[#101b0d] tabular-nums-elift">
+                                            {displayedOrderSummary.distance.toFixed(1)} km • ~{displayedOrderSummary.duration} min
+                                        </span>
+                                    </div>
+                                    <div className="flex justify-between gap-2">
+                                        <span>Cálculo de rota</span>
+                                        <span className="font-semibold text-[#101b0d]">
+                                            {displayedOrderSummary.routeSource !== 'fallback'
+                                                ? 'Trajeto rodoviário real'
+                                                : 'Estimativa directa'}
+                                        </span>
+                                    </div>
+                                </div>
+                            )}
 
-                        {/* Promo Row */}
-                        <div className="pb-1">
+                            {onGuestRiderChange && (
+                                <div className="space-y-2">
+                                    <button
+                                        type="button"
+                                        onClick={toggleGuestRider}
+                                        className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-2xl text-xs font-bold border transition-colors ${
+                                            guestRider.enabled
+                                                ? 'bg-[#101b0d] text-white border-[#101b0d]'
+                                                : 'bg-[#f7f8f6] text-[#101b0d] border-gray-200/80 hover:border-[#10d772]'
+                                        }`}
+                                    >
+                                        <span className="inline-flex items-center gap-2 min-w-0 truncate">
+                                            <Users
+                                                size={14}
+                                                className={guestRider.enabled ? 'text-[#10d772] shrink-0' : 'text-[#0a9e52] shrink-0'}
+                                            />
+                                            <span className="truncate">
+                                                {guestRider.enabled
+                                                    ? `Viagem para: ${guestRider.name.trim() || 'Outra pessoa'}`
+                                                    : 'Pedir para outra pessoa'}
+                                            </span>
+                                        </span>
+                                        <span
+                                            className={`text-[11px] font-extrabold shrink-0 ${
+                                                guestRider.enabled ? 'text-[#10d772]' : 'text-[#0a9e52]'
+                                            }`}
+                                        >
+                                            {guestRider.enabled ? (showGuestForm ? 'Ocultar' : 'Editar') : 'Activar'}
+                                        </span>
+                                    </button>
+                                    {renderGuestRiderEditor(false)}
+                                </div>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* Sticky Bottom Action Bar (Never clipped!) */}
+                    <div className="shrink-0 border-t border-gray-100 bg-white px-4 sm:px-5 pt-2 pb-[max(12px,env(safe-area-inset-bottom))] space-y-2">
+                        <div className="flex items-center justify-between gap-2 px-1 py-0.5">
+                            <div className="flex items-center gap-2 min-w-0">
+                                <div className="w-7 h-7 rounded-full bg-[#101b0d] flex items-center justify-center shrink-0">
+                                    <Banknote className="w-3.5 h-3.5 text-[#10d772]" />
+                                </div>
+                                <span className="text-xs font-extrabold text-[#101b0d] truncate">Dinheiro</span>
+                            </div>
+
                             {activePromo ? (
-                                <div className="flex items-center justify-between w-full rounded-xl bg-green-50 border border-green-200 px-3 py-2 text-xs">
-                                    <span className="font-bold text-green-800 flex items-center gap-1.5">
-                                        <Ticket size={14} />
-                                        Promo {activePromo.code} ({activePromo.type === 'PERCENT' ? `-${activePromo.value}%` : `-${activePromo.value} MT`})
+                                <div className="inline-flex items-center gap-1.5 rounded-full bg-[#10d772]/15 border border-[#10d772]/40 px-2.5 py-1 text-[11px] font-extrabold text-[#0a9e52] shrink-0">
+                                    <Ticket size={12} />
+                                    <span>
+                                        {activePromo.code} (
+                                        {activePromo.type === 'PERCENT' ? `-${activePromo.value}%` : `-${activePromo.value} MT`})
                                     </span>
                                     <button
                                         type="button"
                                         onClick={() => setActivePromo(null)}
-                                        className="text-green-700 font-bold hover:underline"
+                                        aria-label="Remover código promocional"
+                                        className="ml-0.5 rounded-full p-0.5 hover:bg-[#10d772]/25 text-[#101b0d]"
                                     >
-                                        Remover
+                                        <X size={11} />
                                     </button>
                                 </div>
                             ) : (
                                 <button
                                     type="button"
                                     onClick={() => navigate('/passenger/promotions')}
-                                    className="text-xs font-bold text-[#0a9e52] hover:underline flex items-center gap-1.5"
+                                    className="inline-flex items-center gap-1.5 rounded-full bg-[#f7f8f6] border border-gray-200/90 hover:border-[#10d772] px-3 py-1 text-[11px] font-extrabold text-[#101b0d] transition-colors shrink-0"
                                 >
-                                    <Ticket size={13} /> Tem um código promocional?
+                                    <Ticket size={12} className="text-[#0a9e52]" />
+                                    <span>Código promo</span>
                                 </button>
                             )}
-                        </div>
-                    </div>
-
-                    {/* Sticky Bottom Action Bar (Never clipped!) */}
-                    <div className="shrink-0 border-t border-gray-100 bg-white px-4 sm:px-5 pt-2.5 pb-[max(12px,env(safe-area-inset-bottom))] space-y-2">
-                        <div className="flex items-center justify-between rounded-xl border border-gray-200/80 bg-gray-50/70 px-3 py-2">
-                            <div className="flex items-center gap-2.5">
-                                <div className="w-7 h-7 rounded-lg bg-[#101b0d] flex items-center justify-center shrink-0">
-                                    <Banknote className="w-3.5 h-3.5 text-[#10d772]" />
-                                </div>
-                                <div className="min-w-0">
-                                    <p className="text-xs font-extrabold text-[#101b0d] leading-none">Dinheiro</p>
-                                    <p className="text-[10px] text-gray-500 mt-0.5 truncate">Pagamento directo ao motorista</p>
-                                </div>
-                            </div>
-                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-gray-400 bg-white border border-gray-200/70 px-2 py-0.5 rounded-full shrink-0">
-                                <Wallet size={10} />
-                                Carteira em breve
-                            </span>
                         </div>
 
                         {requestError && (

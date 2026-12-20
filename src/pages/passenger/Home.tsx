@@ -9,6 +9,7 @@ import { TripRequestForm } from '../../components/home/TripRequestForm';
 import { HomeDashboard } from '../../components/home/HomeDashboard';
 import type { RepeatTripPayload } from '../../components/home/RecentActivityList';
 import { TripActiveView } from '../../components/home/TripActiveView';
+import { QuickSavePlaceButton } from '../../components/home/QuickSavePlaceButton';
 import { HomeSkeleton } from '../../components/home/HomeSkeleton';
 import { ChatDrawer } from '../../components/ui/chat-drawer';
 import { UnifiedBottomSheet } from '../../components/ui/unified-bottom-sheet';
@@ -142,6 +143,7 @@ export default function HomePassenger() {
     const [isChatOpen, setIsChatOpen] = useState(false);
     const [isSosOpen, setIsSosOpen] = useState(false);
     const [permissionSheetOpen, setPermissionSheetOpen] = useState(false);
+    const [isQuickSaveOpen, setIsQuickSaveOpen] = useState(false);
     const isChatOpenRef = useRef(false);
     const [toast, setToast] = useState<{ visible: boolean; message: string; subMessage?: string; type: NotificationType }>({
         visible: false,
@@ -956,7 +958,7 @@ export default function HomePassenger() {
         if (isDesktop) return 60;
         if (mapPickTarget) return configuringPlaceSlot ? 210 : 300;
         if (currentSheetState === 'SELECT') {
-            return sheetSnapIndex === 0 ? Math.round(window.innerHeight * 0.62) : Math.round(window.innerHeight * 0.85);
+            return sheetSnapIndex === 0 ? 375 : Math.round(window.innerHeight * 0.76);
         }
         if (currentSheetState === 'SEARCH') return Math.round(window.innerHeight * 0.85);
         if (status === 'REQUESTING') return 310;
@@ -1214,7 +1216,11 @@ export default function HomePassenger() {
 
                         {/* SCREEN 2 TOP FLOATING ROUTE BAR */}
                         {currentSheetState === 'SELECT' && destination && (
-                            <div className="absolute top-[max(12px,env(safe-area-inset-top))] left-3 right-3 z-[450] flex items-center gap-2 md:max-w-[540px] md:mx-auto">
+                            <div
+                                className={`absolute top-[max(12px,env(safe-area-inset-top))] left-3 right-3 flex items-center gap-2 md:max-w-[540px] md:mx-auto ${
+                                    isQuickSaveOpen ? 'z-[1020]' : 'z-[450]'
+                                }`}
+                            >
                                 <button
                                     type="button"
                                     onClick={handleDismiss}
@@ -1241,6 +1247,20 @@ export default function HomePassenger() {
                                         {destination.address.split(',')[0]}
                                     </button>
                                 </div>
+
+                                <QuickSavePlaceButton
+                                    destination={destination}
+                                    variant="floating"
+                                    onOpenChange={setIsQuickSaveOpen}
+                                    onSaved={(placeName, savedAddr) => {
+                                        setToast({
+                                            visible: true,
+                                            message: `${placeName} guardado!`,
+                                            subMessage: savedAddr,
+                                            type: 'success',
+                                        });
+                                    }}
+                                />
                             </div>
                         )}
 
@@ -1264,7 +1284,7 @@ export default function HomePassenger() {
                                 snapPoints={
                                     mapPickTarget ? (configuringPlaceSlot ? [210] : [300, 390]) :
                                         currentSheetState === 'SEARCH' ? [0.92] :
-                                            currentSheetState === 'SELECT' ? [0.60, 0.88] :
+                                            currentSheetState === 'SELECT' ? [360, 0.78] :
                                                 status === 'REQUESTING' ? [415, 0.78] :
                                                     status === 'ACCEPTED' ? [305, 0.74] :
                                                         status === 'ARRIVED' ? [370, 0.80] :
