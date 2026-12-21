@@ -167,16 +167,25 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         const existingProfile = userChanged ? null : get().profile;
         const hasSameLoadedProfile = Boolean(existingProfile && existingProfile.id === user.id);
 
+        if (options?.skipProfileFetch && hasSameLoadedProfile) {
+            set({
+                user,
+                profile: existingProfile,
+                profileError: null,
+                loading: false,
+                initialized: true,
+            });
+            return;
+        }
+
+        // Wait for fetchProfile before letting route guards decide /auth/complete-profile
         set({
             user,
             profile: existingProfile,
             profileError: null,
-            ...(options?.skipProfileFetch && hasSameLoadedProfile ? { loading: false, initialized: true } : {}),
+            loading: !hasSameLoadedProfile,
+            initialized: hasSameLoadedProfile ? true : false,
         });
-
-        if (options?.skipProfileFetch && hasSameLoadedProfile) {
-            return;
-        }
 
         void get().fetchProfile(user.id);
     },

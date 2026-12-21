@@ -39,6 +39,15 @@ export default function CompleteProfile() {
 
             const existingProfile = await useAuthStore.getState().fetchProfile(user.id);
             if (existingProfile) {
+                const isComplete =
+                    Boolean(existingProfile.first_name?.trim())
+                    && Boolean(existingProfile.last_name?.trim())
+                    && Boolean(existingProfile.phone?.trim())
+                    && !needsRoleSelection(existingProfile);
+                if (isComplete) {
+                    navigate(getDefaultRouteForRole(existingProfile.role), { replace: true });
+                    return;
+                }
                 if (existingProfile.first_name) setFirstName(existingProfile.first_name);
                 if (existingProfile.last_name) setLastName(existingProfile.last_name);
                 if (existingProfile.phone) setPhone(formatMozPhoneDisplay(existingProfile.phone));
