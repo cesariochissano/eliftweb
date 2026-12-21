@@ -1,31 +1,51 @@
 import { supabase } from '../lib/supabase';
 import {
+    DISPATCH_RADIUS_WAVES_KM,
     DRIVER_HEARTBEAT_TTL_MS,
+    LONG_WAIT_WARNING_MS,
     OFFER_DURATION_MS,
     buildNextOfferState,
+    findAlternativeNearbyService,
     formatSupabaseError,
     isDriverHeartbeatFresh,
     isOfferSchemaUnsupportedError,
+    normalizeDispatchService,
     normalizeUuidList,
     rankAvailableDrivers,
+    resolveSearchRadiusKm,
     shouldShowOfferToDriver,
+    type DispatchAlternativeOption,
     type DispatchDriverCandidate,
+    type DispatchServiceKey,
     type NextOfferResolution,
+    type RankDriversOptions,
     type RankedDispatchCandidate,
 } from './trip-dispatch-core';
 
 export {
+    DISPATCH_RADIUS_WAVES_KM,
     DRIVER_HEARTBEAT_TTL_MS,
+    LONG_WAIT_WARNING_MS,
     OFFER_DURATION_MS,
     buildNextOfferState,
+    findAlternativeNearbyService,
     formatSupabaseError,
     isDriverHeartbeatFresh,
     isOfferSchemaUnsupportedError,
+    normalizeDispatchService,
     normalizeUuidList,
     rankAvailableDrivers,
+    resolveSearchRadiusKm,
     shouldShowOfferToDriver,
 };
-export type { DispatchDriverCandidate, NextOfferResolution, RankedDispatchCandidate };
+export type {
+    DispatchAlternativeOption,
+    DispatchDriverCandidate,
+    DispatchServiceKey,
+    NextOfferResolution,
+    RankDriversOptions,
+    RankedDispatchCandidate,
+};
 
 export interface DispatchOfferOutcome {
     supported: boolean;
@@ -33,6 +53,8 @@ export interface DispatchOfferOutcome {
     offerExpiresAt: string | null;
     rejectedDriverIds: string[];
     exhausted: boolean;
+    radiusKm?: number;
+    alternative?: DispatchAlternativeOption | null;
 }
 
 interface OnlineDriverDbRow {
@@ -102,12 +124,10 @@ export const TripDispatchService = {
         return { data: [], error: primary.error };
     },
 
-    async fetchEligibleDrivers(
-        pickupLat: number,
-        pickupLng: number,
-        rejectedDriverIds: readonly string[] = [],
-        preferredServiceType?: string | null
-    ): Promise<RankedDispatchCandidate[]> {
+    async fetchOnlineCandidatesSnapshot(): Promise<{
+        candidates: DispatchDriverCandidate[];
+        busyDriverIds: string[];
+    }> {
         const [driversResult, { data: busyRows }] = await Promise.all([
             TripDispatchService.fetchOnlineDriverRows(),
             supabase
@@ -119,24 +139,25 @@ export const TripDispatchService = {
 
         if (driversResult.error) {
             console.warn('Failed to fetch online drivers for dispatch:', formatSupabaseError(driversResult.error, 'Drivers unavailable'));
-            return [];
+            return { candidates: [], busyDriverIds: [] };
         }
 
-        const onlineRows = driversResult.data;
         const busyDriverIds = (busyRows as BusyTripDbRow[] | null ?? [])
             .map((row) => row.driver_id)
             .filter((id): id is string => typeof id === 'string' && id.length > 0);
 
         const nowMs = Date.now();
-        const validOnlineRows = onlineRows.filter((row): row is OnlineDriverDbRow & { lat: number; lng: number } => {
-            if (typeof row.id !== 'string' || typeof row.lat !== 'number' || typeof row.lng !== 'number') {
-                return false;
+        const validOnlineRows = driversResult.data.filter(
+            (row): row is OnlineDriverDbRow & { lat: number; lng: number } => {
+                if (typeof row.id !== 'string' || typeof row.lat !== 'number' || typeof row.lng !== 'number') {
+                    return false;
+                }
+                if ('last_seen' in row) {
+                    return isDriverHeartbeatFresh(row.last_seen, nowMs, DRIVER_HEARTBEAT_TTL_MS);
+                }
+                return true;
             }
-            if ('last_seen' in row) {
-                return isDriverHeartbeatFresh(row.last_seen, nowMs, DRIVER_HEARTBEAT_TTL_MS);
-            }
-            return true;
-        });
+        );
 
         const ratingsMap = new globalThis.Map<string, number>();
         if (validOnlineRows.length > 0) {
@@ -162,13 +183,25 @@ export const TripDispatchService = {
             rating: ratingsMap.get(row.id) ?? null,
         }));
 
+        return { candidates, busyDriverIds };
+    },
+
+    async fetchEligibleDrivers(
+        pickupLat: number,
+        pickupLng: number,
+        rejectedDriverIds: readonly string[] = [],
+        preferredServiceType?: string | null,
+        options?: RankDriversOptions
+    ): Promise<RankedDispatchCandidate[]> {
+        const { candidates, busyDriverIds } = await TripDispatchService.fetchOnlineCandidatesSnapshot();
         return rankAvailableDrivers(
             candidates,
             pickupLat,
             pickupLng,
             rejectedDriverIds,
             busyDriverIds,
-            preferredServiceType
+            preferredServiceType,
+            options
         );
     },
 
@@ -191,33 +224,69 @@ export const TripDispatchService = {
         tripId: string,
         pickupLat: number,
         pickupLng: number,
-        preferredServiceType?: string | null
+        preferredServiceType?: string | null,
+        options?: {
+            tripCreatedAt?: string | null;
+            rejectedDriverIds?: readonly string[];
+        }
     ): Promise<DispatchOfferOutcome> {
-        const ranked = await TripDispatchService.fetchEligibleDrivers(pickupLat, pickupLng, [], preferredServiceType);
+        const createdMs = options?.tripCreatedAt ? Date.parse(options.tripCreatedAt) : NaN;
+        const elapsedMs = Number.isFinite(createdMs) ? Math.max(0, Date.now() - createdMs) : 0;
+        const radiusKm = resolveSearchRadiusKm(preferredServiceType, elapsedMs);
+        const existingRejected = normalizeUuidList(options?.rejectedDriverIds ?? []);
+
+        const { candidates, busyDriverIds } = await TripDispatchService.fetchOnlineCandidatesSnapshot();
+        const ranked = rankAvailableDrivers(
+            candidates,
+            pickupLat,
+            pickupLng,
+            existingRejected,
+            busyDriverIds,
+            preferredServiceType,
+            {
+                maxRadiusKm: radiusKm,
+                strictServiceMatch: true,
+            }
+        );
+
         if (ranked.length === 0) {
+            const alternative = findAlternativeNearbyService({
+                candidates,
+                pickupLat,
+                pickupLng,
+                currentServiceType: preferredServiceType,
+                maxRadiusKm: radiusKm,
+                rejectedDriverIds: existingRejected,
+                busyDriverIds,
+            });
             return {
                 supported: true,
                 offeredDriverId: null,
                 offerExpiresAt: null,
-                rejectedDriverIds: [],
+                rejectedDriverIds: existingRejected,
                 exhausted: true,
+                radiusKm,
+                alternative,
             };
         }
 
         const nextDriverId = ranked[0].id;
         const offerExpiresAt = new Date(Date.now() + OFFER_DURATION_MS).toISOString();
 
-        const { error } = await supabase
+        const { data: updatedRow, error } = await supabase
             .from('trips')
             .update({
                 offered_driver_id: nextDriverId,
                 offer_expires_at: offerExpiresAt,
-                rejected_driver_ids: [],
+                rejected_driver_ids: existingRejected,
                 updated_at: new Date().toISOString(),
             })
             .eq('id', tripId)
             .eq('status', 'REQUESTING')
-            .is('driver_id', null);
+            .is('driver_id', null)
+            .is('offered_driver_id', null)
+            .select('id, offered_driver_id, offer_expires_at, rejected_driver_ids')
+            .maybeSingle();
 
         if (error) {
             if (isOfferSchemaUnsupportedError(error)) {
@@ -227,6 +296,8 @@ export const TripDispatchService = {
                     offerExpiresAt: null,
                     rejectedDriverIds: [],
                     exhausted: false,
+                    radiusKm,
+                    alternative: null,
                 };
             }
             console.warn('Initial sequential offer update skipped:', formatSupabaseError(error, 'Unknown offer error'));
@@ -234,17 +305,33 @@ export const TripDispatchService = {
                 supported: true,
                 offeredDriverId: null,
                 offerExpiresAt: null,
-                rejectedDriverIds: [],
+                rejectedDriverIds: existingRejected,
                 exhausted: false,
+                radiusKm,
+                alternative: null,
+            };
+        }
+
+        if (!updatedRow) {
+            return {
+                supported: true,
+                offeredDriverId: null,
+                offerExpiresAt: null,
+                rejectedDriverIds: existingRejected,
+                exhausted: false,
+                radiusKm,
+                alternative: null,
             };
         }
 
         return {
             supported: true,
-            offeredDriverId: nextDriverId,
-            offerExpiresAt,
-            rejectedDriverIds: [],
+            offeredDriverId: updatedRow.offered_driver_id ?? nextDriverId,
+            offerExpiresAt: updatedRow.offer_expires_at ?? offerExpiresAt,
+            rejectedDriverIds: normalizeUuidList(updatedRow.rejected_driver_ids),
             exhausted: false,
+            radiusKm,
+            alternative: null,
         };
     },
 
@@ -255,10 +342,11 @@ export const TripDispatchService = {
         pickupLng: number;
         existingRejectedIds?: readonly string[];
         preferredServiceType?: string | null;
+        tripCreatedAt?: string | null;
     }): Promise<DispatchOfferOutcome> {
         const { data: currentTrip, error: fetchError } = await supabase
             .from('trips')
-            .select('id, status, driver_id, offered_driver_id, rejected_driver_ids, service_type')
+            .select('id, status, driver_id, offered_driver_id, rejected_driver_ids, service_type, created_at')
             .eq('id', params.tripId)
             .maybeSingle();
 
@@ -289,22 +377,36 @@ export const TripDispatchService = {
         const mergedRejected = normalizeUuidList([...(params.existingRejectedIds ?? []), ...dbRejected]);
         const expectedOfferedId = params.rejectingDriverId ?? currentTrip.offered_driver_id ?? null;
         const preferredService = params.preferredServiceType ?? (typeof currentTrip.service_type === 'string' ? currentTrip.service_type : null);
+        const createdRef = params.tripCreatedAt ?? (typeof currentTrip.created_at === 'string' ? currentTrip.created_at : null);
+        const createdMs = createdRef ? Date.parse(createdRef) : NaN;
+        const elapsedMs = Number.isFinite(createdMs) ? Math.max(0, Date.now() - createdMs) : 0;
+        const radiusKm = resolveSearchRadiusKm(preferredService, elapsedMs);
 
-        const rankedOnline = await TripDispatchService.fetchEligibleDrivers(
-            params.pickupLat,
-            params.pickupLng,
-            mergedRejected,
-            preferredService
-        );
+        const { candidates, busyDriverIds } = await TripDispatchService.fetchOnlineCandidatesSnapshot();
 
         const nextState = buildNextOfferState({
-            candidates: rankedOnline,
+            candidates,
             pickupLat: params.pickupLat,
             pickupLng: params.pickupLng,
             rejectingDriverId: expectedOfferedId,
             existingRejectedIds: mergedRejected,
+            busyDriverIds,
             preferredServiceType: preferredService,
+            maxRadiusKm: radiusKm,
+            strictServiceMatch: true,
         });
+
+        const alternative = nextState.exhausted
+            ? findAlternativeNearbyService({
+                candidates,
+                pickupLat: params.pickupLat,
+                pickupLng: params.pickupLng,
+                currentServiceType: preferredService,
+                maxRadiusKm: radiusKm,
+                rejectedDriverIds: nextState.updatedRejectedIds,
+                busyDriverIds,
+            })
+            : null;
 
         let updateQuery = supabase
             .from('trips')
@@ -336,6 +438,8 @@ export const TripDispatchService = {
                     offerExpiresAt: null,
                     rejectedDriverIds: [],
                     exhausted: false,
+                    radiusKm,
+                    alternative,
                 };
             }
             throw new Error(formatSupabaseError(updateError, 'Não foi possível passar o pedido ao motorista seguinte.'));
@@ -348,6 +452,8 @@ export const TripDispatchService = {
                 offerExpiresAt: null,
                 rejectedDriverIds: mergedRejected,
                 exhausted: false,
+                radiusKm,
+                alternative,
             };
         }
 
@@ -357,6 +463,8 @@ export const TripDispatchService = {
             offerExpiresAt: updatedRow.offer_expires_at ?? null,
             rejectedDriverIds: normalizeUuidList(updatedRow.rejected_driver_ids),
             exhausted: nextState.exhausted,
+            radiusKm,
+            alternative,
         };
     },
 

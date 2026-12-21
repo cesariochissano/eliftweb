@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import {
     DRIVER_HEARTBEAT_TTL_MS,
     buildNextOfferState,
+    findAlternativeNearbyService,
     formatSupabaseError,
     isDriverHeartbeatFresh,
     rankAvailableDrivers,
+    resolveSearchRadiusKm,
     shouldShowOfferToDriver,
 } from '../src/services/trip-dispatch-core.ts';
 
@@ -126,4 +128,42 @@ test('formats PostgREST RLS error objects clearly instead of swallowing message'
         'Erro genérico'
     );
     assert.equal(plainPostgrest, 'JWT expired (token invalid)');
+});
+
+test('expands search radius in waves by service category and elapsed wait time', () => {
+    assert.equal(resolveSearchRadiusKm('txopela', 0), 3);
+    assert.equal(resolveSearchRadiusKm('txopela', 25_000), 7);
+    assert.equal(resolveSearchRadiusKm('txopela', 50_000), 12);
+
+    assert.equal(resolveSearchRadiusKm('drive', 0), 4);
+    assert.equal(resolveSearchRadiusKm('economy', 25_000), 8);
+    assert.equal(resolveSearchRadiusKm('drive', 50_000), 15);
+
+    assert.equal(resolveSearchRadiusKm('carga', 0), 6);
+    assert.equal(resolveSearchRadiusKm('truck', 25_000), 12);
+    assert.equal(resolveSearchRadiusKm('carga', 50_000), 25);
+});
+
+test('strict service matching and Haversine maxRadiusKm exclude out-of-range or wrong-category drivers', () => {
+    const candidates = [
+        { id: 'near-bike', lat: -25.97, lng: 32.574, serviceType: 'bike', rating: 5.0 },
+        { id: 'far-drive', lat: -25.5, lng: 32.57, serviceType: 'drive', rating: 5.0 }, // ~52 km away
+        { id: 'near-drive', lat: -25.98, lng: 32.58, serviceType: 'drive', rating: 4.8 }, // ~1.4 km away
+    ];
+
+    const ranked = rankAvailableDrivers(candidates, PICKUP.lat, PICKUP.lng, [], [], 'drive', {
+        maxRadiusKm: 4,
+        strictServiceMatch: true,
+    });
+    assert.deepEqual(ranked.map((d) => d.id), ['near-drive']);
+    assert.ok(ranked[0].distanceKm > 0 && ranked[0].distanceKm < 4);
+
+    const alternative = findAlternativeNearbyService({
+        candidates,
+        pickupLat: PICKUP.lat,
+        pickupLng: PICKUP.lng,
+        currentServiceType: 'carga',
+        maxRadiusKm: 6,
+    });
+    assert.deepEqual(alternative, { serviceType: 'bike', count: 1 });
 });

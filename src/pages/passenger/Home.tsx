@@ -27,7 +27,15 @@ import { GeoService, formatSavedPlaceDisplayAddress } from '../../services/geo.s
 import { currentPickupFromGps } from '../../services/trip-location';
 import { getNotificationsPermissionStatus } from '../../services/permissions.service';
 import { notifyChatEvent, notifyTripEvent } from '../../services/notifications.service';
-import { TripDispatchService, isDriverHeartbeatFresh, normalizeUuidList } from '../../services/trip-dispatch.service';
+import {
+    TripDispatchService,
+    LONG_WAIT_WARNING_MS,
+    isDriverHeartbeatFresh,
+    normalizeUuidList,
+    resolveSearchRadiusKm,
+    type DispatchAlternativeOption,
+    type DispatchServiceKey,
+} from '../../services/trip-dispatch.service';
 import { supabase } from '../../lib/supabase';
 import type { SavedPlace, TripStatus } from '../../types/trip';
 
@@ -142,6 +150,19 @@ export default function HomePassenger() {
         firstName: string | null;
         location: { lat: number; lng: number } | null;
     } | null>(null);
+    const [dispatchRadar, setDispatchRadar] = useState<{
+        tripId: string | null;
+        noDriversNearby: boolean;
+        radiusKm: number | null;
+        alternative: DispatchAlternativeOption | null;
+        longWait: boolean;
+    }>({
+        tripId: null,
+        noDriversNearby: false,
+        radiusKm: null,
+        alternative: null,
+        longWait: false,
+    });
     const prevDriverLocationRef = useRef<{ lat: number; lng: number } | null>(null);
 
     // Drawers & Notifications
@@ -567,8 +588,24 @@ export default function HomePassenger() {
                 const lng = typeof row.origin_lng === 'number' ? row.origin_lng : tripDetails.originLng;
                 if (typeof lat !== 'number' || typeof lng !== 'number') return;
 
+                const createdAt = typeof row.created_at === 'string' ? row.created_at : null;
+                const createdMs = createdAt ? Date.parse(createdAt) : NaN;
+                const elapsedMs = Number.isFinite(createdMs) ? Math.max(0, Date.now() - createdMs) : 0;
+                const serviceKey = typeof row.service_type === 'string' ? row.service_type : tripDetails.serviceId;
+                const activeRadiusKm = resolveSearchRadiusKm(serviceKey, elapsedMs);
+                const isLongWait = elapsedMs >= LONG_WAIT_WARNING_MS;
+
                 // Rotate if current candidate expired (+2.5s grace) OR became offline/stale
                 if (dbOfferedId) {
+                    if (isMounted) {
+                        setDispatchRadar({
+                            tripId: tripDetails.id,
+                            noDriversNearby: false,
+                            radiusKm: activeRadiusKm,
+                            alternative: null,
+                            longWait: isLongWait,
+                        });
+                    }
                     const expiresMs = dbExpiresAt ? Date.parse(dbExpiresAt) : NaN;
                     const expired = Number.isFinite(expiresMs) && Date.now() > expiresMs + 2500;
                     const candidateFresh = expired ? false : await TripDispatchService.isDriverCurrentlyFreshOnline(dbOfferedId);
@@ -579,7 +616,8 @@ export default function HomePassenger() {
                             pickupLat: lat,
                             pickupLng: lng,
                             existingRejectedIds: dbRejected,
-                            preferredServiceType: typeof row.service_type === 'string' ? row.service_type : tripDetails.serviceId,
+                            preferredServiceType: serviceKey,
+                            tripCreatedAt: createdAt,
                         });
                         if (isMounted && rotated.supported) {
                             useTripStore.getState().updateOfferState({
@@ -587,25 +625,54 @@ export default function HomePassenger() {
                                 offerExpiresAt: rotated.offerExpiresAt,
                                 rejectedDriverIds: rotated.rejectedDriverIds,
                             });
+                            setDispatchRadar({
+                                tripId: tripDetails.id,
+                                noDriversNearby: rotated.exhausted && !rotated.offeredDriverId,
+                                radiusKm: rotated.radiusKm ?? activeRadiusKm,
+                                alternative: rotated.alternative ?? null,
+                                longWait: isLongWait,
+                            });
                         }
                         return;
                     }
                 }
 
-                // If nobody was online when trip started (empty rejected list & no offered driver), pick up newly online driver
-                if (!dbOfferedId && dbRejected.length === 0 && 'offered_driver_id' in row) {
-                    const initial = await TripDispatchService.assignInitialOffer(
+                // Keep listening automatically while REQUESTING (even after prior rejections)
+                // so newly online or newly free drivers inside the current wave radius get dispatched immediately.
+                if (!dbOfferedId && 'offered_driver_id' in row) {
+                    const nextOffer = await TripDispatchService.assignInitialOffer(
                         tripDetails.id,
                         lat,
                         lng,
-                        typeof row.service_type === 'string' ? row.service_type : tripDetails.serviceId
+                        serviceKey,
+                        {
+                            tripCreatedAt: createdAt,
+                            rejectedDriverIds: dbRejected,
+                        }
                     );
-                    if (isMounted && initial.supported && initial.offeredDriverId) {
-                        useTripStore.getState().updateOfferState({
-                            offeredDriverId: initial.offeredDriverId,
-                            offerExpiresAt: initial.offerExpiresAt,
-                            rejectedDriverIds: initial.rejectedDriverIds,
-                        });
+                    if (isMounted && nextOffer.supported) {
+                        if (nextOffer.offeredDriverId) {
+                            useTripStore.getState().updateOfferState({
+                                offeredDriverId: nextOffer.offeredDriverId,
+                                offerExpiresAt: nextOffer.offerExpiresAt,
+                                rejectedDriverIds: nextOffer.rejectedDriverIds,
+                            });
+                            setDispatchRadar({
+                                tripId: tripDetails.id,
+                                noDriversNearby: false,
+                                radiusKm: nextOffer.radiusKm ?? activeRadiusKm,
+                                alternative: null,
+                                longWait: isLongWait,
+                            });
+                        } else {
+                            setDispatchRadar({
+                                tripId: tripDetails.id,
+                                noDriversNearby: nextOffer.exhausted,
+                                radiusKm: nextOffer.radiusKm ?? activeRadiusKm,
+                                alternative: nextOffer.alternative ?? null,
+                                longWait: isLongWait,
+                            });
+                        }
                     }
                 }
             } finally {
@@ -613,12 +680,39 @@ export default function HomePassenger() {
             }
         };
 
+        // Run immediately + react instantly to drivers coming online or finishing trips
+        void superviseDispatch();
+        let reactiveTimer: number | null = null;
+        const triggerReactiveCheck = () => {
+            if (reactiveTimer !== null) window.clearTimeout(reactiveTimer);
+            reactiveTimer = window.setTimeout(() => {
+                void superviseDispatch();
+            }, 450);
+        };
+
+        const radarChannel = supabase
+            .channel(`dispatch-radar-${tripDetails.id}`)
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'drivers' }, (payload: { new?: Record<string, unknown> }) => {
+                if (payload.new?.is_online === true) {
+                    triggerReactiveCheck();
+                }
+            })
+            .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'trips' }, (payload: { new?: Record<string, unknown> }) => {
+                const nextStatus = payload.new?.status;
+                if (nextStatus === 'COMPLETED' || nextStatus === 'CANCELLED') {
+                    triggerReactiveCheck();
+                }
+            })
+            .subscribe();
+
         const intervalId = window.setInterval(() => {
             void superviseDispatch();
-        }, 3000);
+        }, 4000);
 
         return () => {
             isMounted = false;
+            if (reactiveTimer !== null) window.clearTimeout(reactiveTimer);
+            void supabase.removeChannel(radarChannel);
             window.clearInterval(intervalId);
         };
     }, [status, tripDetails?.id, tripDetails?.offeredDriverId, tripDetails?.originLat, tripDetails?.originLng, tripDetails?.serviceId]);
@@ -819,11 +913,13 @@ export default function HomePassenger() {
             ? offeredDriverInfo.firstName
             : null;
 
+    const activeDispatchRadar = dispatchRadar.tripId === tripDetails?.id ? dispatchRadar : null;
+
     const noDriversExhausted = Boolean(
         status === 'REQUESTING'
         && tripDetails?.id
         && !tripDetails.offeredDriverId
-        && (tripDetails.rejectedDriverIds?.length ?? 0) > 0
+        && (activeDispatchRadar?.noDriversNearby || (tripDetails.rejectedDriverIds?.length ?? 0) > 0)
     );
 
     const handleRetryDispatch = async () => {
@@ -840,10 +936,17 @@ export default function HomePassenger() {
                 offerExpiresAt: result.offerExpiresAt,
                 rejectedDriverIds: result.rejectedDriverIds,
             });
+            setDispatchRadar((curr) => ({
+                tripId: tripDetails.id,
+                noDriversNearby: result.exhausted && !result.offeredDriverId,
+                radiusKm: result.radiusKm ?? curr.radiusKm,
+                alternative: result.alternative ?? null,
+                longWait: curr.tripId === tripDetails.id ? curr.longWait : false,
+            }));
         }
     };
 
-    const handleChangeServiceFromRequesting = async (): Promise<boolean> => {
+    const handleChangeServiceFromRequesting = async (targetService?: DispatchServiceKey): Promise<boolean> => {
         if (!tripDetails?.id || status !== 'REQUESTING') return false;
         const restoredOrigin =
             typeof tripDetails.originLat === 'number' && typeof tripDetails.originLng === 'number'
@@ -853,7 +956,7 @@ export default function HomePassenger() {
             typeof tripDetails.destLat === 'number' && typeof tripDetails.destLng === 'number'
                 ? { lat: tripDetails.destLat, lng: tripDetails.destLng, address: tripDetails.destination }
                 : destination;
-        const previousService = tripDetails.serviceId || selectedService;
+        const previousService = targetService || tripDetails.serviceId || selectedService;
 
         const cancelled = await useTripStore.getState().cancelTrip(tripDetails.id, 'passenger_changed_mind');
         if (!cancelled) {
@@ -867,6 +970,7 @@ export default function HomePassenger() {
             setDestination(restoredDestination);
         }
         setSelectedService(previousService);
+        setIsRouteConfirmed(Boolean(restoredDestination));
         setActiveInput(null);
         setSheetSnapIndex(0);
         return true;
@@ -1216,6 +1320,9 @@ export default function HomePassenger() {
                                         driverEtaMinutes={driverEtaMinutes}
                                         offeredDriverName={activeOfferedDriverName}
                                         noDriversExhausted={noDriversExhausted}
+                                        searchRadiusKm={activeDispatchRadar?.radiusKm ?? null}
+                                        alternativeService={activeDispatchRadar?.alternative ?? null}
+                                        longWaitWarning={Boolean(activeDispatchRadar?.longWait)}
                                         onRetryDispatch={() => void handleRetryDispatch()}
                                         onChangeService={handleChangeServiceFromRequesting}
                                         onRequestSheetExpand={handleRequestSheetExpand}
@@ -1334,6 +1441,9 @@ export default function HomePassenger() {
                                         driverEtaMinutes={driverEtaMinutes}
                                         offeredDriverName={activeOfferedDriverName}
                                         noDriversExhausted={noDriversExhausted}
+                                        searchRadiusKm={activeDispatchRadar?.radiusKm ?? null}
+                                        alternativeService={activeDispatchRadar?.alternative ?? null}
+                                        longWaitWarning={Boolean(activeDispatchRadar?.longWait)}
                                         onRetryDispatch={() => void handleRetryDispatch()}
                                         onChangeService={handleChangeServiceFromRequesting}
                                         onRequestSheetExpand={handleRequestSheetExpand}

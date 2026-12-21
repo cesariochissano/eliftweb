@@ -18,6 +18,7 @@ import { useTripStore } from '../../stores/useTripStore';
 import { supabase } from '../../lib/supabase';
 import { EliftIntelligence } from '../../lib/elift-intelligence';
 import { StarRatingSelector } from '../ui/StarRatingSelector';
+import type { DispatchAlternativeOption, DispatchServiceKey } from '../../services/trip-dispatch-core';
 
 import car3d from '../../assets/3d/car_3d.png';
 import bike3d from '../../assets/3d/bike_3d.png';
@@ -31,8 +32,11 @@ interface TripActiveViewProps {
     driverEtaMinutes?: number | null;
     offeredDriverName?: string | null;
     noDriversExhausted?: boolean;
+    searchRadiusKm?: number | null;
+    alternativeService?: DispatchAlternativeOption | null;
+    longWaitWarning?: boolean;
     onRetryDispatch?: () => void;
-    onChangeService?: () => Promise<boolean> | Promise<void> | void;
+    onChangeService?: (targetService?: DispatchServiceKey) => Promise<boolean> | Promise<void> | void;
     onRequestSheetExpand?: (expanded: boolean) => void;
 }
 
@@ -94,6 +98,9 @@ export function TripActiveView({
     driverEtaMinutes = null,
     offeredDriverName = null,
     noDriversExhausted = false,
+    searchRadiusKm = null,
+    alternativeService = null,
+    longWaitWarning = false,
     onRetryDispatch,
     onChangeService,
     onRequestSheetExpand,
@@ -564,39 +571,44 @@ export function TripActiveView({
     // 1. REQUESTING (Figma layout + dynamic 4-step segmented bar)
     // ---------------------------------------------------------
     if (status === 'REQUESTING') {
+        const radiusSuffix = searchRadiusKm ? ` até ${searchRadiusKm} km` : '';
         const pillText = noDriversExhausted
-            ? 'Sem motoristas disponíveis agora'
+            ? 'Sem motoristas por perto · escuta activa'
             : offeredDriverName
                 ? `A contactar ${offeredDriverName}...`
-                : 'A contactar motoristas próximos';
+                : `A procurar motoristas${radiusSuffix}`;
 
         const headline = noDriversExhausted
-            ? 'Nenhum motorista disponível neste momento.'
+            ? 'Sem motoristas disponíveis agora.'
             : 'Estamos a encontrar o seu Lift.';
 
         const subtitle = noDriversExhausted
-            ? 'Pode tentar procurar novamente, alterar categoria ou cancelar o pedido.'
+            ? `Continuamos atentos${radiusSuffix}. Assim que um motorista ${serviceMeta.title} ficar disponível, enviamos o pedido automaticamente.`
             : offeredDriverName
                 ? 'O parceiro mais próximo recebeu o seu convite. Aguarde confirmação.'
                 : 'Aguarde aqui. Avisamos assim que um motorista aceitar a viagem.';
 
+        const altMeta = alternativeService ? SERVICE_META[alternativeService.serviceType] : null;
+
         // 4 progress bars: 2 active while locating drivers, 3rd animated when driver is offered
-        const activeStepCount = noDriversExhausted ? 0 : offeredDriverName ? 3 : 2;
+        const activeStepCount = noDriversExhausted ? 1 : offeredDriverName ? 3 : 2;
         const busyAction = isActionLoading || isChangingService;
 
         return (
             <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-white">
                 <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar px-4 sm:px-5 pt-1 pb-2 space-y-3">
-                    {/* Top soft green status pill */}
+                    {/* Top soft green/amber status pill */}
                     <div>
                         <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold ${
                             noDriversExhausted
                                 ? 'bg-amber-100 text-amber-800'
                                 : 'bg-[#10d772]/15 text-[#0a9e52]'
                         }`}>
-                            {!noDriversExhausted && (
-                                <span className="w-1.5 h-1.5 rounded-full bg-[#10d772] animate-pulse" />
-                            )}
+                            <span
+                                className={`w-1.5 h-1.5 rounded-full animate-pulse ${
+                                    noDriversExhausted ? 'bg-amber-500' : 'bg-[#10d772]'
+                                }`}
+                            />
                             {pillText}
                         </span>
                     </div>
@@ -704,16 +716,47 @@ export function TripActiveView({
                             )}
                         </div>
 
-                        {noDriversExhausted && onRetryDispatch && (
-                            <div className="pt-1">
-                                <button
-                                    type="button"
-                                    onClick={onRetryDispatch}
-                                    className="w-full h-10 rounded-xl bg-[#101b0d] hover:bg-black text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all"
-                                >
-                                    <RotateCcw size={13} />
-                                    Procurar novamente
-                                </button>
+                        {noDriversExhausted && (
+                            <div className="pt-1 space-y-2">
+                                {alternativeService && altMeta && onChangeService && (
+                                    <button
+                                        type="button"
+                                        disabled={busyAction}
+                                        onClick={() => void onChangeService(alternativeService.serviceType)}
+                                        className="w-full p-2.5 rounded-xl bg-[#10d772]/15 border border-[#10d772]/40 hover:bg-[#10d772]/20 flex items-center justify-between gap-2 text-left transition-colors disabled:opacity-50"
+                                    >
+                                        <span className="flex items-center gap-2 min-w-0">
+                                            <img
+                                                src={altMeta.thumb}
+                                                alt={altMeta.title}
+                                                className="h-7 w-9 object-contain shrink-0"
+                                            />
+                                            <span className="text-[11px] font-extrabold text-[#101b0d] truncate">
+                                                {alternativeService.count} {altMeta.title} disponível por perto
+                                            </span>
+                                        </span>
+                                        <span className="text-[11px] font-black text-[#0a9e52] shrink-0">
+                                            Trocar →
+                                        </span>
+                                    </button>
+                                )}
+
+                                {longWaitWarning && (
+                                    <p className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200/70 rounded-xl px-3 py-2">
+                                        A procura está a demorar mais do que o habitual. Pode continuar à espera ou cancelar sem custo.
+                                    </p>
+                                )}
+
+                                {onRetryDispatch && (
+                                    <button
+                                        type="button"
+                                        onClick={onRetryDispatch}
+                                        className="w-full h-10 rounded-xl bg-[#101b0d] hover:bg-black text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all"
+                                    >
+                                        <RotateCcw size={13} />
+                                        Procurar novamente agora
+                                    </button>
+                                )}
                             </div>
                         )}
                     </div>

@@ -1,8 +1,27 @@
-import { EliftIntelligence } from '../lib/elift-intelligence.ts';
 import { GeoService } from './geo.service.ts';
 
 export const OFFER_DURATION_MS = 20_000;
 export const DRIVER_HEARTBEAT_TTL_MS = 90_000;
+export const LONG_WAIT_WARNING_MS = 180_000;
+
+export const DISPATCH_RADIUS_WAVES_KM = {
+    txopela: [3, 7, 12],
+    bike: [3, 7, 12],
+    drive: [4, 8, 15],
+    carga: [6, 12, 25],
+} as const;
+
+export type DispatchServiceKey = keyof typeof DISPATCH_RADIUS_WAVES_KM;
+
+export interface DispatchAlternativeOption {
+    serviceType: DispatchServiceKey;
+    count: number;
+}
+
+export interface RankDriversOptions {
+    maxRadiusKm?: number;
+    strictServiceMatch?: boolean;
+}
 
 export interface DispatchDriverCandidate {
     id: string;
@@ -15,6 +34,7 @@ export interface DispatchDriverCandidate {
 
 export interface RankedDispatchCandidate extends DispatchDriverCandidate {
     score: number;
+    distanceKm: number;
 }
 
 export interface NextOfferResolution {
@@ -73,50 +93,122 @@ export function formatSupabaseError(error: unknown, fallback: string): string {
     return fallback;
 }
 
+export function normalizeDispatchService(raw?: string | null): DispatchServiceKey | 'all' | null {
+    if (typeof raw !== 'string') return null;
+    const key = raw.trim().toLowerCase();
+    if (!key) return null;
+    if (key === 'all') return 'all';
+    if (key === 'txopela' || key === 'tuktuk') return 'txopela';
+    if (key === 'bike' || key === 'moto') return 'bike';
+    if (key === 'carga' || key === 'truck' || key === 'van') return 'carga';
+    if (key === 'drive' || key === 'economy' || key === 'comfort' || key === 'car') return 'drive';
+    return null;
+}
+
+export function resolveSearchRadiusKm(serviceType?: string | null, elapsedMs = 0): number {
+    const normalized = normalizeDispatchService(serviceType);
+    const waves = normalized && normalized !== 'all'
+        ? DISPATCH_RADIUS_WAVES_KM[normalized]
+        : DISPATCH_RADIUS_WAVES_KM.drive;
+    if (!Number.isFinite(elapsedMs) || elapsedMs < 20_000) return waves[0];
+    if (elapsedMs < 45_000) return waves[1];
+    return waves[2];
+}
+
 export function rankAvailableDrivers(
     drivers: readonly DispatchDriverCandidate[],
     pickupLat: number,
     pickupLng: number,
     rejectedDriverIds: readonly string[] = [],
     busyDriverIds: readonly string[] = [],
-    preferredServiceType?: string | null
+    preferredServiceType?: string | null,
+    options?: RankDriversOptions
 ): RankedDispatchCandidate[] {
     if (!GeoService.isValidCoordinates(pickupLat, pickupLng)) {
         return [];
     }
 
     const excluded = new Set([...rejectedDriverIds, ...busyDriverIds]);
-    const normalizedPreferred = typeof preferredServiceType === 'string' && preferredServiceType.trim().length > 0
-        ? preferredServiceType.trim().toLowerCase()
-        : null;
+    const normalizedPreferred = normalizeDispatchService(preferredServiceType);
+    const strictService = Boolean(options?.strictServiceMatch && normalizedPreferred && normalizedPreferred !== 'all');
+    const maxRadiusKm =
+        typeof options?.maxRadiusKm === 'number' && Number.isFinite(options.maxRadiusKm) && options.maxRadiusKm > 0
+            ? options.maxRadiusKm
+            : null;
 
-    return drivers
-        .filter(
-            (driver) =>
-                Boolean(driver.id)
-                && !excluded.has(driver.id)
-                && GeoService.isValidCoordinates(driver.lat, driver.lng)
-        )
-        .map((driver) => {
-            let score = EliftIntelligence.scoreDriverForMatch(
-                { lat: driver.lat, lng: driver.lng, rating: driver.rating ?? 5.0 },
-                pickupLat,
-                pickupLng
-            );
+    const ranked: RankedDispatchCandidate[] = [];
 
-            if (normalizedPreferred && typeof driver.serviceType === 'string') {
-                const driverService = driver.serviceType.trim().toLowerCase();
-                if (driverService === normalizedPreferred || driverService === 'all') {
-                    score += 35;
-                }
-            }
+    for (const driver of drivers) {
+        if (
+            !driver.id
+            || excluded.has(driver.id)
+            || !GeoService.isValidCoordinates(driver.lat, driver.lng)
+        ) {
+            continue;
+        }
 
-            return {
-                ...driver,
-                score,
-            };
-        })
-        .sort((a, b) => b.score - a.score);
+        const driverService = normalizeDispatchService(driver.serviceType);
+        if (strictService && driverService !== normalizedPreferred && driverService !== 'all') {
+            continue;
+        }
+
+        const distanceKm = GeoService.calculateHaversineKm(pickupLat, pickupLng, driver.lat, driver.lng);
+        if (maxRadiusKm !== null && distanceKm > maxRadiusKm) {
+            continue;
+        }
+
+        // Real proximity in km dominates; rating acts as a soft tie-breaker
+        let score = 100 - distanceKm * 6;
+        if (typeof driver.rating === 'number' && Number.isFinite(driver.rating)) {
+            score += (driver.rating - 4.0) * 3;
+        }
+        if (normalizedPreferred && normalizedPreferred !== 'all' && (driverService === normalizedPreferred || driverService === 'all')) {
+            score += 35;
+        }
+
+        ranked.push({
+            ...driver,
+            distanceKm: Number(distanceKm.toFixed(2)),
+            score,
+        });
+    }
+
+    return ranked.sort((a, b) => b.score - a.score || a.distanceKm - b.distanceKm);
+}
+
+export function findAlternativeNearbyService(params: {
+    candidates: readonly DispatchDriverCandidate[];
+    pickupLat: number;
+    pickupLng: number;
+    currentServiceType?: string | null;
+    maxRadiusKm: number;
+    rejectedDriverIds?: readonly string[];
+    busyDriverIds?: readonly string[];
+}): DispatchAlternativeOption | null {
+    if (!GeoService.isValidCoordinates(params.pickupLat, params.pickupLng)) return null;
+    const current = normalizeDispatchService(params.currentServiceType);
+    const excluded = new Set([...(params.rejectedDriverIds ?? []), ...(params.busyDriverIds ?? [])]);
+    const counts = new Map<DispatchServiceKey, number>();
+
+    for (const driver of params.candidates) {
+        if (!driver.id || excluded.has(driver.id) || !GeoService.isValidCoordinates(driver.lat, driver.lng)) {
+            continue;
+        }
+        const svc = normalizeDispatchService(driver.serviceType);
+        if (!svc || svc === 'all' || svc === current) continue;
+        const distKm = GeoService.calculateHaversineKm(params.pickupLat, params.pickupLng, driver.lat, driver.lng);
+        if (distKm <= params.maxRadiusKm) {
+            counts.set(svc, (counts.get(svc) ?? 0) + 1);
+        }
+    }
+
+    let best: DispatchAlternativeOption | null = null;
+    for (const [serviceType, count] of counts.entries()) {
+        if (!best || count > best.count) {
+            best = { serviceType, count };
+        }
+    }
+    return best;
 }
 
 export function buildNextOfferState(params: {
@@ -127,6 +219,8 @@ export function buildNextOfferState(params: {
     existingRejectedIds?: readonly string[];
     busyDriverIds?: readonly string[];
     preferredServiceType?: string | null;
+    maxRadiusKm?: number;
+    strictServiceMatch?: boolean;
     nowMs?: number;
     offerDurationMs?: number;
 }): NextOfferResolution {
@@ -142,7 +236,11 @@ export function buildNextOfferState(params: {
         params.pickupLng,
         updatedRejectedIds,
         params.busyDriverIds ?? [],
-        params.preferredServiceType
+        params.preferredServiceType,
+        {
+            maxRadiusKm: params.maxRadiusKm,
+            strictServiceMatch: params.strictServiceMatch,
+        }
     );
 
     if (ranked.length === 0) {

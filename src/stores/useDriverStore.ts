@@ -168,44 +168,71 @@ export const useDriverStore = create<DriverState>()(
                     }
 
                     const nowIso = new Date().toISOString();
-                    const payload: Record<string, unknown> = {
-                        id: user.id,
+                    const updatePayload: Record<string, unknown> = {
                         is_online: status,
                         last_seen: nowIso,
                     };
 
                     if (coords && GeoService.isValidCoordinates(coords.lat, coords.lng)) {
-                        payload.lat = coords.lat;
-                        payload.lng = coords.lng;
+                        updatePayload.lat = coords.lat;
+                        updatePayload.lng = coords.lng;
                     }
 
-                    const { error } = await supabase
+                    // Prefer UPDATE over UPSERT so Postgres does not fire BEFORE INSERT on existing rows
+                    let updateRes = await supabase
                         .from('drivers')
-                        .upsert(payload, { onConflict: 'id' });
+                        .update(updatePayload)
+                        .eq('id', user.id)
+                        .select('id, is_online')
+                        .maybeSingle();
 
-                    if (error) {
-                        // Retry with minimal payload if schema does not yet contain optional columns.
-                        if (isMissingColumnError(error)) {
-                            const minimalPayload: Record<string, unknown> = {
-                                id: user.id,
-                                is_online: status,
-                                ...(coords && GeoService.isValidCoordinates(coords.lat, coords.lng)
-                                    ? { lat: coords.lat, lng: coords.lng }
-                                    : {}),
-                            };
-                            const { error: retryErr } = await supabase
-                                .from('drivers')
-                                .upsert(minimalPayload, { onConflict: 'id' });
-                            if (retryErr) throw retryErr;
-                        } else {
-                            throw error;
-                        }
+                    if (updateRes.error && isMissingColumnError(updateRes.error)) {
+                        const minimalUpdate: Record<string, unknown> = {
+                            is_online: status,
+                            ...(coords && GeoService.isValidCoordinates(coords.lat, coords.lng)
+                                ? { lat: coords.lat, lng: coords.lng }
+                                : {}),
+                        };
+                        updateRes = await supabase
+                            .from('drivers')
+                            .update(minimalUpdate)
+                            .eq('id', user.id)
+                            .select('id, is_online')
+                            .maybeSingle();
+                    }
+
+                    if (updateRes.error) {
+                        throw updateRes.error;
+                    }
+
+                    let resolvedOnline = status;
+                    if (!updateRes.data) {
+                        const insertPayload: Record<string, unknown> = { id: user.id, ...updatePayload };
+                        const insertRes = await supabase
+                            .from('drivers')
+                            .insert(insertPayload)
+                            .select('id, is_online')
+                            .maybeSingle();
+                        if (insertRes.error) throw insertRes.error;
+                        resolvedOnline = Boolean(insertRes.data?.is_online);
+                    } else if (typeof updateRes.data.is_online === 'boolean') {
+                        resolvedOnline = updateRes.data.is_online;
+                    }
+
+                    if (status && !resolvedOnline) {
+                        set({
+                            isOnline: false,
+                            isLocationTracking: false,
+                            statusError:
+                                'Não foi possível activar o turno na base de dados. Verifique a aprovação dos documentos e o vínculo com a frota.',
+                        });
+                        return false;
                     }
 
                     set({
-                        isOnline: status,
-                        isLocationTracking: status,
-                        ...(status ? {} : { incomingRequests: [] }),
+                        isOnline: resolvedOnline,
+                        isLocationTracking: resolvedOnline,
+                        ...(resolvedOnline ? {} : { incomingRequests: [] }),
                     });
                     return true;
                 } catch (err) {
@@ -225,7 +252,6 @@ export const useDriverStore = create<DriverState>()(
                     if (!user) return;
 
                     const payload: Record<string, unknown> = {
-                        id: user.id,
                         is_online: true,
                         last_seen: new Date().toISOString(),
                     };
@@ -234,12 +260,28 @@ export const useDriverStore = create<DriverState>()(
                         payload.lng = coords.lng;
                     }
 
-                    const { error } = await supabase
+                    const { data, error } = await supabase
                         .from('drivers')
-                        .upsert(payload, { onConflict: 'id' });
+                        .update(payload)
+                        .eq('id', user.id)
+                        .select('is_online')
+                        .maybeSingle();
 
-                    if (error && !isMissingColumnError(error)) {
-                        console.warn('Driver heartbeat warning:', formatSupabaseError(error, 'heartbeat error'));
+                    if (error) {
+                        if (!isMissingColumnError(error)) {
+                            console.warn('Driver heartbeat warning:', formatSupabaseError(error, 'heartbeat error'));
+                        }
+                        return;
+                    }
+
+                    if (data && data.is_online === false) {
+                        set({
+                            isOnline: false,
+                            isLocationTracking: false,
+                            incomingRequests: [],
+                            statusError:
+                                'O seu turno foi encerrado porque a elegibilidade da conta ou frota mudou.',
+                        });
                     }
                 } catch (err) {
                     console.warn('Driver heartbeat error:', err);
@@ -253,16 +295,13 @@ export const useDriverStore = create<DriverState>()(
 
                 const { error } = await supabase
                     .from('drivers')
-                    .upsert(
-                        {
-                            id: user.id,
-                            lat,
-                            lng,
-                            is_online: true,
-                            last_seen: new Date().toISOString(),
-                        },
-                        { onConflict: 'id' }
-                    );
+                    .update({
+                        lat,
+                        lng,
+                        is_online: true,
+                        last_seen: new Date().toISOString(),
+                    })
+                    .eq('id', user.id);
 
                 if (error) console.error('Loc update failed', error);
             },
