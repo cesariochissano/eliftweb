@@ -123,7 +123,12 @@ export default function FleetMapPanel({
         ? normalizeEliftServiceType(selectedVehicle?.service_type ?? selectedDriver.service_type)
         : 'drive';
 
-    const onlineCount = drivers.filter((d) => isDriverHeartbeatOnline(d.is_online, d.last_seen)).length;
+    const onlineCount = locatedDrivers.filter((d) => isDriverHeartbeatOnline(d.is_online, d.last_seen)).length;
+    const onlineWithoutGpsCount = drivers.filter(
+        (d) =>
+            isDriverHeartbeatOnline(d.is_online, d.last_seen) &&
+            !(typeof d.lat === 'number' && typeof d.lng === 'number')
+    ).length;
     const inTripCount = activeTripsByDriver.size;
     const locatedGaragesCount = garages.filter((g) => g.lat !== null && g.lng !== null).length;
 
@@ -159,6 +164,11 @@ export default function FleetMapPanel({
                         <Radio size={13} className="animate-pulse" />
                         Realtime activo
                     </span>
+                    {onlineWithoutGpsCount > 0 && (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold">
+                            {onlineWithoutGpsCount} online sem GPS
+                        </span>
+                    )}
                     {locatedGaragesCount > 0 && (
                         <button
                             type="button"

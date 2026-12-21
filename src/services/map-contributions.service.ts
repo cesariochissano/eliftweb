@@ -160,10 +160,13 @@ export const MapContributionsService = {
         }
 
         const { data, error } = await query;
-        if (error || !Array.isArray(data)) {
-            if (error?.code === '42P01') {
+        if (error) {
+            if (error.code === '42P01') {
                 throw new Error('Tabela map_contributions ausente. Execute db_phase6_places_catalog_and_map_contributions.sql no Supabase.');
             }
+            throw new Error(error.message || 'Não foi possível carregar as contribuições do mapa.');
+        }
+        if (!Array.isArray(data)) {
             return [];
         }
 
@@ -220,10 +223,13 @@ export const MapContributionsService = {
         }
 
         const { data, error } = await query;
-        if (error || !Array.isArray(data)) {
-            if (error?.code === '42P01') {
+        if (error) {
+            if (error.code === '42P01') {
                 throw new Error('Tabela places_catalog ausente. Execute db_phase6_places_catalog_and_map_contributions.sql no Supabase.');
             }
+            throw new Error(error.message || 'Não foi possível carregar o catálogo de locais.');
+        }
+        if (!Array.isArray(data)) {
             return [];
         }
 
@@ -236,16 +242,18 @@ export const MapContributionsService = {
         address: string;
         bairro?: string;
         city: string;
+        province?: string;
         lat: number;
         lng: number;
     }): Promise<void> {
+        const cleanCity = place.city.trim() || 'Maputo';
         const { error } = await supabase.from('places_catalog').insert({
             name: place.name.trim(),
             category: place.category,
             address: place.address.trim(),
             bairro: place.bairro?.trim() || null,
-            city: place.city.trim() || 'Maputo',
-            province: 'Maputo',
+            city: cleanCity,
+            province: place.province?.trim() || cleanCity,
             lat: place.lat,
             lng: place.lng,
             keywords: [place.name.trim().toLowerCase(), (place.bairro || '').trim().toLowerCase()].filter(Boolean),

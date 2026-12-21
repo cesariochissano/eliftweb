@@ -122,8 +122,12 @@ export default function AdminTeam() {
             try {
                 const res = await AdminAccessService.searchCandidates(clean);
                 setCandidates(res);
-            } catch {
+            } catch (err) {
                 setCandidates([]);
+                setFeedback({
+                    type: 'error',
+                    text: err instanceof Error ? err.message : 'Erro ao pesquisar utilizadores.',
+                });
             } finally {
                 setSearching(false);
             }
@@ -364,7 +368,7 @@ export default function AdminTeam() {
             <InlineFeedbackBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
 
             {/* Summary KPIs */}
-            <div className="grid grid-cols-3 gap-3 sm:gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
                 <div className="bg-[#101b0d] text-white p-4 sm:p-5 rounded-3xl shadow-md">
                     <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400">Super Admins</p>
                     <p className="text-2xl font-black text-[#10d772] tabular-nums mt-1">{activeSuperCount}</p>
@@ -611,8 +615,15 @@ export default function AdminTeam() {
                                         </span>
                                         {log.targetName ? ` (${log.targetName})` : ''}
                                     </p>
-                                    <p className="text-gray-500 mt-0.5 truncate font-mono text-[11px]">
-                                        {JSON.stringify(log.details)}
+                                    <p className="text-gray-500 mt-0.5 truncate text-[11px]">
+                                        {log.details && typeof log.details === 'object'
+                                            ? Object.entries(log.details as Record<string, unknown>)
+                                                  .filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '')
+                                                  .map(([k, v]) =>
+                                                      `${k}: ${Array.isArray(v) ? v.join(', ') : String(v)}`
+                                                  )
+                                                  .join(' · ') || '—'
+                                            : '—'}
                                     </p>
                                 </div>
                                 <span className="text-gray-400 shrink-0 tabular-nums">

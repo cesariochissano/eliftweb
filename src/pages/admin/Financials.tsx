@@ -67,20 +67,9 @@ export default function AdminFinancials() {
                         .limit(1000),
                     supabase
                         .from('transactions')
-                        .select(
-                            `
-                            id,
-                            amount,
-                            type,
-                            description,
-                            created_at,
-                            driver:driver_id (
-                                profiles:id (first_name, last_name)
-                            )
-                        `
-                        )
+                        .select('id, driver_id, amount, type, description, created_at')
                         .order('created_at', { ascending: false })
-                        .limit(200),
+                        .limit(500),
                     supabase.from('driver_wallets').select('balance').lt('balance', 0),
                 ]);
 
@@ -89,22 +78,39 @@ export default function AdminFinancials() {
                 if (tripsRes.error) throw tripsRes.error;
                 if (txRes.error) throw txRes.error;
 
-                const mappedTx: AdminTxRow[] = ((txRes.data ?? []) as Array<Record<string, unknown>>).map((row) => {
-                    const driverObj = Array.isArray(row.driver)
-                        ? (row.driver[0] as Record<string, unknown> | undefined)
-                        : (row.driver as Record<string, unknown> | null);
-                    const profRaw = driverObj?.profiles;
-                    const prof = Array.isArray(profRaw)
-                        ? (profRaw[0] as Record<string, unknown> | undefined)
-                        : (profRaw as Record<string, unknown> | null);
-                    const name = [prof?.first_name, prof?.last_name].filter(Boolean).join(' ').trim();
+                const rawTx = (txRes.data ?? []) as Array<Record<string, unknown>>;
+                const driverIds = Array.from(
+                    new Set(
+                        rawTx
+                            .map((r) => (typeof r.driver_id === 'string' ? r.driver_id : null))
+                            .filter((id): id is string => Boolean(id))
+                    )
+                );
+                const profileMap = new Map<string, string>();
+                if (driverIds.length > 0) {
+                    const { data: profilesData } = await supabase
+                        .from('profiles')
+                        .select('id, first_name, last_name')
+                        .in('id', driverIds);
+                    for (const p of (profilesData ?? []) as Array<{
+                        id: string;
+                        first_name: string | null;
+                        last_name: string | null;
+                    }>) {
+                        const fullName = [p.first_name, p.last_name].filter(Boolean).join(' ').trim();
+                        if (fullName) profileMap.set(p.id, fullName);
+                    }
+                }
+
+                const mappedTx: AdminTxRow[] = rawTx.map((row) => {
+                    const driverId = typeof row.driver_id === 'string' ? row.driver_id : '';
                     return {
                         id: String(row.id),
                         amount: (row.amount ?? 0) as number | string,
                         type: String(row.type ?? 'CREDIT'),
                         description: typeof row.description === 'string' ? row.description : null,
                         created_at: String(row.created_at ?? ''),
-                        driverName: name || 'Motorista eLift',
+                        driverName: profileMap.get(driverId) || 'Motorista eLift',
                     };
                 });
 
@@ -164,13 +170,14 @@ export default function AdminFinancials() {
             totalPlatformProfit: Math.round(totalPlatformProfit),
             netDriversAndFleets: Math.round(netDriversAndFleets),
             platformSharePct,
+            periodTx,
             visibleTx: periodTx.slice(0, 20),
         };
     }, [trips, transactions, period]);
 
     const handleExportCsv = () => {
         const headers = ['Data', 'Entidade', 'Tipo', 'Descrição', 'Valor (MT)'];
-        const lines = stats.visibleTx.map((tx) => {
+        const lines = stats.periodTx.map((tx) => {
             const val = parseTripMoney(tx.amount);
             return [
                 new Date(tx.created_at).toISOString(),
@@ -361,7 +368,7 @@ export default function AdminFinancials() {
                                 <ArrowUpRight size={14} className="text-[#0a9e52]" /> Operação actual: Dinheiro (CASH)
                             </p>
                             <p className="text-xs text-gray-600 leading-relaxed">
-                                Os totais de volume bruto são calculados directamente das viagens concluídas usando conversão monetária segura (`parseTripMoney`).
+                                Os totais de volume bruto são calculados directamente a partir das viagens concluídas e comissões registadas no período seleccionado.
                             </p>
                         </div>
 

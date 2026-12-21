@@ -79,24 +79,32 @@ export const AdminPromotionsService = {
     },
 
     async toggleActive(promoId: string, nextActive: boolean): Promise<void> {
-        const { error } = await supabase
+        const { data, error } = await supabase
             .from('promo_codes')
             .update({ is_active: nextActive })
-            .eq('id', promoId);
+            .eq('id', promoId)
+            .select('id');
 
         if (error) {
             throw new Error(formatSupabaseError(error, 'Não foi possível actualizar o estado do código.'));
         }
+        if (!data || data.length === 0) {
+            throw new Error('Sem permissão para alterar este código ou código inexistente.');
+        }
     },
 
     async deletePromotion(promoId: string): Promise<void> {
-        const { error } = await supabase
+        const { data, error } = await supabase
             .from('promo_codes')
             .delete()
-            .eq('id', promoId);
+            .eq('id', promoId)
+            .select('id');
 
         if (error) {
             throw new Error(formatSupabaseError(error, 'Não foi possível eliminar o código promocional.'));
+        }
+        if (!data || data.length === 0) {
+            throw new Error('Sem permissão para eliminar este código ou código já removido.');
         }
     },
 };

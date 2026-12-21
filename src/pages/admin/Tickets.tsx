@@ -34,7 +34,7 @@ export default function AdminTickets() {
     const [filter, setFilter] = useState<'ALL' | 'OPEN' | 'CLOSED'>('OPEN');
     const [expandedTicket, setExpandedTicket] = useState<string | null>(null);
     const [replies, setReplies] = useState<Record<string, AdminReplyRow[]>>({});
-    const [replyText, setReplyText] = useState('');
+    const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
     const [sendingReply, setSendingReply] = useState(false);
     const [feedback, setFeedback] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
 
@@ -43,20 +43,37 @@ export default function AdminTickets() {
         try {
             const { data, error } = await supabase
                 .from('support_tickets')
-                .select(
-                    `
-                    *,
-                    user:user_id (
-                        first_name,
-                        last_name,
-                        email
-                    )
-                `
-                )
+                .select('*')
                 .order('created_at', { ascending: false });
 
             if (error) throw error;
-            setTickets((data ?? []) as AdminTicketRow[]);
+            const rows = (data ?? []) as AdminTicketRow[];
+            const userIds = Array.from(new Set(rows.map((r) => r.user_id).filter(Boolean)));
+            const profileMap = new Map<string, { first_name: string | null; last_name: string | null; email: string | null }>();
+            if (userIds.length > 0) {
+                const { data: profilesData } = await supabase
+                    .from('profiles')
+                    .select('id, first_name, last_name, email')
+                    .in('id', userIds);
+                for (const p of (profilesData ?? []) as Array<{
+                    id: string;
+                    first_name: string | null;
+                    last_name: string | null;
+                    email: string | null;
+                }>) {
+                    profileMap.set(p.id, {
+                        first_name: p.first_name,
+                        last_name: p.last_name,
+                        email: p.email,
+                    });
+                }
+            }
+            setTickets(
+                rows.map((r) => ({
+                    ...r,
+                    user: profileMap.get(r.user_id) ?? null,
+                }))
+            );
         } catch (err) {
             setFeedback({
                 type: 'error',
@@ -81,7 +98,14 @@ export default function AdminTickets() {
             .eq('ticket_id', ticketId)
             .order('created_at', { ascending: true });
 
-        if (!error && data) {
+        if (error) {
+            setFeedback({
+                type: 'error',
+                text: formatSupabaseError(error, 'Erro ao carregar mensagens deste chamado.'),
+            });
+            return;
+        }
+        if (data) {
             setReplies((prev) => ({ ...prev, [ticketId]: data as AdminReplyRow[] }));
         }
     };
@@ -96,7 +120,7 @@ export default function AdminTickets() {
     };
 
     const handleSendReply = async (ticketId: string) => {
-        const text = replyText.trim();
+        const text = (replyDrafts[ticketId] ?? '').trim();
         if (!text || sendingReply) return;
         setSendingReply(true);
         setFeedback(null);
@@ -114,7 +138,7 @@ export default function AdminTickets() {
             });
 
             if (error) throw error;
-            setReplyText('');
+            setReplyDrafts((prev) => ({ ...prev, [ticketId]: '' }));
             await fetchReplies(ticketId);
             setFeedback({ type: 'ok', text: 'Resposta enviada e cliente notificado.' });
         } catch (err) {
@@ -129,15 +153,23 @@ export default function AdminTickets() {
 
     const handleToggleStatus = async (id: string, nextStatus: 'OPEN' | 'CLOSED') => {
         setFeedback(null);
-        const { error } = await supabase
+        const { data, error } = await supabase
             .from('support_tickets')
             .update({ status: nextStatus, updated_at: new Date().toISOString() })
-            .eq('id', id);
+            .eq('id', id)
+            .select('id');
 
         if (error) {
             setFeedback({
                 type: 'error',
                 text: formatSupabaseError(error, 'Não foi possível actualizar o estado do chamado.'),
+            });
+            return;
+        }
+        if (!data || data.length === 0) {
+            setFeedback({
+                type: 'error',
+                text: 'Sem permissão para actualizar este chamado ou registo inexistente.',
             });
             return;
         }
@@ -297,13 +329,18 @@ export default function AdminTickets() {
                                                     rows={3}
                                                     placeholder="Escreva uma resposta para o cliente..."
                                                     className="w-full bg-white border border-gray-200 rounded-2xl p-4 pr-14 text-sm outline-none focus:border-[#10d772]"
-                                                    value={replyText}
-                                                    onChange={(e) => setReplyText(e.target.value)}
+                                                    value={replyDrafts[ticket.id] ?? ''}
+                                                    onChange={(e) =>
+                                                        setReplyDrafts((prev) => ({
+                                                            ...prev,
+                                                            [ticket.id]: e.target.value,
+                                                        }))
+                                                    }
                                                 />
                                                 <button
                                                     type="button"
                                                     onClick={() => void handleSendReply(ticket.id)}
-                                                    disabled={sendingReply || !replyText.trim()}
+                                                    disabled={sendingReply || !(replyDrafts[ticket.id] ?? '').trim()}
                                                     className="absolute right-3 bottom-3 w-10 h-10 bg-[#101b0d] text-[#10d772] rounded-xl flex items-center justify-center disabled:opacity-40"
                                                 >
                                                     <Send size={17} />

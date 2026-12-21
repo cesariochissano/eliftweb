@@ -21,8 +21,52 @@ import {
 } from '../../../services/fleet-core';
 import { FleetService } from '../../../services/fleet.service';
 import type { FleetDriverRow, FleetVehicleRecord } from '../../../types/fleet';
-import { FleetFeedbackBanner } from './FleetConfirmDialog';
+import { FleetConfirmDialog, FleetFeedbackBanner } from './FleetConfirmDialog';
 import { DocumentPreviewModal } from '../../../components/ui/document-preview-modal';
+
+function getSlotMeta(url: string | null, status?: string | null): {
+    label: string;
+    containerClass: string;
+    iconClass: string;
+    isRejected: boolean;
+    isApproved: boolean;
+} {
+    if (!url) {
+        return {
+            label: 'Em falta',
+            containerClass: 'border-dashed border-gray-200 bg-[#f7f8f6] opacity-70 cursor-not-allowed',
+            iconClass: 'text-gray-400',
+            isRejected: false,
+            isApproved: false,
+        };
+    }
+    const normalized = (status ?? '').toUpperCase();
+    if (normalized === 'REJECTED') {
+        return {
+            label: 'Rejeitado · ver',
+            containerClass: 'border-red-300 bg-red-50 hover:bg-red-100 cursor-pointer',
+            iconClass: 'text-red-600',
+            isRejected: true,
+            isApproved: false,
+        };
+    }
+    if (normalized === 'APPROVED') {
+        return {
+            label: 'Aprovado · ver',
+            containerClass: 'border-[#10d772]/40 bg-[#10d772]/10 hover:bg-[#10d772]/15 cursor-pointer',
+            iconClass: 'text-[#0a9e52]',
+            isRejected: false,
+            isApproved: true,
+        };
+    }
+    return {
+        label: 'Em análise · ver',
+        containerClass: 'border-amber-200 bg-amber-50/70 hover:bg-amber-50 cursor-pointer',
+        iconClass: 'text-amber-700',
+        isRejected: false,
+        isApproved: false,
+    };
+}
 
 interface DocumentsReviewPanelProps {
     drivers: FleetDriverRow[];
@@ -45,6 +89,7 @@ export default function DocumentsReviewPanel({
     const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
     const [busyKey, setBusyKey] = useState<string | null>(null);
     const [feedback, setFeedback] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
+    const [confirmToggleDriver, setConfirmToggleDriver] = useState<FleetDriverRow | null>(null);
     const [preview, setPreview] = useState<{
         open: boolean;
         title: string;
@@ -207,77 +252,62 @@ export default function DocumentsReviewPanel({
 
                                 {/* Document Attachment Slots */}
                                 <div className="grid grid-cols-3 gap-2">
-                                    <button
-                                        type="button"
-                                        disabled={!d.license_url}
-                                        onClick={() => void openSecureDocument(d.license_url, 'Carta de Condução')}
-                                        className={`p-3 rounded-2xl border text-left transition-all ${
-                                            d.license_url
-                                                ? 'border-[#10d772]/40 bg-[#10d772]/10 hover:bg-[#10d772]/15 cursor-pointer'
-                                                : 'border-dashed border-gray-200 bg-[#f7f8f6] opacity-70 cursor-not-allowed'
-                                        }`}
-                                    >
-                                        <div className="flex items-center justify-between mb-1">
-                                            {d.license_url ? (
-                                                <CheckCircle2 size={14} className="text-[#0a9e52]" />
-                                            ) : (
-                                                <AlertCircle size={14} className="text-gray-400" />
-                                            )}
-                                            {d.license_url && <ExternalLink size={12} className="text-[#0a9e52]" />}
-                                        </div>
-                                        <p className="text-[11px] font-extrabold text-[#101b0d]">Carta</p>
-                                        <p className="text-[10px] text-gray-500">
-                                            {d.license_url ? 'Abrir anexo' : 'Em falta'}
-                                        </p>
-                                    </button>
-
-                                    <button
-                                        type="button"
-                                        disabled={!d.id_card_url}
-                                        onClick={() => void openSecureDocument(d.id_card_url, 'Bilhete de Identidade')}
-                                        className={`p-3 rounded-2xl border text-left transition-all ${
-                                            d.id_card_url
-                                                ? 'border-[#10d772]/40 bg-[#10d772]/10 hover:bg-[#10d772]/15 cursor-pointer'
-                                                : 'border-dashed border-gray-200 bg-[#f7f8f6] opacity-70 cursor-not-allowed'
-                                        }`}
-                                    >
-                                        <div className="flex items-center justify-between mb-1">
-                                            {d.id_card_url ? (
-                                                <CheckCircle2 size={14} className="text-[#0a9e52]" />
-                                            ) : (
-                                                <AlertCircle size={14} className="text-gray-400" />
-                                            )}
-                                            {d.id_card_url && <ExternalLink size={12} className="text-[#0a9e52]" />}
-                                        </div>
-                                        <p className="text-[11px] font-extrabold text-[#101b0d]">BI</p>
-                                        <p className="text-[10px] text-gray-500">
-                                            {d.id_card_url ? 'Abrir anexo' : 'Em falta'}
-                                        </p>
-                                    </button>
-
-                                    <button
-                                        type="button"
-                                        disabled={!d.vehicle_photo_url}
-                                        onClick={() => void openSecureDocument(d.vehicle_photo_url, 'Foto da Viatura')}
-                                        className={`p-3 rounded-2xl border text-left transition-all ${
-                                            d.vehicle_photo_url
-                                                ? 'border-[#10d772]/40 bg-[#10d772]/10 hover:bg-[#10d772]/15 cursor-pointer'
-                                                : 'border-dashed border-gray-200 bg-[#f7f8f6] opacity-70 cursor-not-allowed'
-                                        }`}
-                                    >
-                                        <div className="flex items-center justify-between mb-1">
-                                            {d.vehicle_photo_url ? (
-                                                <Camera size={14} className="text-[#0a9e52]" />
-                                            ) : (
-                                                <AlertCircle size={14} className="text-gray-400" />
-                                            )}
-                                            {d.vehicle_photo_url && <ExternalLink size={12} className="text-[#0a9e52]" />}
-                                        </div>
-                                        <p className="text-[11px] font-extrabold text-[#101b0d]">Foto Viatura</p>
-                                        <p className="text-[10px] text-gray-500">
-                                            {d.vehicle_photo_url ? 'Ver foto' : 'Em falta'}
-                                        </p>
-                                    </button>
+                                    {(
+                                        [
+                                            {
+                                                key: 'license',
+                                                title: 'Carta',
+                                                label: 'Carta de Condução',
+                                                url: d.license_url,
+                                                status: d.license_status,
+                                                isCamera: false,
+                                            },
+                                            {
+                                                key: 'id_card',
+                                                title: 'BI',
+                                                label: 'Bilhete de Identidade',
+                                                url: d.id_card_url,
+                                                status: d.id_card_status,
+                                                isCamera: false,
+                                            },
+                                            {
+                                                key: 'vehicle_photo',
+                                                title: 'Foto Viatura',
+                                                label: 'Foto da Viatura',
+                                                url: d.vehicle_photo_url,
+                                                status: d.vehicle_photo_status,
+                                                isCamera: true,
+                                            },
+                                        ] as const
+                                    ).map((slot) => {
+                                        const meta = getSlotMeta(slot.url, slot.status);
+                                        return (
+                                            <button
+                                                key={slot.key}
+                                                type="button"
+                                                disabled={!slot.url}
+                                                onClick={() => void openSecureDocument(slot.url, slot.label)}
+                                                className={`p-3 rounded-2xl border text-left transition-all ${meta.containerClass}`}
+                                            >
+                                                <div className="flex items-center justify-between mb-1">
+                                                    {meta.isApproved ? (
+                                                        slot.isCamera ? (
+                                                            <Camera size={14} className={meta.iconClass} />
+                                                        ) : (
+                                                            <CheckCircle2 size={14} className={meta.iconClass} />
+                                                        )
+                                                    ) : (
+                                                        <AlertCircle size={14} className={meta.iconClass} />
+                                                    )}
+                                                    {slot.url && <ExternalLink size={12} className={meta.iconClass} />}
+                                                </div>
+                                                <p className="text-[11px] font-extrabold text-[#101b0d]">{slot.title}</p>
+                                                <p className={`text-[10px] ${meta.isRejected ? 'font-bold text-red-700' : 'text-gray-500'}`}>
+                                                    {meta.label}
+                                                </p>
+                                            </button>
+                                        );
+                                    })}
                                 </div>
 
                                 {/* Fleet Manager Note */}
@@ -312,7 +342,11 @@ export default function DocumentsReviewPanel({
                                         size="sm"
                                         variant="outline"
                                         disabled={busyKey === `status-${d.id}`}
-                                        onClick={() => void handleToggleMembership(d)}
+                                        onClick={() =>
+                                            membership === 'SUSPENDED'
+                                                ? void handleToggleMembership(d)
+                                                : setConfirmToggleDriver(d)
+                                        }
                                         className={`h-9 rounded-full text-xs font-extrabold ${
                                             membership === 'SUSPENDED'
                                                 ? 'border-[#10d772] text-[#0a9e52]'
@@ -372,6 +406,21 @@ export default function DocumentsReviewPanel({
                 loading={preview.loading}
                 error={preview.error}
                 onClose={() => setPreview((curr) => ({ ...curr, open: false }))}
+            />
+
+            <FleetConfirmDialog
+                open={Boolean(confirmToggleDriver)}
+                title="Suspender motorista da frota"
+                description={`Tem a certeza de que pretende suspender ${confirmToggleDriver ? getDriverFullName(confirmToggleDriver) : 'este motorista'}? Enquanto suspenso, não poderá ficar online pela frota.`}
+                confirmLabel="Suspender"
+                loading={Boolean(confirmToggleDriver && busyKey === `status-${confirmToggleDriver.id}`)}
+                onConfirm={() => {
+                    if (!confirmToggleDriver) return;
+                    const target = confirmToggleDriver;
+                    setConfirmToggleDriver(null);
+                    void handleToggleMembership(target);
+                }}
+                onCancel={() => setConfirmToggleDriver(null)}
             />
         </div>
     );

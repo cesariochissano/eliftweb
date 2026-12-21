@@ -68,12 +68,16 @@ export default function AdminFleets() {
         setFeedback(null);
 
         try {
-            const { error } = await supabase
+            const { data, error } = await supabase
                 .from('fleets')
                 .update({ status: newStatus })
-                .eq('id', confirmToggleFleet.id);
+                .eq('id', confirmToggleFleet.id)
+                .select('id');
 
             if (error) throw error;
+            if (!data || data.length === 0) {
+                throw new Error('Sem permissão para alterar o estado desta frota.');
+            }
             setFleets((prev) =>
                 prev.map((f) => (f.id === confirmToggleFleet.id ? { ...f, status: newStatus } : f))
             );
@@ -223,10 +227,16 @@ export default function AdminFleets() {
                                                     className={`inline-flex px-2.5 py-1 rounded-full text-[10px] font-black uppercase ${
                                                         fleet.status === 'SUSPENDED'
                                                             ? 'bg-red-100 text-red-700'
-                                                            : 'bg-[#10d772]/15 text-[#0a9e52]'
+                                                            : fleet.status === 'PENDING'
+                                                              ? 'bg-amber-100 text-amber-800'
+                                                              : 'bg-[#10d772]/15 text-[#0a9e52]'
                                                     }`}
                                                 >
-                                                    {fleet.status === 'SUSPENDED' ? 'Suspensa' : 'Activa'}
+                                                    {fleet.status === 'SUSPENDED'
+                                                        ? 'Suspensa'
+                                                        : fleet.status === 'PENDING'
+                                                          ? 'Pendente'
+                                                          : 'Activa'}
                                                 </span>
                                             </td>
                                             <td className="p-4 text-right">
@@ -246,13 +256,17 @@ export default function AdminFleets() {
                                                         size="sm"
                                                         disabled={busyId === fleet.id}
                                                         className={`rounded-full text-[11px] font-extrabold h-8 ${
-                                                            fleet.status === 'SUSPENDED'
-                                                                ? 'border-[#10d772] text-[#0a9e52]'
-                                                                : 'border-red-200 text-red-600 hover:bg-red-50'
+                                                            fleet.status === 'ACTIVE'
+                                                                ? 'border-red-200 text-red-600 hover:bg-red-50'
+                                                                : 'border-[#10d772] text-[#0a9e52]'
                                                         }`}
                                                         onClick={() => setConfirmToggleFleet(fleet)}
                                                     >
-                                                        {fleet.status === 'SUSPENDED' ? 'Reactivar' : 'Suspender'}
+                                                        {fleet.status === 'ACTIVE'
+                                                            ? 'Suspender'
+                                                            : fleet.status === 'PENDING'
+                                                              ? 'Aprovar'
+                                                              : 'Reactivar'}
                                                     </Button>
                                                 </div>
                                             </td>
@@ -283,10 +297,16 @@ export default function AdminFleets() {
                                         className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase ${
                                             fleet.status === 'SUSPENDED'
                                                 ? 'bg-red-100 text-red-700'
-                                                : 'bg-[#10d772]/15 text-[#0a9e52]'
+                                                : fleet.status === 'PENDING'
+                                                  ? 'bg-amber-100 text-amber-800'
+                                                  : 'bg-[#10d772]/15 text-[#0a9e52]'
                                         }`}
                                     >
-                                        {fleet.status === 'SUSPENDED' ? 'Suspensa' : 'Activa'}
+                                        {fleet.status === 'SUSPENDED'
+                                            ? 'Suspensa'
+                                            : fleet.status === 'PENDING'
+                                              ? 'Pendente'
+                                              : 'Activa'}
                                     </span>
                                 </div>
                                 <div className="flex items-center gap-4 text-xs font-bold text-gray-600">
@@ -312,9 +332,9 @@ export default function AdminFleets() {
                                         variant="outline"
                                         size="sm"
                                         className={`flex-1 rounded-full text-xs font-extrabold ${
-                                            fleet.status === 'SUSPENDED'
-                                                ? 'border-[#10d772] text-[#0a9e52]'
-                                                : 'border-red-200 text-red-600'
+                                            fleet.status === 'ACTIVE'
+                                                ? 'border-red-200 text-red-600'
+                                                : 'border-[#10d772] text-[#0a9e52]'
                                         }`}
                                         onClick={() => setConfirmToggleFleet(fleet)}
                                     >

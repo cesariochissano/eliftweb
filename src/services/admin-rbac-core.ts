@@ -189,12 +189,13 @@ export function buildFallbackAdminAccessFromRole(role?: string | null): AdminAcc
         };
     }
     if (role === 'SERVICE_ADMIN') {
+        // Fail-closed until get_my_admin_access confirms exact delegated modules
         return {
             isAdmin: true,
             tier: 'MANAGER',
-            accessPreset: 'OPERATIONS',
-            permissions: [...ALL_ADMIN_MODULES],
-            isActive: true,
+            accessPreset: null,
+            permissions: [],
+            isActive: false,
         };
     }
     return {

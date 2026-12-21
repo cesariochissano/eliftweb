@@ -45,16 +45,21 @@ interface AssignmentVehicleJoin {
 
 const CANCEL_REASONS = [
     { id: 'driver_delay', label: 'Motorista a demorar muito' },
+    { id: 'unable_to_contact', label: 'Não consegui contactar o motorista' },
     { id: 'wrong_pickup', label: 'Local de recolha errado' },
+    { id: 'driver_asked_cancel', label: 'Motorista pediu para cancelar' },
     { id: 'passenger_changed_mind', label: 'Mudei de planos' },
 ];
 
 const CANCELLATION_LABELS: Record<string, string> = {
     passenger_changed_mind: 'Cancelada pelo passageiro.',
     driver_delay: 'Cancelada por demora na chegada.',
+    unable_to_contact: 'Cancelada por impossibilidade de contacto.',
     wrong_pickup: 'Cancelada devido ao ponto de recolha.',
+    driver_asked_cancel: 'Cancelada a pedido do motorista.',
     driver_cancelled: 'O motorista cancelou a viagem.',
     no_drivers_available: 'Nenhum motorista disponível neste momento.',
+    other_reason: 'Cancelada pelo passageiro.',
 };
 
 const QUICK_COMPLIMENTS = [
@@ -106,6 +111,8 @@ export function TripActiveView({
     } = useTripStore();
 
     const [showCancelOptions, setShowCancelOptions] = useState(false);
+    const [showOtherCancelInput, setShowOtherCancelInput] = useState(false);
+    const [otherCancelReason, setOtherCancelReason] = useState('');
     const [cancelError, setCancelError] = useState<string | null>(null);
     const [isChangingService, setIsChangingService] = useState(false);
     const cancelSectionRef = useRef<HTMLDivElement | null>(null);
@@ -245,12 +252,89 @@ export function TripActiveView({
                 onRequestSheetExpand?.(true);
                 return;
             }
+            setShowOtherCancelInput(false);
+            setOtherCancelReason('');
             onRequestSheetExpand?.(false);
             if (useTripStore.getState().status === 'IDLE') onTripEnded();
         } catch {
             setCancelError('Não foi possível cancelar a viagem. Verifique a ligação e tente novamente.');
             onRequestSheetExpand?.(true);
         }
+    };
+
+    const renderCancelReasonsPicker = (disabled: boolean) => {
+        if (!showCancelOptions) return null;
+        return (
+            <div ref={cancelSectionRef} className="bg-[#f7f8f6] border border-gray-200/90 rounded-2xl p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-extrabold text-[#101b0d]">Motivo do cancelamento:</p>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setShowCancelOptions(false);
+                            setShowOtherCancelInput(false);
+                            onRequestSheetExpand?.(false);
+                        }}
+                        aria-label="Fechar motivos de cancelamento"
+                        className="text-gray-400 hover:text-[#101b0d]"
+                    >
+                        <X size={16} />
+                    </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                    {CANCEL_REASONS.map((item) => (
+                        <button
+                            key={item.id}
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => void handleCancel(item.id)}
+                            className="px-3 py-1.5 rounded-full bg-white border border-gray-200 text-xs font-bold text-[#101b0d] hover:border-[#101b0d] hover:bg-[#101b0d] hover:text-white transition-colors disabled:opacity-50"
+                        >
+                            {item.label}
+                        </button>
+                    ))}
+                    <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => setShowOtherCancelInput((prev) => !prev)}
+                        className={`px-3 py-1.5 rounded-full border text-xs font-bold transition-colors disabled:opacity-50 ${
+                            showOtherCancelInput
+                                ? 'bg-[#101b0d] text-white border-[#101b0d]'
+                                : 'bg-white border-gray-200 text-gray-700 hover:border-[#101b0d]'
+                        }`}
+                    >
+                        Outro motivo
+                    </button>
+                </div>
+
+                {showOtherCancelInput && (
+                    <div className="flex items-center gap-2 pt-1">
+                        <input
+                            type="text"
+                            maxLength={120}
+                            value={otherCancelReason}
+                            onChange={(e) => setOtherCancelReason(e.target.value)}
+                            placeholder="Escreva brevemente o motivo..."
+                            className="flex-1 h-9 rounded-xl bg-white border border-gray-200 px-3 text-xs font-medium text-[#101b0d] outline-none focus:border-[#10d772]"
+                        />
+                        <button
+                            type="button"
+                            disabled={disabled}
+                            onClick={() =>
+                                void handleCancel(
+                                    otherCancelReason.trim()
+                                        ? `Outro: ${otherCancelReason.trim()}`
+                                        : 'other_reason'
+                                )
+                            }
+                            className="h-9 px-3.5 rounded-xl bg-[#101b0d] text-white text-xs font-bold shrink-0 disabled:opacity-45"
+                        >
+                            Confirmar
+                        </button>
+                    </div>
+                )}
+            </div>
+        );
     };
 
     const handleChangeServiceClick = async () => {
@@ -635,37 +719,7 @@ export function TripActiveView({
                     </div>
 
                     {/* Cancel reasons picker (auto-expanded when opened) */}
-                    {showCancelOptions && (
-                        <div ref={cancelSectionRef} className="bg-red-50/70 border border-red-100 rounded-2xl p-3 space-y-2">
-                            <div className="flex items-center justify-between">
-                                <p className="text-xs font-bold text-red-700">Motivo do cancelamento:</p>
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setShowCancelOptions(false);
-                                        onRequestSheetExpand?.(false);
-                                    }}
-                                    aria-label="Fechar motivos de cancelamento"
-                                    className="text-gray-400 hover:text-gray-700"
-                                >
-                                    <X size={16} />
-                                </button>
-                            </div>
-                            <div className="flex flex-wrap gap-1.5">
-                                {CANCEL_REASONS.map((item) => (
-                                    <button
-                                        key={item.id}
-                                        type="button"
-                                        disabled={busyAction}
-                                        onClick={() => void handleCancel(item.id)}
-                                        className="px-3 py-1.5 rounded-xl bg-white border border-red-200 text-xs font-bold text-red-600 hover:bg-red-500 hover:text-white transition-colors disabled:opacity-50"
-                                    >
-                                        {item.label}
-                                    </button>
-                                ))}
-                            </div>
-                        </div>
-                    )}
+                    {renderCancelReasonsPicker(busyAction)}
 
                     {cancelError && <p role="alert" className="text-xs font-semibold text-red-600">{cancelError}</p>}
                     {shareFeedback && <p role="status" className="text-xs font-semibold text-gray-600">{shareFeedback}</p>}
@@ -968,37 +1022,7 @@ export function TripActiveView({
                 </div>
 
                 {/* Cancel options picker */}
-                {showCancelOptions && (
-                    <div ref={cancelSectionRef} className="bg-red-50/70 border border-red-100 rounded-2xl p-3 space-y-2">
-                        <div className="flex items-center justify-between">
-                            <p className="text-xs font-bold text-red-700">Motivo do cancelamento:</p>
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    setShowCancelOptions(false);
-                                    onRequestSheetExpand?.(false);
-                                }}
-                                aria-label="Fechar motivos de cancelamento"
-                                className="text-gray-400 hover:text-gray-700"
-                            >
-                                <X size={16} />
-                            </button>
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                            {CANCEL_REASONS.map((item) => (
-                                <button
-                                    key={item.id}
-                                    type="button"
-                                    disabled={isActionLoading}
-                                    onClick={() => void handleCancel(item.id)}
-                                    className="px-3 py-1.5 rounded-xl bg-white border border-red-200 text-xs font-bold text-red-600 hover:bg-red-500 hover:text-white transition-colors disabled:opacity-50"
-                                >
-                                    {item.label}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-                )}
+                {renderCancelReasonsPicker(isActionLoading)}
 
                 {cancelError && <p role="alert" className="text-xs font-semibold text-red-600">{cancelError}</p>}
                 {shareFeedback && <p role="status" className="text-xs font-semibold text-gray-600">{shareFeedback}</p>}
@@ -1028,7 +1052,7 @@ export function TripActiveView({
                     type="button"
                     disabled={isActionLoading}
                     onClick={toggleCancelOptions}
-                    className="flex-1 h-11 bg-red-50/75 border border-red-200/80 hover:bg-red-100 text-red-700 rounded-full text-xs font-extrabold flex items-center justify-center gap-1.5 active:scale-95 transition-all disabled:opacity-60"
+                    className="flex-1 h-11 bg-[#f7f8f6] border border-gray-200/80 hover:bg-gray-200/70 text-[#101b0d] rounded-full text-xs font-extrabold flex items-center justify-center gap-1.5 active:scale-95 transition-all disabled:opacity-60"
                 >
                     <X size={15} />
                     {showCancelOptions ? 'Fechar opções' : 'Cancelar viagem'}

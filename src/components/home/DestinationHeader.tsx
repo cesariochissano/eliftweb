@@ -1,16 +1,19 @@
 
 
+import { Plus } from 'lucide-react';
+
 interface DestinationHeaderProps {
     origin: string;
     destination: string;
     onEditOrigin: () => void;
     onEditDestination: () => void;
+    onQuickEdit?: () => void;
 }
 
-export default function DestinationHeader({ origin, destination, onEditOrigin, onEditDestination }: DestinationHeaderProps) {
+export default function DestinationHeader({ origin, destination, onEditOrigin, onEditDestination, onQuickEdit }: DestinationHeaderProps) {
     return (
-        <div className="bg-white rounded-2xl p-4 shadow-[0_2px_8px_rgba(0,0,0,0.04)] border border-gray-100 mb-6">
-            <div className="flex items-center justify-between">
+        <div className="bg-white rounded-2xl p-4 shadow-[0_2px_8px_rgba(0,0,0,0.04)] border border-gray-100 mb-4">
+            <div className="flex items-center justify-between gap-2">
 
                 {/* Timeline & Addresses */}
                 <div className="flex items-stretch gap-4 flex-1">
@@ -55,18 +58,35 @@ export default function DestinationHeader({ origin, destination, onEditOrigin, o
                             </button>
                         </div>
                         <div className="flex items-center justify-between gap-2">
-                            <div className="flex min-w-0 flex-col">
-                                <span className="text-[10px] uppercase tracking-wider text-gray-400 font-semibold mb-0.5">Destino</span>
-                                <span className="text-sm font-bold text-gray-900 line-clamp-1">{destination}</span>
-                            </div>
                             <button
                                 type="button"
                                 onClick={onEditDestination}
-                                aria-label="Editar destino"
-                                className="shrink-0 px-3 py-1.5 bg-green-50 text-[#10d772] text-xs font-bold rounded-lg hover:bg-green-100 transition-colors"
+                                className="flex min-w-0 flex-1 flex-col text-left hover:opacity-80 transition-opacity"
                             >
-                                EDITAR
+                                <span className="text-[10px] uppercase tracking-wider text-gray-400 font-semibold mb-0.5">Destino</span>
+                                <span className="text-sm font-bold text-gray-900 line-clamp-1">{destination}</span>
                             </button>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                    type="button"
+                                    onClick={onEditDestination}
+                                    aria-label="Editar destino"
+                                    className="px-3 py-1.5 bg-green-50 text-[#10d772] text-xs font-bold rounded-lg hover:bg-green-100 transition-colors"
+                                >
+                                    EDITAR
+                                </button>
+                                {onQuickEdit && (
+                                    <button
+                                        type="button"
+                                        onClick={onQuickEdit}
+                                        aria-label="Adicionar ou configurar viagem"
+                                        title="Editar local, passageiro ou favoritos"
+                                        className="w-8 h-8 rounded-full bg-[#f7f8f6] hover:bg-[#10d772]/20 border border-gray-200/80 text-[#101b0d] flex items-center justify-center transition-colors"
+                                    >
+                                        <Plus size={15} />
+                                    </button>
+                                )}
+                            </div>
                         </div>
                     </div>
                 </div>

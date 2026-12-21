@@ -28,6 +28,7 @@ export default function GaragesPanel({ fleet, garages, vehicles, onRefresh }: Ga
     const [saving, setSaving] = useState(false);
     const [deletingGarage, setDeletingGarage] = useState<FleetGarageRecord | null>(null);
     const [feedback, setFeedback] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
+    const [modalError, setModalError] = useState<string | null>(null);
 
     const vehiclesCountByGarage = useMemo(() => {
         const counts = new Map<string, number>();
@@ -48,6 +49,7 @@ export default function GaragesPanel({ fleet, garages, vehicles, onRefresh }: Ga
         setContactPhone(fleet.phone ?? '');
         setIsActive(true);
         setPickedCoord(null);
+        setModalError(null);
         setModalOpen(true);
     };
 
@@ -64,6 +66,7 @@ export default function GaragesPanel({ fleet, garages, vehicles, onRefresh }: Ga
                 ? { lat: g.lat, lng: g.lng }
                 : null
         );
+        setModalError(null);
         setModalOpen(true);
     };
 
@@ -72,6 +75,7 @@ export default function GaragesPanel({ fleet, garages, vehicles, onRefresh }: Ga
         if (!name.trim() || saving) return;
         setSaving(true);
         setFeedback(null);
+        setModalError(null);
         try {
             await FleetService.upsertGarage(
                 fleet.id,
@@ -88,15 +92,18 @@ export default function GaragesPanel({ fleet, garages, vehicles, onRefresh }: Ga
                 editingId ?? undefined
             );
             setModalOpen(false);
+            setModalError(null);
             setFeedback({
                 type: 'ok',
                 text: editingId ? 'Garagem actualizada.' : 'Garagem registada na frota.',
             });
             await onRefresh();
         } catch (err) {
+            const msg = err instanceof Error ? err.message : 'Erro ao guardar garagem.';
+            setModalError(msg);
             setFeedback({
                 type: 'error',
-                text: err instanceof Error ? err.message : 'Erro ao guardar garagem.',
+                text: msg,
             });
         } finally {
             setSaving(false);
@@ -276,6 +283,13 @@ export default function GaragesPanel({ fleet, garages, vehicles, onRefresh }: Ga
                             </button>
                         </div>
 
+                        {modalError && (
+                            <FleetFeedbackBanner
+                                feedback={{ type: 'error', text: modalError }}
+                                onDismiss={() => setModalError(null)}
+                            />
+                        )}
+
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
                                 <label className="text-xs font-bold text-[#101b0d] block mb-1">Nome da Base *</label>
@@ -346,13 +360,12 @@ export default function GaragesPanel({ fleet, garages, vehicles, onRefresh }: Ga
                                     </button>
                                 )}
                             </div>
-                            <div className="h-44 rounded-2xl overflow-hidden border border-gray-200 relative">
+                            <div className="h-52 rounded-2xl overflow-hidden border border-gray-200 relative">
                                 <MapErrorBoundary compact>
                                     <MapComponent
                                         userLocation={pickedCoord ?? { lat: -25.9692, lng: 32.5732 }}
                                         pickingLocation={pickedCoord}
                                         onMapClick={(lat, lng) => setPickedCoord({ lat, lng })}
-                                        previewMode
                                     />
                                 </MapErrorBoundary>
                             </div>

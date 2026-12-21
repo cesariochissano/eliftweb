@@ -4,8 +4,14 @@ import {
     parseTripDistance,
     parseTripDuration,
     parseTripMoney,
+    validateGuestRiderInput,
+    validateRouteSetupStep,
     validateTripRequest
 } from '../src/services/trip-request.validation.ts';
+import {
+    ELIFT_LEGAL_SECTIONS,
+    resolveLegalSection
+} from '../src/pages/terms-sections.ts';
 
 const validRequest = {
     origin: 'Baixa, Maputo',
@@ -56,4 +62,47 @@ test('rejects incomplete, invalid-fare, invalid-service, and invalid guest-rider
         validateTripRequest({ ...validRequest, guestName: 'Ana Mabunda', guestPhone: '84 123 4567', notes: 'Portão verde' }),
         null
     );
+});
+
+test('validateRouteSetupStep gates Continuar transition on valid pickup, destination, and optional guest rider', () => {
+    const validPickup = { lat: -25.9692, lng: 32.5732, address: 'Baixa' };
+    const validDest = { lat: -25.9122, lng: 32.6347, address: 'Costa do Sol' };
+
+    assert.match(validateRouteSetupStep({ pickup: null, destination: validDest }) || '', /partida válido/);
+    assert.match(validateRouteSetupStep({ pickup: validPickup, destination: null }) || '', /destino para continuar/);
+    assert.equal(validateRouteSetupStep({ pickup: validPickup, destination: validDest }), null);
+
+    assert.match(
+        validateGuestRiderInput({ enabled: true, name: 'A', phone: '841234567' }) || '',
+        /nome de quem vai viajar/
+    );
+    assert.match(
+        validateRouteSetupStep({
+            pickup: validPickup,
+            destination: validDest,
+            guestRider: { enabled: true, name: 'Maria', phone: '000' }
+        }) || '',
+        /telemóvel válido/
+    );
+    assert.equal(
+        validateRouteSetupStep({
+            pickup: validPickup,
+            destination: validDest,
+            guestRider: { enabled: true, name: 'Maria Sithole', phone: '+258 84 123 4567', notes: 'Portão verde' }
+        }),
+        null
+    );
+});
+
+test('legal center resolves structured eLift sections safely', () => {
+    assert.equal(ELIFT_LEGAL_SECTIONS.length, 4);
+    assert.deepEqual(
+        ELIFT_LEGAL_SECTIONS.map((s) => s.id),
+        ['termos', 'privacidade', 'seguranca', 'protecao']
+    );
+    assert.equal(resolveLegalSection('privacidade'), 'privacidade');
+    assert.equal(resolveLegalSection('SEGURANCA'), 'seguranca');
+    assert.equal(resolveLegalSection('protecao'), 'protecao');
+    assert.equal(resolveLegalSection('desconhecido'), 'termos');
+    assert.equal(resolveLegalSection(null), 'termos');
 });

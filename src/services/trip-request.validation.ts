@@ -81,6 +81,42 @@ export function normalizeGuestPhone(raw: string): string | null {
     return null;
 }
 
+export function validateGuestRiderInput(input: {
+    enabled: boolean;
+    name: string;
+    phone: string;
+    notes?: string;
+}): string | null {
+    if (!input.enabled) return null;
+    if (input.name.trim().length < 2) {
+        return 'Indique o nome de quem vai viajar (mín. 2 caracteres).';
+    }
+    if (!normalizeGuestPhone(input.phone)) {
+        return 'Indique um número de telemóvel válido para o passageiro (+258 8X XXX XXXX).';
+    }
+    if ((input.notes?.trim().length ?? 0) > 160) {
+        return 'A nota de recolha não pode ultrapassar 160 caracteres.';
+    }
+    return null;
+}
+
+export function validateRouteSetupStep(input: {
+    pickup: { lat: number; lng: number; address?: string } | null;
+    destination: { lat: number; lng: number; address?: string } | null;
+    guestRider?: { enabled: boolean; name: string; phone: string; notes?: string };
+}): string | null {
+    if (!input.pickup || !GeoService.isValidCoordinates(input.pickup.lat, input.pickup.lng)) {
+        return 'Defina um local de partida válido.';
+    }
+    if (!input.destination || !GeoService.isValidCoordinates(input.destination.lat, input.destination.lng)) {
+        return 'Seleccione o seu destino para continuar.';
+    }
+    if (input.guestRider) {
+        return validateGuestRiderInput(input.guestRider);
+    }
+    return null;
+}
+
 export function validateTripRequest(input: TripRequestValidationInput): string | null {
     if (!input.origin?.trim() || !input.destination?.trim()) {
         return 'Seleccione a origem e o destino da viagem.';

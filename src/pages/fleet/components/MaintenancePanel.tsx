@@ -57,6 +57,7 @@ export default function MaintenancePanel({
     const [saving, setSaving] = useState(false);
     const [deletingItem, setDeletingItem] = useState<FleetMaintenanceRecord | null>(null);
     const [feedback, setFeedback] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
+    const [modalError, setModalError] = useState<string | null>(null);
 
     const vehicleById = useMemo(() => {
         const m = new Map<string, FleetVehicleRecord>();
@@ -88,6 +89,7 @@ export default function MaintenancePanel({
         setScheduledDate('');
         setNotes('');
         setSyncVehicleStatus(true);
+        setModalError(null);
         setModalOpen(true);
     };
 
@@ -102,6 +104,7 @@ export default function MaintenancePanel({
         setScheduledDate(m.scheduled_date ?? '');
         setNotes(m.notes ?? '');
         setSyncVehicleStatus(true);
+        setModalError(null);
         setModalOpen(true);
     };
 
@@ -110,6 +113,7 @@ export default function MaintenancePanel({
         if (!vehicleId || !title.trim() || saving) return;
         setSaving(true);
         setFeedback(null);
+        setModalError(null);
         try {
             const parsedOdo = odometerKm.trim() ? Number.parseInt(odometerKm, 10) : null;
             await FleetService.upsertMaintenance(
@@ -128,15 +132,18 @@ export default function MaintenancePanel({
                 editingId ?? undefined
             );
             setModalOpen(false);
+            setModalError(null);
             setFeedback({
                 type: 'ok',
                 text: editingId ? 'Manutenção actualizada.' : 'Ordem de manutenção registada.',
             });
             await onRefresh();
         } catch (err) {
+            const msg = err instanceof Error ? err.message : 'Erro ao guardar manutenção.';
+            setModalError(msg);
             setFeedback({
                 type: 'error',
-                text: err instanceof Error ? err.message : 'Erro ao guardar manutenção.',
+                text: msg,
             });
         } finally {
             setSaving(false);
@@ -329,6 +336,13 @@ export default function MaintenancePanel({
                             </button>
                         </div>
 
+                        {modalError && (
+                            <FleetFeedbackBanner
+                                feedback={{ type: 'error', text: modalError }}
+                                onDismiss={() => setModalError(null)}
+                            />
+                        )}
+
                         <div>
                             <label className="text-xs font-bold text-[#101b0d] block mb-1">Viatura *</label>
                             <select
@@ -386,7 +400,7 @@ export default function MaintenancePanel({
                             </div>
                         </div>
 
-                        <div className="grid grid-cols-3 gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                             <div>
                                 <label className="text-xs font-bold text-[#101b0d] block mb-1">Custo (MT)</label>
                                 <Input
@@ -438,7 +452,7 @@ export default function MaintenancePanel({
                             />
                             <span className="font-semibold text-[#101b0d]">
                                 <CheckCircle2 size={12} className="inline mr-1 text-[#0a9e52]" />
-                                Alternar automaticamente estado da viatura (`Em Manutenção` quando em oficina; `Activa` ao concluir)
+                                Alternar estado da viatura automaticamente (Em Manutenção quando em oficina; regressa a Activa apenas se estava em manutenção)
                             </span>
                         </label>
 

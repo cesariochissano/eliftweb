@@ -69,8 +69,11 @@ export interface FleetDriverRow {
     service_type: EliftServiceType | string;
     document_status: DriverDocumentStatus | string;
     license_url: string | null;
+    license_status?: string | null;
     id_card_url: string | null;
+    id_card_status?: string | null;
     vehicle_photo_url: string | null;
+    vehicle_photo_status?: string | null;
     vehicle_make: string | null;
     vehicle_model: string | null;
     vehicle_plate: string | null;
@@ -273,4 +276,5 @@ export interface FleetSnapshot {
     maintenance: FleetMaintenanceRecord[];
     garages: FleetGarageRecord[];
     settlements: FleetSettlementRecord[];
+    loadWarnings?: string[];
 }

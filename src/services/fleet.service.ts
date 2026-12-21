@@ -234,8 +234,11 @@ export const FleetService = {
                     service_type,
                     document_status,
                     license_url,
+                    license_status,
                     id_card_url,
+                    id_card_status,
                     vehicle_photo_url,
+                    vehicle_photo_status,
                     vehicle_make,
                     vehicle_model,
                     vehicle_plate,
@@ -245,7 +248,7 @@ export const FleetService = {
                     fleet_membership_status,
                     fleet_joined_at,
                     fleet_doc_note,
-                    profiles:id (
+                    profiles!drivers_id_fkey (
                         first_name,
                         last_name,
                         phone,
@@ -327,18 +330,26 @@ export const FleetService = {
                 .limit(100),
         ]);
 
-        const firstError =
-            driversRes.error ||
-            vehiclesRes.error ||
-            assignmentsRes.error ||
-            tripsRes.error ||
-            txRes.error ||
-            maintenanceRes.error ||
-            garagesRes.error ||
-            settlementsRes.error;
-
-        if (firstError) {
-            throw new Error(formatSupabaseError(firstError, 'Erro ao carregar os dados operacionais da frota.'));
+        const warnings: string[] = [];
+        const checks: Array<[string, { error: unknown }]> = [
+            ['motoristas', driversRes],
+            ['viaturas', vehiclesRes],
+            ['atribuições', assignmentsRes],
+            ['viagens', tripsRes],
+            ['transacções', txRes],
+            ['manutenções', maintenanceRes],
+            ['garagens', garagesRes],
+            ['acertos financeiros', settlementsRes],
+        ];
+        for (const [label, res] of checks) {
+            if (res.error) {
+                warnings.push(
+                    `${label}: ${formatSupabaseError(res.error, 'Erro ao carregar dados.')}`
+                );
+            }
+        }
+        if (warnings.length === checks.length) {
+            throw new Error(warnings[0] || 'Erro ao carregar os dados operacionais da frota.');
         }
 
         const normalizeNested = <T>(val: T | T[] | null | undefined): T | null =>
@@ -359,8 +370,11 @@ export const FleetService = {
                 service_type: normalizeEliftServiceType(typeof row.service_type === 'string' ? row.service_type : null),
                 document_status: typeof row.document_status === 'string' ? row.document_status : 'INCOMPLETE',
                 license_url: typeof row.license_url === 'string' ? row.license_url : null,
+                license_status: typeof row.license_status === 'string' ? row.license_status : null,
                 id_card_url: typeof row.id_card_url === 'string' ? row.id_card_url : null,
+                id_card_status: typeof row.id_card_status === 'string' ? row.id_card_status : null,
                 vehicle_photo_url: typeof row.vehicle_photo_url === 'string' ? row.vehicle_photo_url : null,
+                vehicle_photo_status: typeof row.vehicle_photo_status === 'string' ? row.vehicle_photo_status : null,
                 vehicle_make: typeof row.vehicle_make === 'string' ? row.vehicle_make : null,
                 vehicle_model: typeof row.vehicle_model === 'string' ? row.vehicle_model : null,
                 vehicle_plate: typeof row.vehicle_plate === 'string' ? row.vehicle_plate : null,
@@ -465,6 +479,7 @@ export const FleetService = {
                 settled_at: String(s.settled_at ?? ''),
                 created_at: String(s.created_at ?? ''),
             })) satisfies FleetSettlementRecord[],
+            loadWarnings: warnings,
         };
     },
 
@@ -608,11 +623,21 @@ export const FleetService = {
         }
 
         if (input.syncVehicleStatus) {
-            const nextVehicleStatus: VehicleStatus = input.status === 'IN_PROGRESS' ? 'MAINTENANCE' : 'ACTIVE';
-            await supabase
-                .from('vehicles')
-                .update({ status: nextVehicleStatus })
-                .eq('id', input.vehicle_id);
+            if (input.status === 'IN_PROGRESS') {
+                await supabase
+                    .from('vehicles')
+                    .update({ status: 'MAINTENANCE' })
+                    .eq('id', input.vehicle_id)
+                    .eq('fleet_id', fleetId);
+            } else if (input.status === 'DONE') {
+                // Only return to ACTIVE if currently in MAINTENANCE (never reactivate INACTIVE vehicles)
+                await supabase
+                    .from('vehicles')
+                    .update({ status: 'ACTIVE' })
+                    .eq('id', input.vehicle_id)
+                    .eq('fleet_id', fleetId)
+                    .eq('status', 'MAINTENANCE');
+            }
         }
     },
 

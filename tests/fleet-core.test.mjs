@@ -122,7 +122,10 @@ test('computes real fleet financial split in MZN for INDIVIDUAL and CORPORATE mo
         vehicles,
         assignments,
         trips,
-        maintenance: [{ id: 'm1', fleet_id: 'f1', vehicle_id: 'v1', title: 'Óleo', category: 'PREVENTIVE', status: 'DONE', cost_mzn: 20, odometer_km: null, scheduled_date: null, completed_at: null, notes: null, created_at: '', updated_at: '' }],
+        maintenance: [
+            { id: 'm1', fleet_id: 'f1', vehicle_id: 'v1', title: 'Óleo', category: 'PREVENTIVE', status: 'DONE', cost_mzn: 20, odometer_km: null, scheduled_date: null, completed_at: '2026-12-20T08:00:00.000Z', notes: null, created_at: '2026-12-20T07:00:00.000Z', updated_at: '' },
+            { id: 'm2', fleet_id: 'f1', vehicle_id: 'v1', title: 'Motor antigo', category: 'CORRECTIVE', status: 'DONE', cost_mzn: 900, odometer_km: null, scheduled_date: null, completed_at: '2026-10-01T08:00:00.000Z', notes: null, created_at: '2026-10-01T07:00:00.000Z', updated_at: '' },
+        ],
         settlements: [{ id: 's1', fleet_id: 'f1', driver_id: 'd1', direction: 'FLEET_TO_DRIVER', amount_mzn: 150, payment_method: 'CASH', period_start: null, period_end: null, reference: null, notes: null, recorded_by: 'u1', settled_at: '', created_at: '' }],
         period: 'today',
         now,

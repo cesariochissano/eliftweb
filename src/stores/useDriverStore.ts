@@ -118,7 +118,7 @@ export const useDriverStore = create<DriverState>()(
                     if (status) {
                         const { data: docCheck, error: docCheckErr } = await supabase
                             .from('drivers')
-                            .select('document_status')
+                            .select('document_status, fleet_id, fleet_membership_status')
                             .eq('id', user.id)
                             .maybeSingle();
                         const resolvedDoc =
@@ -133,6 +133,37 @@ export const useDriverStore = create<DriverState>()(
                                     'A sua documentação precisa de aprovação da equipa eLift para ficar Online. Verifique em Documentos & Viatura.',
                             });
                             return false;
+                        }
+                        if (!docCheckErr && docCheck?.fleet_id) {
+                            const membershipStatus =
+                                typeof docCheck.fleet_membership_status === 'string'
+                                    ? docCheck.fleet_membership_status.toUpperCase()
+                                    : 'ACTIVE';
+                            if (membershipStatus !== 'ACTIVE') {
+                                set({
+                                    isOnline: false,
+                                    isLocationTracking: false,
+                                    statusError:
+                                        membershipStatus === 'SUSPENDED'
+                                            ? 'O seu vínculo com a frota está suspenso. Contacte o gestor da sua frota.'
+                                            : 'Aguarde a aprovação do gestor da sua frota para ficar Online.',
+                                });
+                                return false;
+                            }
+                            const { data: fleetRow } = await supabase
+                                .from('fleets')
+                                .select('status')
+                                .eq('id', docCheck.fleet_id)
+                                .maybeSingle();
+                            if (fleetRow?.status && String(fleetRow.status).toUpperCase() !== 'ACTIVE') {
+                                set({
+                                    isOnline: false,
+                                    isLocationTracking: false,
+                                    statusError:
+                                        'A frota associada está temporariamente suspensa. Contacte o gestor ou o suporte eLift.',
+                                });
+                                return false;
+                            }
                         }
                     }
 

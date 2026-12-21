@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertCircle, ArrowLeft, Shield, X } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Plus, Shield, X } from 'lucide-react';
 
 import Map from '../../components/map/Map';
 import { MapErrorBoundary } from '../../components/map/MapErrorBoundary';
@@ -9,7 +9,6 @@ import { TripRequestForm } from '../../components/home/TripRequestForm';
 import { HomeDashboard } from '../../components/home/HomeDashboard';
 import type { RepeatTripPayload } from '../../components/home/RecentActivityList';
 import { TripActiveView } from '../../components/home/TripActiveView';
-import { QuickSavePlaceButton } from '../../components/home/QuickSavePlaceButton';
 import { HomeSkeleton } from '../../components/home/HomeSkeleton';
 import { ChatDrawer } from '../../components/ui/chat-drawer';
 import { UnifiedBottomSheet } from '../../components/ui/unified-bottom-sheet';
@@ -111,12 +110,18 @@ export default function HomePassenger() {
         }
         return null;
     });
-    const [activeInput, setActiveInput] = useState<'pickup' | 'destination' | null>(() => {
+    const [activeInput, setActiveInput] = useState<'pickup' | 'destination' | 'setup' | null>(() => {
         if (initialRepeatTrip && !(typeof initialRepeatTrip.destLat === 'number' && typeof initialRepeatTrip.destLng === 'number')) {
             return 'destination';
         }
         return null;
     });
+    const [isRouteConfirmed, setIsRouteConfirmed] = useState<boolean>(() => Boolean(
+        initialRepeatTrip
+        && typeof initialRepeatTrip.destLat === 'number'
+        && typeof initialRepeatTrip.destLng === 'number'
+        && GeoService.isValidCoordinates(initialRepeatTrip.destLat, initialRepeatTrip.destLng)
+    ));
     const [selectedService, setSelectedService] = useState(() => initialRepeatTrip?.serviceType || 'drive');
     const [sheetSnapIndex, setSheetSnapIndex] = useState(0);
     const [configuringPlaceSlot, setConfiguringPlaceSlot] = useState<'home' | 'work' | null>(null);
@@ -143,7 +148,6 @@ export default function HomePassenger() {
     const [isChatOpen, setIsChatOpen] = useState(false);
     const [isSosOpen, setIsSosOpen] = useState(false);
     const [permissionSheetOpen, setPermissionSheetOpen] = useState(false);
-    const [isQuickSaveOpen, setIsQuickSaveOpen] = useState(false);
     const isChatOpenRef = useRef(false);
     const [toast, setToast] = useState<{ visible: boolean; message: string; subMessage?: string; type: NotificationType }>({
         visible: false,
@@ -222,7 +226,7 @@ export default function HomePassenger() {
     const getSheetState = (): BottomSheetState => {
         if (status !== 'IDLE') return 'HIDDEN';
         if (mapPickTarget || configuringPlaceSlot || activeInput) return 'SEARCH';
-        if (destination) return 'SELECT';
+        if (destination && isRouteConfirmed) return 'SELECT';
         return 'ACTION';
     };
 
@@ -230,7 +234,11 @@ export default function HomePassenger() {
 
     const selectDestination = (dest: { lat: number; lng: number; address: string } | null) => {
         setDestination(dest);
-        if (dest) setSheetSnapIndex(0);
+        if (dest) {
+            setSheetSnapIndex(0);
+        } else {
+            setIsRouteConfirmed(false);
+        }
     };
 
     const openSearchFlow = (preSelectedService?: string) => {
@@ -239,6 +247,7 @@ export default function HomePassenger() {
         setMapPickTarget(null);
         setMapPickPreview(null);
         setMapPickSuggestedName('');
+        setIsRouteConfirmed(false);
         setSheetSnapIndex(0);
         setActiveInput('destination');
     };
@@ -248,6 +257,7 @@ export default function HomePassenger() {
         setConfiguringPlaceSlot(null);
         setMapPickTarget(null);
         setMapPickSuggestedName('');
+        setIsRouteConfirmed(true);
         selectDestination({
             lat: place.lat,
             lng: place.lng,
@@ -276,9 +286,11 @@ export default function HomePassenger() {
             typeof trip.destLng === 'number' &&
             GeoService.isValidCoordinates(trip.destLat, trip.destLng)
         ) {
+            setIsRouteConfirmed(true);
             selectDestination({ lat: trip.destLat, lng: trip.destLng, address: trip.destination });
             setActiveInput(null);
         } else {
+            setIsRouteConfirmed(false);
             setSheetSnapIndex(0);
             setActiveInput('destination');
         }
@@ -290,12 +302,14 @@ export default function HomePassenger() {
         setMapPickPreview(null);
         setMapPickSuggestedName('');
         setGuestRider({ enabled: false, name: '', phone: '', notes: '' });
+        setIsRouteConfirmed(false);
         setDestination(null);
         setActiveInput(null);
         setSheetSnapIndex(0);
     };
 
     const handleTripEnded = () => {
+        setIsRouteConfirmed(false);
         setDestination(null);
         setActiveInput(null);
         setGuestRider({ enabled: false, name: '', phone: '', notes: '' });
@@ -708,8 +722,15 @@ export default function HomePassenger() {
             return true;
         }
         if (configuringPlaceSlot) { setConfiguringPlaceSlot(null); setActiveInput(null); return true; }
-        if (activeInput) { setActiveInput(null); return true; }
-        if (destination && status === 'IDLE') { selectDestination(null); return true; }
+        if (activeInput) {
+            if (isRouteConfirmed && destination) {
+                setActiveInput(null);
+            } else {
+                handleDismiss();
+            }
+            return true;
+        }
+        if (destination && isRouteConfirmed && status === 'IDLE') { handleDismiss(); return true; }
         return false;
     }, hasActiveOverlay);
 
@@ -876,7 +897,7 @@ export default function HomePassenger() {
 
         if (activeInput === 'pickup') {
             setPickup({ lat, lng, address: 'A obter endereço...' });
-            setActiveInput(null);
+            setActiveInput(destination ? 'setup' : 'destination');
             const addr = await GeoService.reverseGeocode(lat, lng);
             setPickup(current => current?.lat === lat && current?.lng === lng
                 ? { ...current, address: addr }
@@ -885,8 +906,12 @@ export default function HomePassenger() {
         }
 
         if (currentSheetState === 'SEARCH' || currentSheetState === 'SELECT') {
-            selectDestination({ lat, lng, address: 'A obter endereço...' });
-            setActiveInput(null);
+            selectDestination({ lat: lat, lng: lng, address: 'A obter endereço...' });
+            if (currentSheetState === 'SEARCH') {
+                setActiveInput('setup');
+            } else {
+                setActiveInput(null);
+            }
             const addr = await GeoService.reverseGeocode(lat, lng);
             setDestination(current => current?.lat === lat && current?.lng === lng
                 ? { ...current, address: addr }
@@ -945,20 +970,21 @@ export default function HomePassenger() {
 
         if (mapPickTarget === 'pickup') {
             setPickup(chosen);
+            setActiveInput(destination ? 'setup' : 'destination');
         } else {
             selectDestination(chosen);
+            setActiveInput('setup');
         }
         setMapPickTarget(null);
         setMapPickPreview(null);
         setMapPickSuggestedName('');
-        setActiveInput(null);
     };
 
     const getMapPadding = () => {
         if (isDesktop) return 60;
         if (mapPickTarget) return configuringPlaceSlot ? 210 : 300;
         if (currentSheetState === 'SELECT') {
-            return sheetSnapIndex === 0 ? 375 : Math.round(window.innerHeight * 0.76);
+            return sheetSnapIndex === 0 ? 508 : Math.round(window.innerHeight * 0.80);
         }
         if (currentSheetState === 'SEARCH') return Math.round(window.innerHeight * 0.85);
         if (status === 'REQUESTING') return 310;
@@ -1100,6 +1126,12 @@ export default function HomePassenger() {
             destination={destination}
             activeInput={activeInput}
             setActiveInput={setActiveInput}
+            isRouteConfirmed={isRouteConfirmed}
+            onConfirmRoute={() => {
+                setIsRouteConfirmed(true);
+                setActiveInput(null);
+                setSheetSnapIndex(0);
+            }}
             initialService={selectedService}
             currentSnapIndex={sheetSnapIndex}
             userCoords={userCoords}
@@ -1214,13 +1246,9 @@ export default function HomePassenger() {
                             {renderMap()}
                         </div>
 
-                        {/* SCREEN 2 TOP FLOATING ROUTE BAR */}
+                        {/* SCREEN 3 TOP FLOATING ROUTE BAR */}
                         {currentSheetState === 'SELECT' && destination && (
-                            <div
-                                className={`absolute top-[max(12px,env(safe-area-inset-top))] left-3 right-3 flex items-center gap-2 md:max-w-[540px] md:mx-auto ${
-                                    isQuickSaveOpen ? 'z-[1020]' : 'z-[450]'
-                                }`}
-                            >
+                            <div className="absolute top-[max(12px,env(safe-area-inset-top))] left-3 right-3 z-[450] flex items-center gap-2 md:max-w-[540px] md:mx-auto">
                                 <button
                                     type="button"
                                     onClick={handleDismiss}
@@ -1230,37 +1258,34 @@ export default function HomePassenger() {
                                     <ArrowLeft size={18} />
                                 </button>
 
-                                <div className="flex-1 min-w-0 bg-white/95 backdrop-blur-sm border border-gray-200/80 shadow-md rounded-full px-3.5 py-2 flex items-center gap-1.5 text-xs font-bold text-[#101b0d]">
+                                <div className="flex-1 min-w-0 bg-white/95 backdrop-blur-sm border border-gray-200/80 shadow-md rounded-full pl-3.5 pr-1.5 py-1.5 flex items-center justify-between gap-2 text-xs font-bold text-[#101b0d]">
+                                    <div className="flex-1 min-w-0 flex items-center gap-1.5">
+                                        <button
+                                            type="button"
+                                            onClick={() => setActiveInput('pickup')}
+                                            className="truncate hover:text-[#0a9e52] transition-colors text-left"
+                                        >
+                                            {(pickup?.address || currentAddress).split(',')[0]}
+                                        </button>
+                                        <span className="text-gray-400 shrink-0">→</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => setActiveInput('destination')}
+                                            className="truncate hover:text-[#0a9e52] transition-colors text-left"
+                                        >
+                                            {destination.address.split(',')[0]}
+                                        </button>
+                                    </div>
                                     <button
                                         type="button"
-                                        onClick={() => setActiveInput('pickup')}
-                                        className="truncate hover:text-[#0a9e52] transition-colors text-left"
+                                        onClick={() => setActiveInput('setup')}
+                                        aria-label="Editar localização ou opções da viagem"
+                                        title="Editar local, passageiro ou guardar favorito"
+                                        className="w-7 h-7 rounded-full bg-[#f7f8f6] hover:bg-[#10d772]/20 border border-gray-200/80 text-[#101b0d] flex items-center justify-center shrink-0 active:scale-95 transition-colors"
                                     >
-                                        {(pickup?.address || currentAddress).split(',')[0]}
-                                    </button>
-                                    <span className="text-gray-400 shrink-0">→</span>
-                                    <button
-                                        type="button"
-                                        onClick={() => setActiveInput('destination')}
-                                        className="truncate hover:text-[#0a9e52] transition-colors text-left"
-                                    >
-                                        {destination.address.split(',')[0]}
+                                        <Plus size={15} />
                                     </button>
                                 </div>
-
-                                <QuickSavePlaceButton
-                                    destination={destination}
-                                    variant="floating"
-                                    onOpenChange={setIsQuickSaveOpen}
-                                    onSaved={(placeName, savedAddr) => {
-                                        setToast({
-                                            visible: true,
-                                            message: `${placeName} guardado!`,
-                                            subMessage: savedAddr,
-                                            type: 'success',
-                                        });
-                                    }}
-                                />
                             </div>
                         )}
 
@@ -1284,7 +1309,7 @@ export default function HomePassenger() {
                                 snapPoints={
                                     mapPickTarget ? (configuringPlaceSlot ? [210] : [300, 390]) :
                                         currentSheetState === 'SEARCH' ? [0.92] :
-                                            currentSheetState === 'SELECT' ? [360, 0.78] :
+                                            currentSheetState === 'SELECT' ? [502, 0.85] :
                                                 status === 'REQUESTING' ? [415, 0.78] :
                                                     status === 'ACCEPTED' ? [305, 0.74] :
                                                         status === 'ARRIVED' ? [370, 0.80] :

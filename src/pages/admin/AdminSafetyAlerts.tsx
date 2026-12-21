@@ -119,12 +119,16 @@ export default function AdminSafetyAlerts() {
         setActingId(alertId);
         setFeedback(null);
         try {
-            const { error } = await supabase
+            const { data, error } = await supabase
                 .from('safety_alerts')
                 .update({ status: nextStatus })
-                .eq('id', alertId);
+                .eq('id', alertId)
+                .select('id');
 
             if (error) throw error;
+            if (!data || data.length === 0) {
+                throw new Error('Sem permissão para actualizar este alerta ou alerta inexistente.');
+            }
             setAlerts((prev) => prev.map((a) => (a.id === alertId ? { ...a, status: nextStatus } : a)));
             setFeedback({
                 type: 'ok',
@@ -252,9 +256,19 @@ export default function AdminSafetyAlerts() {
                                                     {a.user_role === 'DRIVER' ? 'Motorista' : 'Passageiro'}
                                                 </span>
                                             </div>
-                                            <p className="text-xs text-gray-500 mt-0.5 flex items-center gap-1.5">
-                                                <Phone size={11} /> {a.userPhone} ·{' '}
-                                                {new Date(a.created_at).toLocaleString('pt-MZ')}
+                                            <p className="text-xs text-gray-500 mt-0.5 flex flex-wrap items-center gap-1.5">
+                                                <Phone size={11} />
+                                                {a.userPhone && /\d{7,}/.test(a.userPhone) ? (
+                                                    <a
+                                                        href={`tel:${a.userPhone.replace(/[^\d+]/g, '')}`}
+                                                        className="font-bold text-[#0a9e52] hover:underline"
+                                                    >
+                                                        {a.userPhone}
+                                                    </a>
+                                                ) : (
+                                                    <span>{a.userPhone}</span>
+                                                )}{' '}
+                                                · {new Date(a.created_at).toLocaleString('pt-MZ')}
                                             </p>
                                         </div>
                                     </div>

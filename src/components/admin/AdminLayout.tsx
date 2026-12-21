@@ -108,24 +108,28 @@ export default function AdminLayout() {
         const initialTimer = window.setTimeout(() => {
             void loadBadges();
         }, 0);
+        let debounceTimer: number | null = null;
+        const scheduleBadgeRefresh = () => {
+            if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+            debounceTimer = window.setTimeout(() => {
+                void loadBadges();
+            }, 600);
+        };
+        const pollTimer = window.setInterval(() => {
+            void loadBadges();
+        }, 60_000);
         const channel = supabase
             .channel('admin-badges-live')
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'safety_alerts' }, () => {
-                void loadBadges();
-            })
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'drivers' }, () => {
-                void loadBadges();
-            })
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'support_tickets' }, () => {
-                void loadBadges();
-            })
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, () => {
-                void loadBadges();
-            })
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'safety_alerts' }, scheduleBadgeRefresh)
+            .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'drivers' }, scheduleBadgeRefresh)
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'support_tickets' }, scheduleBadgeRefresh)
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, scheduleBadgeRefresh)
             .subscribe();
 
         return () => {
             window.clearTimeout(initialTimer);
+            if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+            window.clearInterval(pollTimer);
             void supabase.removeChannel(channel);
         };
     }, [loadBadges]);
@@ -325,7 +329,7 @@ export default function AdminLayout() {
             )}
 
             {/* Main Area */}
-            <main className="flex-1 min-w-0 flex flex-col pt-16 lg:pt-0">
+            <main className="flex-1 min-w-0 flex flex-col pt-[calc(64px+env(safe-area-inset-top))] lg:pt-0">
                 <div className="flex-1 p-4 sm:p-6 lg:p-8 pb-screen-safe max-w-7xl w-full mx-auto">
                     <Outlet />
                 </div>

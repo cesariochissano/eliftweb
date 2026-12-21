@@ -339,6 +339,16 @@ export function computeFleetFinancialSummary(params: {
 
     const maintenanceCost = (params.maintenance ?? [])
         .filter((m) => m.status === 'DONE' || m.status === 'IN_PROGRESS')
+        .filter((m) =>
+            isTripWithinPeriod(
+                {
+                    created_at: m.scheduled_date ?? m.created_at,
+                    completed_at: m.completed_at ?? null,
+                },
+                params.period,
+                now
+            )
+        )
         .reduce((acc, m) => acc + Number(m.cost_mzn || 0), 0);
 
     const byDriver = Array.from(perDriver.values()).sort((a, b) => b.grossMzn - a.grossMzn || b.tripsCount - a.tripsCount);

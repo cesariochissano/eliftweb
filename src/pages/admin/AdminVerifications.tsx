@@ -132,7 +132,7 @@ export default function AdminVerifications() {
                     vehicle_photo_url,
                     vehicle_photo_status,
                     vehicle_photo_note,
-                    profiles:id (
+                    profiles!drivers_id_fkey (
                         first_name,
                         last_name,
                         phone,

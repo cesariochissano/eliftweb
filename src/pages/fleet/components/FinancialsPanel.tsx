@@ -93,6 +93,7 @@ export default function FinancialsPanel({
     const [savingSettlement, setSavingSettlement] = useState(false);
     const [deletingSettlement, setDeletingSettlement] = useState<FleetSettlementRecord | null>(null);
     const [feedback, setFeedback] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
+    const [settlementModalError, setSettlementModalError] = useState<string | null>(null);
 
     const summary = useMemo(
         () =>
@@ -157,11 +158,14 @@ export default function FinancialsPanel({
         e.preventDefault();
         const amount = Number(settlementAmount);
         if (!settlementDriverId || !Number.isFinite(amount) || amount <= 0) {
-            setFeedback({ type: 'error', text: 'Seleccione o motorista e indique um valor superior a 0 MT.' });
+            const msg = 'Seleccione o motorista e indique um valor superior a 0 MT.';
+            setSettlementModalError(msg);
+            setFeedback({ type: 'error', text: msg });
             return;
         }
         setSavingSettlement(true);
         setFeedback(null);
+        setSettlementModalError(null);
         try {
             await FleetService.recordSettlement(fleet.id, {
                 driver_id: settlementDriverId,
@@ -172,15 +176,18 @@ export default function FinancialsPanel({
                 notes: settlementNotes,
             });
             setSettlementModalOpen(false);
+            setSettlementModalError(null);
             setSettlementAmount('');
             setSettlementRef('');
             setSettlementNotes('');
             setFeedback({ type: 'ok', text: 'Acerto financeiro registado no histórico da frota.' });
             await onRefresh();
         } catch (err) {
+            const msg = err instanceof Error ? err.message : 'Erro ao registar acerto.';
+            setSettlementModalError(msg);
             setFeedback({
                 type: 'error',
-                text: err instanceof Error ? err.message : 'Erro ao registar acerto.',
+                text: msg,
             });
         } finally {
             setSavingSettlement(false);
@@ -239,6 +246,7 @@ export default function FinancialsPanel({
                         size="sm"
                         onClick={() => {
                             setSettlementDriverId(drivers[0]?.id ?? '');
+                            setSettlementModalError(null);
                             setSettlementModalOpen(true);
                         }}
                         disabled={drivers.length === 0}
@@ -278,7 +286,7 @@ export default function FinancialsPanel({
                             <ShieldCheck size={19} />
                         </div>
                         <span className="text-[10px] font-extrabold text-red-600 bg-red-50 px-2.5 py-1 rounded-full">
-                            PLATAFORMA (18%)
+                            PLATAFORMA ({summary.totalGross > 0 ? Math.round((summary.platformTake / summary.totalGross) * 100) : 18}%)
                         </span>
                     </div>
                     <div className="text-2xl font-black text-[#101b0d] tabular-nums">{formatMzn(summary.platformTake)}</div>
@@ -614,6 +622,13 @@ export default function FinancialsPanel({
                                 <X size={18} />
                             </button>
                         </div>
+
+                        {settlementModalError && (
+                            <FleetFeedbackBanner
+                                feedback={{ type: 'error', text: settlementModalError }}
+                                onDismiss={() => setSettlementModalError(null)}
+                            />
+                        )}
 
                         <div>
                             <label className="text-xs font-bold text-[#101b0d] block mb-1">Motorista *</label>

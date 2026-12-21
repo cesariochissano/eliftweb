@@ -138,6 +138,9 @@ export default function FleetDashboard() {
         try {
             const data = await FleetService.fetchFleetSnapshot(fleetId);
             setSnapshot(data);
+            if (data.loadWarnings && data.loadWarnings.length > 0) {
+                setSnapshotError(`Alguns módulos não carregaram completamente: ${data.loadWarnings.join(' · ')}`);
+            }
         } catch (err) {
             setSnapshotError(err instanceof Error ? err.message : 'Erro ao actualizar operação da frota.');
         } finally {
@@ -167,6 +170,15 @@ export default function FleetDashboard() {
         const filter = `fleet_id=eq.${fleet.id}`;
         const channel = supabase
             .channel(`fleet-live-${fleet.id}`)
+            .on(
+                'postgres_changes',
+                { event: 'UPDATE', schema: 'public', table: 'fleets', filter: `id=eq.${fleet.id}` },
+                (payload: { new?: unknown }) => {
+                    if (payload.new && typeof payload.new === 'object') {
+                        setFleet((curr) => (curr ? { ...curr, ...(payload.new as Partial<FleetRecord>) } : curr));
+                    }
+                }
+            )
             .on('postgres_changes', { event: '*', schema: 'public', table: 'drivers', filter }, scheduleRefresh)
             .on('postgres_changes', { event: '*', schema: 'public', table: 'trips', filter }, scheduleRefresh)
             .on('postgres_changes', { event: '*', schema: 'public', table: 'vehicles', filter }, scheduleRefresh)
@@ -629,6 +641,21 @@ export default function FleetDashboard() {
                 {/* Scrollable Body with Bottom Safe Padding for Mobile Nav */}
                 <main className="flex-1 px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-[calc(92px+env(safe-area-inset-bottom))] lg:pb-10 max-w-7xl w-full mx-auto space-y-5">
                     <FleetFeedbackBanner feedback={copyBanner} onDismiss={() => setCopyBanner(null)} />
+
+                    {fleet.status === 'SUSPENDED' && (
+                        <div
+                            role="alert"
+                            className="rounded-3xl bg-red-600 text-white p-4 flex items-start gap-3 text-sm shadow-lg"
+                        >
+                            <AlertCircle size={19} className="shrink-0 mt-0.5" />
+                            <div>
+                                <p className="font-black">Frota temporariamente suspensa pela equipa eLift</p>
+                                <p className="text-xs text-red-100 mt-0.5">
+                                    Os motoristas vinculados não podem ficar online nem receber novas atribuições até à reactivação pelo suporte.
+                                </p>
+                            </div>
+                        </div>
+                    )}
 
                     {snapshotError && (
                         <div

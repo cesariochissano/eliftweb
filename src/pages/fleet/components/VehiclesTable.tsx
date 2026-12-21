@@ -113,6 +113,7 @@ export default function VehiclesTable({
     const [saving, setSaving] = useState(false);
     const [deletingVehicle, setDeletingVehicle] = useState<FleetVehicleRecord | null>(null);
     const [feedback, setFeedback] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
+    const [modalError, setModalError] = useState<string | null>(null);
 
     const driverById = useMemo(() => {
         const m = new Map<string, FleetDriverRow>();
@@ -150,6 +151,7 @@ export default function VehiclesTable({
     const openCreateModal = () => {
         setEditingId(null);
         setForm(getDefaultFormState());
+        setModalError(null);
         setModalOpen(true);
     };
 
@@ -168,6 +170,7 @@ export default function VehiclesTable({
             garage_id: v.garage_id ?? '',
             notes: v.notes ?? '',
         });
+        setModalError(null);
         setModalOpen(true);
     };
 
@@ -176,6 +179,7 @@ export default function VehiclesTable({
         if (saving) return;
         setSaving(true);
         setFeedback(null);
+        setModalError(null);
 
         try {
             const parsedYear = form.year.trim() ? Number.parseInt(form.year, 10) : null;
@@ -197,15 +201,18 @@ export default function VehiclesTable({
                 editingId ?? undefined
             );
             setModalOpen(false);
+            setModalError(null);
             setFeedback({
                 type: 'ok',
                 text: editingId ? 'Viatura actualizada com sucesso.' : 'Viatura adicionada à frota.',
             });
             await onRefresh();
         } catch (err) {
+            const msg = err instanceof Error ? err.message : 'Erro ao guardar viatura.';
+            setModalError(msg);
             setFeedback({
                 type: 'error',
-                text: err instanceof Error ? err.message : 'Erro ao guardar viatura.',
+                text: msg,
             });
         } finally {
             setSaving(false);
@@ -452,6 +459,13 @@ export default function VehiclesTable({
                             </button>
                         </div>
 
+                        {modalError && (
+                            <FleetFeedbackBanner
+                                feedback={{ type: 'error', text: modalError }}
+                                onDismiss={() => setModalError(null)}
+                            />
+                        )}
+
                         <div>
                             <label className="text-[11px] font-extrabold uppercase tracking-wider text-gray-500 block mb-2">
                                 Categoria eLift *
@@ -589,6 +603,18 @@ export default function VehiclesTable({
                                     ))}
                                 </select>
                             </div>
+                        </div>
+
+                        <div>
+                            <label className="text-xs font-bold text-[#101b0d] block mb-1">
+                                Notas internas (opcional)
+                            </label>
+                            <Input
+                                value={form.notes}
+                                onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
+                                placeholder="Ex: Seguro contra todos os riscos, GPS instalado"
+                                className="h-11 rounded-2xl bg-[#f7f8f6]"
+                            />
                         </div>
 
                         <div className="flex gap-2.5 pt-2">
