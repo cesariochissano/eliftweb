@@ -86,6 +86,7 @@ export default function AdminLayout() {
                       .from('drivers')
                       .select('id', { count: 'exact', head: true })
                       .eq('document_status', 'PENDING')
+                      .or('license_url.not.is.null,id_card_url.not.is.null,vehicle_photo_url.not.is.null')
                 : Promise.resolve({ count: 0 }),
             canSupport
                 ? supabase

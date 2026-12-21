@@ -933,7 +933,7 @@ export default function DriverDashboard() {
             return (
                 <div className={isDesktop ? 'flex-1 overflow-y-auto p-5 space-y-4 bg-[#f7f8f6]' : 'fixed inset-x-0 bottom-[calc(74px+env(safe-area-inset-bottom,0px))] z-30 px-4 pb-2 pointer-events-none flex flex-col items-center gap-2.5'}>
                     {!isDesktop && <PwaInstallPromptBanner className="pointer-events-auto w-full max-w-[520px]" />}
-                    <div className="pointer-events-auto w-full max-w-[520px] bg-white rounded-3xl p-5 shadow-xl border border-gray-200/80 space-y-4">
+                    <div className="pointer-events-auto w-full max-w-[520px] max-h-[calc(100dvh-152px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] overflow-y-auto bg-white rounded-3xl p-5 shadow-xl border border-gray-200/80 space-y-4">
                         {isDesktop && <PwaInstallPromptBanner />}
                         <div className="flex items-start justify-between gap-3">
                             <div>
