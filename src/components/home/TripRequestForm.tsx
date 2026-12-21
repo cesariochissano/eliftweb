@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
     ArrowLeft,
@@ -40,6 +39,7 @@ import {
 } from '../../services/geo.service';
 import { createMapboxSessionToken } from '../../services/mapbox.service';
 import { normalizeSearchText } from '../../services/mz-places.data';
+import { validateAndFetchPromoCode } from '../../services/promo.service';
 import { Skeleton } from '../ui/skeleton';
 
 import car3d from '../../assets/3d/car_3d.png';
@@ -153,7 +153,6 @@ export function TripRequestForm({
     guestRider = { enabled: false, name: '', phone: '', notes: '' },
     onGuestRiderChange,
 }: TripRequestFormProps) {
-    const navigate = useNavigate();
     const {
         requestTrip,
         activePromo,
@@ -165,6 +164,10 @@ export function TripRequestForm({
     } = useTripStore();
 
     const [selectedPaymentMethod] = useState<'CASH'>('CASH');
+    const [promoSheetOpen, setPromoSheetOpen] = useState(false);
+    const [promoCodeInput, setPromoCodeInput] = useState('');
+    const [promoStatus, setPromoStatus] = useState<'idle' | 'validating' | 'success' | 'error'>('idle');
+    const [promoMessage, setPromoMessage] = useState('');
     const [requestError, setRequestError] = useState<string | null>(null);
     const [setupError, setSetupError] = useState<string | null>(null);
     const [searchError, setSearchError] = useState<string | null>(null);
@@ -1437,12 +1440,24 @@ export function TripRequestForm({
                             </div>
 
                             {activePromo ? (
-                                <div className="inline-flex items-center gap-1.5 rounded-full bg-[#10d772]/15 border border-[#10d772]/40 px-2.5 py-1 text-[11px] font-extrabold text-[#0a9e52] shrink-0">
-                                    <Ticket size={12} />
-                                    <span>
-                                        {activePromo.code} (
-                                        {activePromo.type === 'PERCENT' ? `-${activePromo.value}%` : `-${activePromo.value} MT`})
-                                    </span>
+                                <div className="inline-flex items-center gap-1 rounded-full bg-[#10d772]/15 border border-[#10d772]/40 pl-2.5 pr-1.5 py-1 text-[11px] font-extrabold text-[#0a9e52] shrink-0">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setPromoCodeInput('');
+                                            setPromoStatus('idle');
+                                            setPromoMessage('');
+                                            setPromoSheetOpen(true);
+                                        }}
+                                        aria-label="Alterar código promocional"
+                                        className="inline-flex items-center gap-1.5"
+                                    >
+                                        <Ticket size={12} />
+                                        <span>
+                                            {activePromo.code} (
+                                            {activePromo.type === 'PERCENT' ? `-${activePromo.value}%` : `-${activePromo.value} MT`})
+                                        </span>
+                                    </button>
                                     <button
                                         type="button"
                                         onClick={() => setActivePromo(null)}
@@ -1455,7 +1470,12 @@ export function TripRequestForm({
                             ) : (
                                 <button
                                     type="button"
-                                    onClick={() => navigate('/passenger/promotions')}
+                                    onClick={() => {
+                                        setPromoCodeInput('');
+                                        setPromoStatus('idle');
+                                        setPromoMessage('');
+                                        setPromoSheetOpen(true);
+                                    }}
                                     className="inline-flex items-center gap-1.5 rounded-full bg-[#f7f8f6] border border-gray-200/90 hover:border-[#10d772] px-3 py-1 text-[11px] font-extrabold text-[#101b0d] transition-colors shrink-0"
                                 >
                                     <Ticket size={12} className="text-[#0a9e52]" />
@@ -1487,6 +1507,152 @@ export function TripRequestForm({
                         </button>
                     </div>
                 </>
+            )}
+
+            {promoSheetOpen && (
+                <div
+                    className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-[2px] p-0 sm:p-4"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="inline-promo-title"
+                    onClick={(e) => {
+                        if (e.target === e.currentTarget && promoStatus !== 'validating') {
+                            setPromoSheetOpen(false);
+                        }
+                    }}
+                >
+                    <form
+                        onSubmit={async (e) => {
+                            e.preventDefault();
+                            const clean = promoCodeInput.trim().toUpperCase();
+                            if (!clean || promoStatus === 'validating') return;
+                            setPromoStatus('validating');
+                            setPromoMessage('');
+                            try {
+                                const result = await validateAndFetchPromoCode(clean);
+                                if (!result.ok) {
+                                    setPromoStatus('error');
+                                    setPromoMessage(result.message);
+                                    return;
+                                }
+                                setActivePromo(result.promo);
+                                setPromoStatus('success');
+                                setPromoMessage(result.message);
+                                window.setTimeout(() => {
+                                    setPromoSheetOpen(false);
+                                    setPromoStatus('idle');
+                                    setPromoMessage('');
+                                    setPromoCodeInput('');
+                                }, 450);
+                            } catch {
+                                setPromoStatus('error');
+                                setPromoMessage('Erro ao verificar código.');
+                            }
+                        }}
+                        className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-white p-5 pb-[max(20px,env(safe-area-inset-bottom))] shadow-2xl space-y-4 animate-in slide-in-from-bottom duration-200"
+                    >
+                        <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-2.5">
+                                <div className="w-9 h-9 rounded-full bg-[#10d772]/15 flex items-center justify-center">
+                                    <Ticket size={18} className="text-[#0a9e52]" />
+                                </div>
+                                <div>
+                                    <h3 id="inline-promo-title" className="text-base font-black text-[#101b0d]">
+                                        Código promocional
+                                    </h3>
+                                    <p className="text-[11px] text-gray-500">
+                                        Aplique o desconto sem sair desta viagem
+                                    </p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setPromoSheetOpen(false)}
+                                aria-label="Fechar código promocional"
+                                className="w-9 h-9 rounded-full bg-[#f7f8f6] flex items-center justify-center text-gray-500"
+                            >
+                                <X size={18} />
+                            </button>
+                        </div>
+
+                        {activePromo && (
+                            <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#10d772]/35 bg-[#10d772]/10 px-3.5 py-2.5">
+                                <div className="min-w-0">
+                                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#0a9e52]">
+                                        Activo agora
+                                    </p>
+                                    <p className="text-xs font-black text-[#101b0d] truncate">
+                                        {activePromo.code} •{' '}
+                                        {activePromo.type === 'PERCENT'
+                                            ? `-${activePromo.value}%`
+                                            : `-${activePromo.value} MT`}
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setActivePromo(null);
+                                        setPromoStatus('idle');
+                                        setPromoMessage('');
+                                    }}
+                                    className="text-xs font-bold text-red-600 hover:underline shrink-0"
+                                >
+                                    Remover
+                                </button>
+                            </div>
+                        )}
+
+                        <input
+                            type="text"
+                            autoFocus
+                            value={promoCodeInput}
+                            onChange={(e) => {
+                                setPromoCodeInput(e.target.value.toUpperCase());
+                                setPromoStatus('idle');
+                                setPromoMessage('');
+                            }}
+                            placeholder="EX: ELIFT-2026"
+                            className="w-full h-12 rounded-full bg-[#f7f8f6] border border-gray-200 focus:border-[#10d772] focus:bg-white px-5 font-extrabold text-center text-base uppercase tracking-widest outline-none transition-all"
+                        />
+
+                        {promoStatus === 'error' && (
+                            <div
+                                role="alert"
+                                className="flex items-center gap-2 rounded-2xl bg-red-50 border border-red-200/70 px-3.5 py-2.5 text-xs font-semibold text-red-700"
+                            >
+                                <AlertCircle size={15} className="shrink-0" />
+                                <span>{promoMessage}</span>
+                            </div>
+                        )}
+
+                        {promoStatus === 'success' && (
+                            <div
+                                role="status"
+                                className="flex items-center gap-2 rounded-2xl bg-[#10d772]/15 border border-[#10d772]/35 px-3.5 py-2.5 text-xs font-bold text-[#0a9e52]"
+                            >
+                                <Check size={15} className="shrink-0" />
+                                <span>{promoMessage}</span>
+                            </div>
+                        )}
+
+                        <div className="flex gap-2.5">
+                            <button
+                                type="button"
+                                onClick={() => setPromoSheetOpen(false)}
+                                className="flex-1 h-12 rounded-full border border-gray-200 font-bold text-sm text-[#101b0d]"
+                            >
+                                Cancelar
+                            </button>
+                            <button
+                                type="submit"
+                                disabled={!promoCodeInput.trim() || promoStatus === 'validating' || promoStatus === 'success'}
+                                className="flex-1 h-12 rounded-full bg-[#101b0d] hover:bg-black text-white font-bold text-sm disabled:opacity-50 transition-all"
+                            >
+                                {promoStatus === 'validating' ? 'A verificar…' : 'Aplicar'}
+                            </button>
+                        </div>
+                    </form>
+                </div>
             )}
         </div>
     );

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { supabase } from '../../lib/supabase';
 import { useTripStore } from '../../stores/useTripStore';
+import { validateAndFetchPromoCode } from '../../services/promo.service';
 import { Ticket, CheckCircle2, AlertCircle, X } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { MobilePageShell } from '../../components/navigation/MobilePageShell';
@@ -20,99 +20,20 @@ export default function Promotions() {
         setMessage('');
 
         try {
-            const { data: { user } } = await supabase.auth.getUser();
-            if (!user) {
+            const result = await validateAndFetchPromoCode(normalizedCode);
+            if (!result.ok) {
                 setStatus('error');
-                setMessage('Precisa de estar autenticado para validar códigos.');
+                setMessage(result.message);
                 return;
-            }
-
-            const { data: promo, error } = await supabase
-                .from('promo_codes')
-                .select('*')
-                .ilike('code', normalizedCode)
-                .maybeSingle();
-
-            if (error) {
-                console.error('Promo lookup failed:', error);
-                setStatus('error');
-                setMessage('Não foi possível validar o código agora. Tente novamente.');
-                return;
-            }
-
-            if (!promo) {
-                setStatus('error');
-                setMessage('Este código não é válido.');
-                return;
-            }
-
-            if (!promo.is_active) {
-                setStatus('error');
-                setMessage('Este código expirou ou está inativo.');
-                return;
-            }
-
-            const now = new Date();
-            if (promo.starts_at && new Date(promo.starts_at) > now) {
-                setStatus('error');
-                setMessage('Este código promocional ainda não começou a vigorar.');
-                return;
-            }
-            if (promo.expires_at && new Date(promo.expires_at) < now) {
-                setStatus('error');
-                setMessage('Este código promocional já expirou.');
-                return;
-            }
-
-            const maxPerUser = Number.isFinite(Number(promo.max_uses_per_user))
-                ? Number(promo.max_uses_per_user)
-                : 1;
-            const { count: userUsageCount, error: usageError } = await supabase
-                .from('user_promo_usage')
-                .select('id', { count: 'exact', head: true })
-                .eq('user_id', user.id)
-                .eq('promo_code_id', promo.id);
-
-            if (usageError) {
-                console.error('Promo user usage check failed:', usageError);
-                setStatus('error');
-                setMessage('Não foi possível verificar a elegibilidade deste código agora.');
-                return;
-            }
-
-            if (typeof userUsageCount === 'number' && userUsageCount >= maxPerUser) {
-                setStatus('error');
-                setMessage('Já atingiu o limite de utilizações para este código.');
-                return;
-            }
-
-            if (promo.max_uses_global !== null && promo.max_uses_global !== undefined) {
-                const { count: globalUsageCount, error: globalUsageError } = await supabase
-                    .from('user_promo_usage')
-                    .select('id', { count: 'exact', head: true })
-                    .eq('promo_code_id', promo.id);
-
-                if (globalUsageError) {
-                    console.error('Promo global usage check failed:', globalUsageError);
-                    setStatus('error');
-                    setMessage('Não foi possível verificar a disponibilidade global do código.');
-                    return;
-                }
-
-                if (typeof globalUsageCount === 'number' && globalUsageCount >= Number(promo.max_uses_global)) {
-                    setStatus('error');
-                    setMessage('Este código promocional já atingiu o limite máximo global.');
-                    return;
-                }
             }
 
             setStatus('success');
-            setMessage(`Código aplicado! Desconto de ${promo.type === 'PERCENT' ? promo.value + '%' : promo.value + ' MT'}.`);
-            setActivePromo(promo);
+            setMessage(result.message);
+            setActivePromo(result.promo);
 
             window.setTimeout(() => {
                 navigate(-1);
-            }, 1000);
+            }, 900);
         } catch (err) {
             console.error(err);
             setStatus('error');
