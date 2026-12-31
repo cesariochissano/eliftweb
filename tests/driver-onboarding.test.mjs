@@ -2,9 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+    buildApprovedBackSideMessage,
+    buildApprovedBackSideWhatsAppUrl,
     buildDriverNudgeMessage,
     buildWhatsAppNudgeUrl,
     computeDriverOnboardingProgress,
+    getApprovedBackSideMissingItems,
     isInAppBrowser,
     isPdfDocumentPath,
     normalizeMozambiquePhoneForWhatsApp,
@@ -122,4 +125,28 @@ test('isInAppBrowser detects Facebook, Instagram, WhatsApp and TikTok webviews',
     assert.equal(isInAppBrowser('Mozilla/5.0 BytedanceWebview TikTok'), true);
     assert.equal(isInAppBrowser('Mozilla/5.0 (Linux; Android 14) Chrome/121.0.0.0 Mobile Safari/537.36'), false);
     assert.equal(isInAppBrowser(''), false);
+});
+
+test('approved drivers missing back sides get non-blocking courteous message and WhatsApp link', () => {
+    const missing = getApprovedBackSideMissingItems({
+        license_url: 'u1/lic.jpg',
+        id_card_url: 'u1/bi.jpg',
+    });
+    assert.deepEqual(missing, ['Verso da Carta de Condução', 'Verso do BI']);
+
+    const pdfMissing = getApprovedBackSideMissingItems({
+        license_url: 'u1/lic.pdf',
+        id_card_url: 'u1/bi.jpg',
+        id_card_back_url: 'u1/bi_back.jpg',
+    });
+    assert.deepEqual(pdfMissing, []);
+
+    const msg = buildApprovedBackSideMessage('Balzack', missing);
+    assert.ok(msg.includes('Balzack'));
+    assert.ok(msg.includes('sem qualquer bloqueio'));
+    assert.ok(msg.includes('Verso da Carta de Condução e Verso do BI'));
+
+    const wa = buildApprovedBackSideWhatsAppUrl('+258846810745', 'Balzack', missing);
+    assert.ok(wa?.startsWith('https://wa.me/258846810745?text='));
+    assert.equal(buildApprovedBackSideWhatsAppUrl('+258846810745', 'Balzack', []), null);
 });

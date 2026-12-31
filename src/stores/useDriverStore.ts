@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase';
 import { GeoService } from '../services/geo.service';
 import { formatSupabaseError } from '../services/trip-dispatch-core';
 import { computeDriverMetricsFromTrips, type DriverMetrics } from '../services/driver-metrics';
+import { getApprovedBackSideMissingItems } from '../services/driver-onboarding-core';
 
 export type { DriverMetrics };
 
@@ -34,6 +35,7 @@ export interface DriverAccountInfo {
     fleetName: string | null;
     fleetType: 'INDIVIDUAL' | 'CORPORATE' | null;
     fleetMembershipStatus?: 'ACTIVE' | 'PENDING' | 'SUSPENDED' | null;
+    missingBackSides?: string[];
     vehicle: DriverVehicleInfo;
 }
 
@@ -462,6 +464,16 @@ export const useDriverStore = create<DriverState>()(
                         }
                     }
 
+                    const missingBackSides =
+                        documentStatus === 'APPROVED' && driverRow
+                            ? getApprovedBackSideMissingItems({
+                                  license_url: typeof driverRow.license_url === 'string' ? driverRow.license_url : null,
+                                  license_back_url: typeof driverRow.license_back_url === 'string' ? driverRow.license_back_url : null,
+                                  id_card_url: typeof driverRow.id_card_url === 'string' ? driverRow.id_card_url : null,
+                                  id_card_back_url: typeof driverRow.id_card_back_url === 'string' ? driverRow.id_card_back_url : null,
+                              })
+                            : [];
+
                     set({
                         metrics: computedMetrics,
                         fleetType: fleetType ?? 'INDIVIDUAL',
@@ -472,6 +484,7 @@ export const useDriverStore = create<DriverState>()(
                             fleetName,
                             fleetType,
                             fleetMembershipStatus: fleetId ? fleetMembershipStatus : null,
+                            missingBackSides,
                             vehicle,
                         },
                     });

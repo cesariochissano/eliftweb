@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
     Power,
     BarChart2,
+    Bell,
     Home,
     Bot,
     User as UserIcon,
@@ -26,6 +27,12 @@ import { formatApproximateRadiusLabel } from '../../hooks/geolocation-core';
 import { useBackHandler } from '../../hooks/useBackHandler';
 import { useWakeLock } from '../../hooks/useWakeLock';
 import { notifyChatEvent, notifyTripEvent } from '../../services/notifications.service';
+import { NotificationsCenterService } from '../../services/notifications-center.service';
+import {
+    getNotificationsPermissionStatus,
+    isPermissionOnboardingCoolingDown,
+} from '../../services/permissions.service';
+import { PermissionSetupSheet } from '../../components/permissions/PermissionSetupSheet';
 import { supabase } from '../../lib/supabase';
 import { ChatDrawer } from '../../components/ui/chat-drawer';
 import { AIAssistantDrawer } from '../../components/ui/ai-assistant-drawer';
@@ -136,6 +143,8 @@ export default function DriverDashboard() {
     const [isChatOpen, setIsChatOpen] = useState(false);
     const [isAiOpen, setIsAiOpen] = useState(false);
     const [isSosOpen, setIsSosOpen] = useState(false);
+    const [permissionSheetOpen, setPermissionSheetOpen] = useState(false);
+    const [unreadNotifs, setUnreadNotifs] = useState(0);
     const [showEarnings, setShowEarnings] = useState(true);
     const [voiceEnabled, setVoiceEnabled] = useState<boolean>(() => VoiceGuidanceService.isEnabled());
     const [requestError, setRequestError] = useState<string | null>(null);
@@ -163,6 +172,7 @@ export default function DriverDashboard() {
         longitude,
         accuracy: gpsAccuracy,
         isApproximate: isGpsApproximate,
+        permissionState: gpsPermissionState,
         error: geolocationError,
         retry: retryGeolocation,
     } = useGeolocation(isOnline || hasActiveTripState);
@@ -211,10 +221,44 @@ export default function DriverDashboard() {
                 void fetchBalance(authUser.id);
                 void fetchMetrics();
                 void fetchFleetInfo(authUser.id);
+                void NotificationsCenterService.countUnread().then(setUnreadNotifs).catch(() => undefined);
             }
         };
         void init();
     }, [fetchBalance, fetchMetrics, fetchFleetInfo, fetchProfile]);
+
+    // Real-time unread notification counter
+    useEffect(() => {
+        const uid = user?.id;
+        if (!uid) return;
+        const refreshUnread = () => {
+            void NotificationsCenterService.countUnread().then(setUnreadNotifs).catch(() => undefined);
+        };
+        const channel = supabase
+            .channel(`driver-bell-${uid}`)
+            .on(
+                'postgres_changes',
+                { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${uid}` },
+                refreshUnread
+            )
+            .subscribe();
+        return () => {
+            void supabase.removeChannel(channel);
+        };
+    }, [user?.id]);
+
+    // Proactive one-time permission sheet for existing & new drivers
+    useEffect(() => {
+        if (isPermissionOnboardingCoolingDown()) return;
+        const notifStatus = getNotificationsPermissionStatus();
+        const needsNotif = notifStatus === 'prompt';
+        const needsGps = gpsPermissionState === 'prompt' || gpsPermissionState === 'denied';
+        if (!needsNotif && !needsGps) return;
+        const timer = window.setTimeout(() => {
+            setPermissionSheetOpen(true);
+        }, 900);
+        return () => window.clearTimeout(timer);
+    }, [gpsPermissionState]);
 
     // GPS location sync & 15s heartbeat while online
     useEffect(() => {
@@ -984,6 +1028,22 @@ export default function DriverDashboard() {
                             </div>
                         </div>
 
+                        {accountInfo.documentStatus === 'APPROVED' && (accountInfo.missingBackSides?.length ?? 0) > 0 && (
+                            <button
+                                type="button"
+                                onClick={() => navigate('/driver/documents')}
+                                className="w-full rounded-2xl bg-[#10d772]/10 border border-[#10d772]/35 px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-left"
+                            >
+                                <span className="text-xs font-bold text-[#101b0d] flex items-start gap-2 min-w-0">
+                                    <FileCheck size={15} className="shrink-0 mt-0.5 text-[#0a9e52]" />
+                                    <span className="leading-snug">
+                                        Conta activa! Quando puder, envie {accountInfo.missingBackSides?.join(' e ')} para completar o arquivo.
+                                    </span>
+                                </span>
+                                <span className="text-[11px] font-extrabold text-[#0a9e52] shrink-0 underline">Enviar</span>
+                            </button>
+                        )}
+
                         {accountInfo.documentStatus !== 'APPROVED' && (
                             <button
                                 type="button"
@@ -1175,6 +1235,19 @@ export default function DriverDashboard() {
                             <div className="flex items-center gap-1.5 shrink-0">
                                 <button
                                     type="button"
+                                    onClick={() => navigate('/notifications')}
+                                    aria-label="Notificações"
+                                    className="relative w-9 h-9 rounded-full bg-[#f7f8f6] border border-gray-200 flex items-center justify-center text-[#101b0d]"
+                                >
+                                    <Bell size={16} />
+                                    {unreadNotifs > 0 && (
+                                        <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#101b0d] text-[#10d772] text-[9px] font-black flex items-center justify-center">
+                                            {unreadNotifs > 9 ? '9+' : unreadNotifs}
+                                        </span>
+                                    )}
+                                </button>
+                                <button
+                                    type="button"
                                     onClick={handleToggleVoice}
                                     aria-label={voiceEnabled ? 'Silenciar voz' : 'Activar voz'}
                                     className={`w-9 h-9 rounded-full border flex items-center justify-center ${
@@ -1272,6 +1345,21 @@ export default function DriverDashboard() {
                         </button>
 
                         <div className="flex items-center gap-2 pointer-events-auto">
+                            {!isNavigationActive && (
+                                <button
+                                    type="button"
+                                    onClick={() => navigate('/notifications')}
+                                    aria-label="Notificações"
+                                    className="relative bg-white/95 backdrop-blur-md border border-gray-200/80 shadow-md w-9 h-9 rounded-full flex items-center justify-center text-[#101b0d]"
+                                >
+                                    <Bell size={16} />
+                                    {unreadNotifs > 0 && (
+                                        <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#101b0d] text-[#10d772] text-[9px] font-black flex items-center justify-center">
+                                            {unreadNotifs > 9 ? '9+' : unreadNotifs}
+                                        </span>
+                                    )}
+                                </button>
+                            )}
                             {!isNavigationActive && (
                                 <button
                                     type="button"
@@ -1377,6 +1465,19 @@ export default function DriverDashboard() {
                 onClose={() => setIsAiOpen(false)}
                 userRole="driver"
                 contextData={aiContextData}
+            />
+            <PermissionSetupSheet
+                isOpen={permissionSheetOpen}
+                onClose={() => setPermissionSheetOpen(false)}
+                role="driver"
+                geoStatus={
+                    gpsPermissionState === 'granted' || gpsPermissionState === 'denied' || gpsPermissionState === 'unsupported'
+                        ? gpsPermissionState
+                        : 'prompt'
+                }
+                notifStatus={getNotificationsPermissionStatus()}
+                accuracy={gpsAccuracy}
+                onRetryGps={retryGeolocation}
             />
         </div>
     );

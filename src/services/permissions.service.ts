@@ -3,7 +3,7 @@ export type PermissionUiStatus = 'granted' | 'prompt' | 'denied' | 'unsupported'
 export type MobilePlatform = 'android' | 'ios' | 'desktop';
 
 export const NOTIFICATIONS_PREF_KEY = 'settings_notifications';
-export const PERMISSION_ONBOARDING_DISMISS_KEY = 'elift_permission_onboarding_dismissed_at';
+export const PERMISSION_ONBOARDING_DISMISS_KEY = 'elift_permission_onboarding_dismissed_at_v2';
 const PERMISSION_ONBOARDING_COOLDOWN_MS = 3 * 24 * 60 * 60 * 1000;
 
 export function detectMobilePlatform(userAgent?: string): MobilePlatform {

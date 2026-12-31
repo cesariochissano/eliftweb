@@ -20,11 +20,14 @@ import {
 } from '../../components/ui/document-preview-modal';
 import { supabase } from '../../lib/supabase';
 import {
+    buildApprovedBackSideWhatsAppUrl,
     buildWhatsAppNudgeUrl,
     computeDriverOnboardingProgress,
+    getApprovedBackSideMissingItems,
     isPdfDocumentPath,
 } from '../../services/driver-onboarding-core';
 import { ELIFT_SERVICES, normalizeEliftServiceType } from '../../services/fleet-core';
+import { sendNotificationPush } from '../../services/push-subscription.service';
 import { getSignedStorageDocumentUrl } from '../../services/storage-documents.service';
 import { formatSupabaseError } from '../../services/trip-dispatch-core';
 
@@ -118,6 +121,7 @@ export default function AdminVerifications() {
     const [loading, setLoading] = useState(true);
     const [busyId, setBusyId] = useState<string | null>(null);
     const [nudgingId, setNudgingId] = useState<string | null>(null);
+    const [batchNotifyingApproved, setBatchNotifyingApproved] = useState(false);
     const [confirmReject, setConfirmReject] = useState<DriverVerificationRow | null>(null);
     const [feedback, setFeedback] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
 
@@ -357,11 +361,26 @@ export default function AdminVerifications() {
                 p_driver_id: driver.id,
             });
             if (error) throw error;
-            const res = (data && typeof data === 'object' ? data : {}) as { sent?: boolean; reason?: string };
+            const res = (data && typeof data === 'object' ? data : {}) as {
+                sent?: boolean;
+                reason?: string;
+                notification_id?: string;
+            };
             if (res.sent) {
+                if (res.notification_id) {
+                    void sendNotificationPush({ notificationId: res.notification_id, kind: 'DOCUMENTS' });
+                }
                 setFeedback({
                     type: 'ok',
-                    text: `Lembrete personalizado enviado para ${driver.first_name}!`,
+                    text:
+                        driver.document_status === 'APPROVED'
+                            ? `Aviso gentil do verso enviado para ${driver.first_name} (conta continua aprovada).`
+                            : `Lembrete personalizado enviado para ${driver.first_name}!`,
+                });
+            } else if (res.reason === 'cooldown_active') {
+                setFeedback({
+                    type: 'ok',
+                    text: `Já enviaste um lembrete para ${driver.first_name} há menos de 15 minutos.`,
                 });
             } else {
                 setFeedback({
@@ -376,6 +395,41 @@ export default function AdminVerifications() {
             });
         } finally {
             setNudgingId(null);
+        }
+    };
+
+    const sendBatchApprovedBackSide = async () => {
+        if (batchNotifyingApproved) return;
+        setBatchNotifyingApproved(true);
+        setFeedback(null);
+        try {
+            const { data, error } = await supabase.rpc('send_approved_back_side_requests');
+            if (error) throw error;
+            const res = (data && typeof data === 'object' ? data : {}) as {
+                sent_count?: number;
+                notifications?: Array<{ notification_id?: string }>;
+            };
+            const notifs = Array.isArray(res.notifications) ? res.notifications : [];
+            for (const n of notifs) {
+                if (n.notification_id) {
+                    void sendNotificationPush({ notificationId: n.notification_id, kind: 'DOCUMENTS' });
+                }
+            }
+            const count = res.sent_count ?? 0;
+            setFeedback({
+                type: 'ok',
+                text:
+                    count > 0
+                        ? `Aviso gentil enviado para ${count} motorista(s) aprovado(s) sem verso (sem qualquer bloqueio).`
+                        : 'Todos os motoristas aprovados sem verso já foram avisados.',
+            });
+        } catch (err) {
+            setFeedback({
+                type: 'error',
+                text: formatSupabaseError(err, 'Erro ao enviar avisos em lote aos aprovados.'),
+            });
+        } finally {
+            setBatchNotifyingApproved(false);
         }
     };
 
@@ -402,6 +456,16 @@ export default function AdminVerifications() {
         }
         return c;
     }, [classified]);
+
+    const approvedMissingBackCount = useMemo(
+        () =>
+            classified.filter(
+                ({ driver }) =>
+                    driver.document_status === 'APPROVED' &&
+                    getApprovedBackSideMissingItems(driver).length > 0
+            ).length,
+        [classified]
+    );
 
     const filteredItems = useMemo(() => {
         const q = searchTerm.trim().toLowerCase();
@@ -476,11 +540,23 @@ export default function AdminVerifications() {
     };
 
     const renderNudgeButtons = (driver: DriverVerificationRow, missingItems: string[]) => {
-        if (driver.document_status === 'APPROVED' || missingItems.length === 0) return null;
-        const waUrl = buildWhatsAppNudgeUrl(driver.phone, driver.first_name, missingItems);
+        const isApproved = driver.document_status === 'APPROVED';
+        const effectiveMissing = isApproved
+            ? getApprovedBackSideMissingItems(driver)
+            : missingItems;
+        if (effectiveMissing.length === 0) return null;
+
+        const waUrl = isApproved
+            ? buildApprovedBackSideWhatsAppUrl(driver.phone, driver.first_name, effectiveMissing)
+            : buildWhatsAppNudgeUrl(driver.phone, driver.first_name, effectiveMissing);
 
         return (
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+                {isApproved && (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#10d772]/15 text-[#0a9e52] text-[10px] font-extrabold">
+                        Verso pendente (sem bloqueio)
+                    </span>
+                )}
                 <button
                     type="button"
                     disabled={nudgingId === driver.id}
@@ -488,7 +564,11 @@ export default function AdminVerifications() {
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[11px] font-extrabold disabled:opacity-50"
                 >
                     <Bell size={12} />
-                    {nudgingId === driver.id ? 'A enviar…' : 'Lembrar agora'}
+                    {nudgingId === driver.id
+                        ? 'A enviar…'
+                        : isApproved
+                          ? 'Pedir verso (App)'
+                          : 'Lembrar agora'}
                 </button>
                 {waUrl && (
                     <a
@@ -528,6 +608,31 @@ export default function AdminVerifications() {
             </header>
 
             <InlineFeedbackBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
+
+            {tab === 'APPROVED' && approvedMissingBackCount > 0 && (
+                <div className="rounded-3xl bg-[#101b0d] text-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-md">
+                    <div className="text-xs space-y-0.5">
+                        <p className="font-black text-sm text-[#10d772]">
+                            {approvedMissingBackCount} motorista(s) aprovado(s) sem verso do documento
+                        </p>
+                        <p className="text-gray-300">
+                            As contas continuam activas e sem qualquer bloqueio. Envie um aviso gentil no app a pedir o verso.
+                        </p>
+                    </div>
+                    <Button
+                        type="button"
+                        size="sm"
+                        disabled={batchNotifyingApproved}
+                        onClick={() => void sendBatchApprovedBackSide()}
+                        className="h-10 rounded-full bg-[#10d772] hover:bg-[#0ec367] text-[#101b0d] font-extrabold text-xs px-4 shrink-0 self-start sm:self-auto"
+                    >
+                        <Bell size={13} className="mr-1.5" />
+                        {batchNotifyingApproved
+                            ? 'A avisar…'
+                            : `Avisar aprovados sem verso (${approvedMissingBackCount})`}
+                    </Button>
+                </div>
+            )}
 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">

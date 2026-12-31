@@ -5,10 +5,13 @@ import {
     encryptWebPushPayloadAes128Gcm,
 } from "./webpush-rfc8291.ts";
 
-type PushKind = "OFFER" | "STATUS" | "CHAT" | "SOS";
+type PushKind = "OFFER" | "STATUS" | "CHAT" | "SOS" | "DOCUMENTS" | "SYSTEM" | "SUPPORT" | "FLEET" | "PROMO" | "TEST";
 
 interface SendPushBody {
     tripId?: string;
+    notificationId?: string;
+    targetUserId?: string;
+    selfTest?: boolean;
     kind?: PushKind;
     title?: string;
     body?: string;
@@ -66,48 +69,105 @@ Deno.serve(async (req: Request) => {
         return jsonResponse({ error: "Invalid JSON payload" }, 400);
     }
 
+    const adminClient = createClient(supabaseUrl, serviceRoleKey);
+
     const tripId = typeof reqBody.tripId === "string" ? reqBody.tripId.trim() : "";
-    const kind: PushKind = reqBody.kind ?? "STATUS";
-    const title = typeof reqBody.title === "string" && reqBody.title.trim()
+    const notificationId = typeof reqBody.notificationId === "string" ? reqBody.notificationId.trim() : "";
+    const requestedTargetUserId = typeof reqBody.targetUserId === "string" ? reqBody.targetUserId.trim() : "";
+    const selfTest = Boolean(reqBody.selfTest);
+
+    let kind: PushKind = reqBody.kind ?? (selfTest ? "TEST" : "STATUS");
+    let title = typeof reqBody.title === "string" && reqBody.title.trim()
         ? reqBody.title.trim().slice(0, 120)
         : "eLift";
-    const body = typeof reqBody.body === "string" && reqBody.body.trim()
-        ? reqBody.body.trim().slice(0, 240)
-        : "Actualização da sua viagem eLift.";
-
-    if (!tripId) {
-        return jsonResponse({ error: "tripId is required" }, 400);
-    }
-
-    const adminClient = createClient(supabaseUrl, serviceRoleKey);
-    const { data: trip, error: tripErr } = await adminClient
-        .from("trips")
-        .select("id, status, passenger_id, driver_id, offered_driver_id")
-        .eq("id", tripId)
-        .maybeSingle();
-
-    if (tripErr || !trip) {
-        return jsonResponse({ error: "Trip not found" }, 404);
-    }
-
+    let body = typeof reqBody.body === "string" && reqBody.body.trim()
+        ? reqBody.body.trim().slice(0, 260)
+        : "Actualização importante da eLift.";
+    let defaultUrl = "/notifications";
+    let defaultTag = `elift-${kind.toLowerCase()}`;
     let targetUserId: string | null = null;
-    let defaultUrl = "/home";
 
-    if (callerId === trip.passenger_id) {
-        if (kind === "OFFER") {
-            if (trip.status === "REQUESTING" && trip.offered_driver_id) {
-                targetUserId = trip.offered_driver_id;
+    if (selfTest) {
+        targetUserId = callerId;
+        kind = "TEST";
+        title = typeof reqBody.title === "string" && reqBody.title.trim()
+            ? reqBody.title.trim().slice(0, 120)
+            : "Notificações eLift activas!";
+        body = typeof reqBody.body === "string" && reqBody.body.trim()
+            ? reqBody.body.trim().slice(0, 260)
+            : "Este dispositivo está pronto para receber alertas da eLift mesmo fora do app.";
+        defaultUrl = "/notifications";
+        defaultTag = `elift-test-${Date.now()}`;
+    } else if (tripId) {
+        const { data: trip, error: tripErr } = await adminClient
+            .from("trips")
+            .select("id, status, passenger_id, driver_id, offered_driver_id")
+            .eq("id", tripId)
+            .maybeSingle();
+
+        if (tripErr || !trip) {
+            return jsonResponse({ error: "Trip not found" }, 404);
+        }
+
+        if (callerId === trip.passenger_id) {
+            if (kind === "OFFER") {
+                if (trip.status === "REQUESTING" && trip.offered_driver_id) {
+                    targetUserId = trip.offered_driver_id;
+                    defaultUrl = "/driver/dashboard";
+                }
+            } else if (trip.driver_id) {
+                targetUserId = trip.driver_id;
                 defaultUrl = "/driver/dashboard";
             }
-        } else if (trip.driver_id) {
-            targetUserId = trip.driver_id;
-            defaultUrl = "/driver/dashboard";
+        } else if (callerId === trip.driver_id || callerId === trip.offered_driver_id) {
+            targetUserId = trip.passenger_id;
+            defaultUrl = "/home";
+        } else {
+            return jsonResponse({ error: "Forbidden for this trip" }, 403);
         }
-    } else if (callerId === trip.driver_id || callerId === trip.offered_driver_id) {
-        targetUserId = trip.passenger_id;
-        defaultUrl = "/home";
+
+        defaultTag = `elift-${kind.toLowerCase()}-${tripId}`;
+    } else if (notificationId || requestedTargetUserId) {
+        const { data: adminMember } = await adminClient
+            .from("admin_members")
+            .select("user_id, is_active")
+            .eq("user_id", callerId)
+            .eq("is_active", true)
+            .maybeSingle();
+
+        const isActiveAdmin = Boolean(adminMember?.is_active);
+
+        if (notificationId) {
+            const { data: notif, error: notifErr } = await adminClient
+                .from("notifications")
+                .select("id, user_id, title, body, category, action_url")
+                .eq("id", notificationId)
+                .maybeSingle();
+
+            if (notifErr || !notif) {
+                return jsonResponse({ error: "Notification not found" }, 404);
+            }
+
+            if (!isActiveAdmin && notif.user_id !== callerId) {
+                return jsonResponse({ error: "Forbidden" }, 403);
+            }
+
+            targetUserId = notif.user_id;
+            title = String(notif.title || title).slice(0, 120);
+            body = String(notif.body || body).slice(0, 260);
+            defaultUrl = typeof notif.action_url === "string" && notif.action_url.startsWith("/")
+                ? notif.action_url
+                : "/notifications";
+            defaultTag = `elift-notif-${notif.id}`;
+        } else {
+            if (!isActiveAdmin && requestedTargetUserId !== callerId) {
+                return jsonResponse({ error: "Forbidden" }, 403);
+            }
+            targetUserId = requestedTargetUserId;
+            defaultTag = `elift-${kind.toLowerCase()}-${Date.now()}`;
+        }
     } else {
-        return jsonResponse({ error: "Forbidden for this trip" }, 403);
+        return jsonResponse({ error: "tripId, notificationId, targetUserId or selfTest is required" }, 400);
     }
 
     if (!targetUserId) {
@@ -135,7 +195,7 @@ Deno.serve(async (req: Request) => {
         title,
         body,
         url: typeof reqBody.url === "string" && reqBody.url.startsWith("/") ? reqBody.url : defaultUrl,
-        tag: typeof reqBody.tag === "string" && reqBody.tag.trim() ? reqBody.tag.trim() : `elift-${kind.toLowerCase()}-${tripId}`,
+        tag: typeof reqBody.tag === "string" && reqBody.tag.trim() ? reqBody.tag.trim() : defaultTag,
     });
 
     let sent = 0;

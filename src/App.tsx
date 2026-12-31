@@ -10,6 +10,7 @@ import ProtectedRoute from './components/auth/ProtectedRoute';
 import PwaUpdateBanner from './components/pwa/PwaUpdateBanner';
 import BrandSplashScreen from './components/ui/BrandSplashScreen';
 import { SyncStatusPill } from './components/ui/SyncStatusPill';
+import { InAppNotificationToast } from './components/notifications/InAppNotificationToast';
 
 // Pages
 import LoginPhone from './pages/auth/LoginPhone';
@@ -230,6 +231,7 @@ export default function App() {
       <div className="flex-1 flex flex-col relative w-full min-h-full">
         <BrowserRouter>
           <SyncStatusOverlay isOnline={isOnline} />
+          <InAppNotificationToast />
           <AuthProvider>
             <Routes>
               <Route path="/" element={<LoginEmail />} />

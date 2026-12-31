@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
     Bell,
+    BellRing,
     Car,
     CheckCheck,
     FileCheck,
@@ -19,6 +20,14 @@ import {
     type AppNotificationCategory,
     type AppNotificationItem,
 } from '../../services/notifications-center.service';
+import {
+    getNotificationsPermissionStatus,
+    getPermissionRecoveryInstructions,
+    requestNotificationPermission,
+    setNotificationsPreferenceEnabled,
+    type PermissionUiStatus,
+} from '../../services/permissions.service';
+import { syncDevicePushSubscription } from '../../services/push-subscription.service';
 import { useAuthStore } from '../../stores/useAuthStore';
 
 const CATEGORY_ICON: Record<AppNotificationCategory, typeof Bell> = {
@@ -41,6 +50,8 @@ export function NotificationsPanel({ embedded = false }: NotificationsPanelProps
     const [items, setItems] = useState<AppNotificationItem[]>([]);
     const [loading, setLoading] = useState(true);
     const [busy, setBusy] = useState(false);
+    const [activatingPush, setActivatingPush] = useState(false);
+    const [notifPermission, setNotifPermission] = useState<PermissionUiStatus>(() => getNotificationsPermissionStatus());
     const [feedback, setFeedback] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
 
     const loadNotifications = useCallback(async () => {
@@ -119,8 +130,65 @@ export function NotificationsPanel({ embedded = false }: NotificationsPanelProps
         }
     };
 
+    const handleActivatePhoneAlerts = async () => {
+        if (activatingPush) return;
+        setActivatingPush(true);
+        setFeedback(null);
+        const status = await requestNotificationPermission();
+        setNotifPermission(status);
+        if (status === 'granted') {
+            setNotificationsPreferenceEnabled(true);
+            const synced = await syncDevicePushSubscription();
+            setFeedback({
+                type: 'ok',
+                text: synced
+                    ? 'Alertas no telemóvel activados com sucesso!'
+                    : 'Permissão concedida! Para alertas com o app fechado, abra sempre a eLift instalada.',
+            });
+        } else if (status === 'denied') {
+            setFeedback({
+                type: 'error',
+                text: getPermissionRecoveryInstructions('notifications'),
+            });
+        }
+        setActivatingPush(false);
+    };
+
     return (
         <div className={embedded ? 'space-y-4' : 'space-y-5'}>
+            {!embedded && (notifPermission === 'prompt' || notifPermission === 'denied') && (
+                <div className="rounded-3xl bg-[#101b0d] text-white p-4 shadow-md flex items-center justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                        <div className="w-10 h-10 rounded-2xl bg-[#10d772]/20 text-[#10d772] flex items-center justify-center shrink-0">
+                            <BellRing size={18} />
+                        </div>
+                        <div className="min-w-0">
+                            <p className="text-xs font-black text-white">
+                                {notifPermission === 'denied'
+                                    ? 'Alertas bloqueados no telemóvel'
+                                    : 'Activar alertas no telemóvel'}
+                            </p>
+                            <p className="text-[11px] text-gray-300 mt-0.5 leading-snug">
+                                {notifPermission === 'denied'
+                                    ? getPermissionRecoveryInstructions('notifications')
+                                    : 'Receba notificações mesmo quando o app estiver fechado.'}
+                            </p>
+                        </div>
+                    </div>
+                    {notifPermission === 'prompt' && (
+                        <Button
+                            type="button"
+                            size="sm"
+                            disabled={activatingPush}
+                            onClick={() => void handleActivatePhoneAlerts()}
+                            className="rounded-full bg-[#10d772] hover:bg-[#0ec367] text-[#101b0d] font-extrabold text-xs px-3.5 shrink-0"
+                        >
+                            {activatingPush ? '...' : 'Permitir'}
+                        </Button>
+                    )}
+                </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-extrabold uppercase tracking-wider text-gray-500">
                     {unreadCount > 0 ? `${unreadCount} por ler` : 'Tudo em dia'}

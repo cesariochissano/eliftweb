@@ -223,6 +223,48 @@ export function buildWhatsAppSimpleUrl(phone: string | null | undefined, message
     return `https://wa.me/${waPhone}?text=${encodeURIComponent(message.trim())}`;
 }
 
+export function getApprovedBackSideMissingItems(
+    driver: DriverOnboardingSnapshot | null | undefined
+): string[] {
+    const d = driver ?? {};
+    const licUrl = cleanText(d.license_url);
+    const licBackUrl = cleanText(d.license_back_url);
+    const idUrl = cleanText(d.id_card_url);
+    const idBackUrl = cleanText(d.id_card_back_url);
+
+    const missing: string[] = [];
+    if (licUrl && !isPdfDocumentPath(licUrl) && !licBackUrl) {
+        missing.push('Verso da Carta de Condução');
+    }
+    if (idUrl && !isPdfDocumentPath(idUrl) && !idBackUrl) {
+        missing.push('Verso do BI');
+    }
+    return missing;
+}
+
+export function buildApprovedBackSideMessage(
+    firstName: string | null | undefined,
+    missingBackItems: string[]
+): string {
+    const name = cleanText(firstName) || 'Motorista';
+    const items = missingBackItems.filter((item) => cleanText(item).length > 0);
+    if (items.length === 0) {
+        return `Olá ${name}! A tua conta na eLift continua activa e aprovada.`;
+    }
+    return `Olá ${name}! A tua conta na eLift continua activa e aprovada — sem qualquer bloqueio. Melhorámos o envio de documentos para incluir frente e verso: quando tiveres um minuto, envia por favor ${items.join(' e ')} em Documentos & Viatura. Obrigado!`;
+}
+
+export function buildApprovedBackSideWhatsAppUrl(
+    phone: string | null | undefined,
+    firstName: string | null | undefined,
+    missingBackItems: string[]
+): string | null {
+    const waPhone = normalizeMozambiquePhoneForWhatsApp(phone);
+    if (!waPhone || missingBackItems.length === 0) return null;
+    const text = buildApprovedBackSideMessage(firstName, missingBackItems);
+    return `https://wa.me/${waPhone}?text=${encodeURIComponent(text)}`;
+}
+
 export function isInAppBrowser(userAgent: string | null | undefined): boolean {
     const ua = cleanText(userAgent);
     if (!ua) return false;

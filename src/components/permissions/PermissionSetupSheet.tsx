@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Bell, Crosshair, MapPin, ShieldCheck, X } from 'lucide-react';
+import { Bell, Camera, Crosshair, ExternalLink, MapPin, ShieldCheck, X } from 'lucide-react';
 import { Button } from '../ui/button';
 import { classifyPrecisionTier, formatApproximateRadiusLabel } from '../../hooks/geolocation-core';
+import { isInAppBrowser } from '../../services/driver-onboarding-core';
 import {
     dismissPermissionOnboarding,
     getPermissionRecoveryInstructions,
@@ -15,6 +16,7 @@ import { syncDevicePushSubscription } from '../../services/push-subscription.ser
 interface PermissionSetupSheetProps {
     isOpen: boolean;
     onClose: () => void;
+    role?: 'passenger' | 'driver' | 'fleet';
     geoStatus: PermissionUiStatus;
     notifStatus: PermissionUiStatus;
     accuracy: number | null;
@@ -24,6 +26,7 @@ interface PermissionSetupSheetProps {
 export function PermissionSetupSheet({
     isOpen,
     onClose,
+    role = 'passenger',
     geoStatus,
     notifStatus,
     accuracy,
@@ -32,13 +35,17 @@ export function PermissionSetupSheet({
     const [busyGeo, setBusyGeo] = useState(false);
     const [busyNotif, setBusyNotif] = useState(false);
     const [feedback, setFeedback] = useState<string | null>(null);
+    const [localGeoStatus, setLocalGeoStatus] = useState<PermissionUiStatus | null>(null);
     const [localNotifStatus, setLocalNotifStatus] = useState<PermissionUiStatus | null>(null);
 
     if (!isOpen) return null;
 
+    const effectiveGeoStatus = localGeoStatus ?? geoStatus;
     const effectiveNotifStatus = localNotifStatus ?? notifStatus;
     const approxLabel = formatApproximateRadiusLabel(accuracy);
     const isApprox = classifyPrecisionTier(accuracy) === 'approximate';
+    const inAppBrowser =
+        typeof navigator !== 'undefined' && isInAppBrowser(navigator.userAgent);
 
     const handleActivateGps = async () => {
         if (busyGeo) return;
@@ -46,6 +53,7 @@ export function PermissionSetupSheet({
         setFeedback(null);
         onRetryGps();
         const res = await requestExactGeolocationFix();
+        setLocalGeoStatus(res.status);
         setBusyGeo(false);
 
         if (res.status === 'denied') {
@@ -60,9 +68,10 @@ export function PermissionSetupSheet({
         }
         onRetryGps();
         if (effectiveNotifStatus === 'granted' || effectiveNotifStatus === 'unsupported') {
+            dismissPermissionOnboarding();
             onClose();
         } else {
-            setFeedback('Localização GPS exacta activada.');
+            setFeedback('Localização GPS exacta activada! Agora active também as notificações.');
         }
     };
 
@@ -72,14 +81,20 @@ export function PermissionSetupSheet({
         setFeedback(null);
         const status = await requestNotificationPermission();
         setLocalNotifStatus(status);
-        setBusyNotif(false);
 
         if (status === 'granted') {
             setNotificationsPreferenceEnabled(true);
-            void syncDevicePushSubscription();
-            setFeedback('Notificações activadas neste dispositivo.');
+            const synced = await syncDevicePushSubscription();
+            setBusyNotif(false);
+            setFeedback(
+                synced
+                    ? 'Notificações activadas e telemóvel registado para receber alertas mesmo com o app fechado!'
+                    : 'Notificações permitidas! Para alertas com o app fechado, abra sempre a eLift instalada pelo Chrome ou Safari.'
+            );
             return;
         }
+
+        setBusyNotif(false);
         if (status === 'denied') {
             setNotificationsPreferenceEnabled(false);
             setFeedback(getPermissionRecoveryInstructions('notifications'));
@@ -90,6 +105,29 @@ export function PermissionSetupSheet({
         dismissPermissionOnboarding();
         onClose();
     };
+
+    const subtitleByRole =
+        role === 'driver'
+            ? 'Permita GPS exacto e notificações para receber pedidos e avisos da eLift.'
+            : role === 'fleet'
+              ? 'Active notificações para acompanhar aprovações e alertas da sua frota.'
+              : 'Permissões usadas apenas durante as suas viagens e avisos da eLift.';
+
+    const notifDescription =
+        role === 'driver'
+            ? 'Receba novos pedidos de viagem, aprovação de documentos e avisos mesmo com o ecrã bloqueado.'
+            : role === 'fleet'
+              ? 'Receba alertas de motoristas, documentos e actividade da frota no telemóvel.'
+              : 'Saiba quando o motorista aceitar e chegar, mesmo fora do aplicativo.';
+
+    const geoDescription =
+        effectiveGeoStatus === 'denied'
+            ? 'Permissão bloqueada. Veja abaixo como reactivar.'
+            : isApprox
+              ? `Actualmente aproximada (${approxLabel}). Calibre para maior precisão.`
+              : role === 'driver'
+                ? 'Necessária para aparecer no radar e receber viagens perto de si.'
+                : 'Encontra a sua rua com precisão em vez de estimativa por antena.';
 
     return (
         <div
@@ -105,8 +143,8 @@ export function PermissionSetupSheet({
                             <ShieldCheck size={20} />
                         </div>
                         <div>
-                            <h2 className="text-base font-black text-[#101b0d]">Experiência completa no telemóvel</h2>
-                            <p className="text-xs text-gray-500">Permissões usadas apenas durante as suas viagens</p>
+                            <h2 className="text-base font-black text-[#101b0d]">Activar permissões da eLift</h2>
+                            <p className="text-xs text-gray-500 leading-snug">{subtitleByRole}</p>
                         </div>
                     </div>
                     <button
@@ -119,45 +157,26 @@ export function PermissionSetupSheet({
                     </button>
                 </div>
 
-                <div className="space-y-2.5">
-                    <div className="rounded-2xl bg-[#f7f8f6] border border-gray-200/80 p-3.5 flex items-center justify-between gap-3">
-                        <div className="flex items-start gap-2.5 min-w-0">
-                            <MapPin size={17} className="text-[#0a9e52] shrink-0 mt-0.5" />
-                            <div className="min-w-0">
-                                <p className="text-xs font-extrabold text-[#101b0d]">
-                                    Localização Exacta (GPS)
-                                </p>
-                                <p className="text-[11px] text-gray-600 mt-0.5 leading-snug">
-                                    {geoStatus === 'denied'
-                                        ? 'Permissão bloqueada. Veja abaixo como reactivar.'
-                                        : isApprox
-                                            ? `Actualmente aproximada (${approxLabel}). Calibre para o motorista parar à sua porta.`
-                                            : 'Encontra a sua rua com precisão em vez de estimativa por antena.'}
-                                </p>
-                            </div>
-                        </div>
-                        <Button
-                            type="button"
-                            size="sm"
-                            onClick={() => void handleActivateGps()}
-                            disabled={busyGeo}
-                            className="rounded-xl bg-[#101b0d] hover:bg-black text-white font-bold text-xs shrink-0 px-3"
-                        >
-                            <Crosshair size={13} className="mr-1 text-[#10d772]" />
-                            {busyGeo ? '...' : isApprox ? 'Recalibrar' : 'Activar'}
-                        </Button>
+                {inAppBrowser && (
+                    <div className="rounded-2xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-amber-900">
+                        <ExternalLink size={15} className="shrink-0 mt-0.5" />
+                        <p className="leading-snug">
+                            Abriu a eLift num navegador interno (Facebook, Instagram ou WhatsApp). Toque em <strong>⋮</strong> e escolha <strong>“Abrir no Chrome / Safari”</strong> para activar notificações e câmera sem falhas.
+                        </p>
                     </div>
+                )}
 
+                <div className="space-y-2.5">
                     {effectiveNotifStatus !== 'unsupported' && (
                         <div className="rounded-2xl bg-[#f7f8f6] border border-gray-200/80 p-3.5 flex items-center justify-between gap-3">
                             <div className="flex items-start gap-2.5 min-w-0">
                                 <Bell size={17} className="text-amber-600 shrink-0 mt-0.5" />
                                 <div className="min-w-0">
-                                    <p className="text-xs font-extrabold text-[#101b0d]">Notificações em Segundo Plano</p>
+                                    <p className="text-xs font-extrabold text-[#101b0d]">Notificações no Telemóvel</p>
                                     <p className="text-[11px] text-gray-600 mt-0.5 leading-snug">
                                         {effectiveNotifStatus === 'granted'
-                                            ? 'Activas para chegada do motorista e mensagens.'
-                                            : 'Avise quando o motorista chegar mesmo noutro aplicativo.'}
+                                            ? 'Activas neste dispositivo.'
+                                            : notifDescription}
                                     </p>
                                 </div>
                             </div>
@@ -176,6 +195,45 @@ export function PermissionSetupSheet({
                                     {busyNotif ? '...' : 'Permitir'}
                                 </Button>
                             )}
+                        </div>
+                    )}
+
+                    <div className="rounded-2xl bg-[#f7f8f6] border border-gray-200/80 p-3.5 flex items-center justify-between gap-3">
+                        <div className="flex items-start gap-2.5 min-w-0">
+                            <MapPin size={17} className="text-[#0a9e52] shrink-0 mt-0.5" />
+                            <div className="min-w-0">
+                                <p className="text-xs font-extrabold text-[#101b0d]">
+                                    Localização Exacta (GPS)
+                                </p>
+                                <p className="text-[11px] text-gray-600 mt-0.5 leading-snug">
+                                    {geoDescription}
+                                </p>
+                            </div>
+                        </div>
+                        {effectiveGeoStatus === 'granted' && !isApprox ? (
+                            <span className="text-[11px] font-extrabold text-[#0a9e52] bg-[#10d772]/15 px-2.5 py-1 rounded-full shrink-0">
+                                Activa
+                            </span>
+                        ) : (
+                            <Button
+                                type="button"
+                                size="sm"
+                                onClick={() => void handleActivateGps()}
+                                disabled={busyGeo}
+                                className="rounded-xl bg-[#101b0d] hover:bg-black text-white font-bold text-xs shrink-0 px-3"
+                            >
+                                <Crosshair size={13} className="mr-1 text-[#10d772]" />
+                                {busyGeo ? '...' : isApprox ? 'Recalibrar' : 'Permitir'}
+                            </Button>
+                        )}
+                    </div>
+
+                    {role === 'driver' && (
+                        <div className="rounded-2xl bg-[#f7f8f6] border border-gray-200/70 p-3 flex items-start gap-2.5">
+                            <Camera size={16} className="text-[#0a9e52] shrink-0 mt-0.5" />
+                            <p className="text-[11px] text-gray-600 leading-snug">
+                                <strong className="text-[#101b0d]">Câmera:</strong> o telemóvel pedirá acesso automaticamente quando tocar em <em>“Tirar foto”</em> em Documentos &amp; Viatura.
+                            </p>
                         </div>
                     )}
                 </div>

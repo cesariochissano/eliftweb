@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Bell, Crosshair, MapPin, RotateCcw } from 'lucide-react';
+import { Bell, Crosshair, MapPin, RotateCcw, Send } from 'lucide-react';
 import { Button } from '../ui/button';
 import { classifyPrecisionTier, formatApproximateRadiusLabel } from '../../hooks/geolocation-core';
 import {
@@ -12,7 +12,11 @@ import {
     setNotificationsPreferenceEnabled,
     type PermissionUiStatus,
 } from '../../services/permissions.service';
-import { syncDevicePushSubscription } from '../../services/push-subscription.service';
+import {
+    hasActiveDevicePushSubscription,
+    sendSelfTestPushNotification,
+    syncDevicePushSubscription,
+} from '../../services/push-subscription.service';
 
 interface DevicePermissionsSectionProps {
     role?: 'passenger' | 'driver' | 'fleet';
@@ -30,6 +34,8 @@ export function DevicePermissionsSection({
     const [notifPrefEnabled, setNotifPrefEnabled] = useState<boolean>(() => isNotificationsPreferenceEnabled());
     const [measuredAccuracy, setMeasuredAccuracy] = useState<number | null>(currentAccuracy);
     const [calibrating, setCalibrating] = useState(false);
+    const [pushActive, setPushActive] = useState(false);
+    const [testingPush, setTestingPush] = useState(false);
     const [geoFeedback, setGeoFeedback] = useState<string | null>(null);
     const [notifFeedback, setNotifFeedback] = useState<string | null>(null);
 
@@ -44,6 +50,9 @@ export function DevicePermissionsSection({
                 if (cancelled) return;
                 setGeoStatus(nextGeo);
                 setNotifStatus(getNotificationsPermissionStatus());
+            });
+            void hasActiveDevicePushSubscription().then((active) => {
+                if (!cancelled) setPushActive(active);
             });
         };
 
@@ -108,11 +117,27 @@ export function DevicePermissionsSection({
         setNotificationsPreferenceEnabled(true);
         setNotifPrefEnabled(true);
         if (result === 'granted') {
-            void syncDevicePushSubscription();
+            const synced = await syncDevicePushSubscription();
+            setPushActive(synced);
+            setNotifFeedback(
+                synced
+                    ? 'Notificações activas no telemóvel! Pode testar abaixo.'
+                    : 'Notificações permitidas dentro da app. Para receber fora do app, use a eLift instalada pelo Chrome ou Safari.'
+            );
         }
         if (result === 'unsupported') {
             setNotifFeedback('Alertas dentro da aplicação activos. Este navegador não suporta notificações de sistema.');
         }
+    };
+
+    const handleTestPush = async () => {
+        if (testingPush) return;
+        setTestingPush(true);
+        setNotifFeedback(null);
+        const res = await sendSelfTestPushNotification();
+        setPushActive(res.ok || (await hasActiveDevicePushSubscription()));
+        setNotifFeedback(res.message);
+        setTestingPush(false);
     };
 
     const isNotificationsActive = notifPrefEnabled && notifStatus !== 'denied';
@@ -238,6 +263,27 @@ export function DevicePermissionsSection({
                             />
                         </button>
                     </div>
+
+                    {notifStatus === 'granted' && notifPrefEnabled && (
+                        <div className="flex items-center justify-between gap-2 pt-0.5">
+                            <span className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold ${
+                                pushActive ? 'bg-[#10d772]/15 text-[#0a9e52]' : 'bg-gray-100 text-gray-600'
+                            }`}>
+                                {pushActive ? 'Push activo neste telemóvel' : 'Push em sincronização'}
+                            </span>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={testingPush}
+                                onClick={() => void handleTestPush()}
+                                className="rounded-xl border-gray-200 bg-[#f7f8f6] hover:bg-gray-100 text-[#101b0d] font-bold text-xs h-9 px-3"
+                            >
+                                <Send size={12} className="mr-1.5 text-[#0a9e52]" />
+                                {testingPush ? 'A enviar…' : 'Testar notificação'}
+                            </Button>
+                        </div>
+                    )}
 
                     {(notifFeedback || notifStatus === 'denied') && (
                         <p className="text-xs leading-relaxed rounded-2xl px-3 py-2 bg-amber-50/80 text-amber-900 border border-amber-200/80">

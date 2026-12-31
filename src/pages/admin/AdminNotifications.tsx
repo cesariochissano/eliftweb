@@ -5,15 +5,16 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { InlineFeedbackBanner } from '../../components/ui/confirm-dialog';
 import { supabase } from '../../lib/supabase';
+import { sendNotificationPush } from '../../services/push-subscription.service';
 import { formatSupabaseError } from '../../services/trip-dispatch-core';
 
-type BroadcastAudience = 'ALL' | 'PASSENGER' | 'DRIVER' | 'FLEET_OWNER';
+type BroadcastAudience = 'ALL' | 'PASSENGER' | 'DRIVER' | 'FLEET_MANAGER';
 
 const AUDIENCE_LABEL: Record<BroadcastAudience, string> = {
     ALL: 'Todos os utilizadores',
     PASSENGER: 'Passageiros',
     DRIVER: 'Motoristas',
-    FLEET_OWNER: 'Frotistas',
+    FLEET_MANAGER: 'Frotistas',
 };
 
 export default function AdminNotifications() {
@@ -38,8 +39,8 @@ export default function AdminNotifications() {
                 recipientsQuery = recipientsQuery.eq('role', 'PASSENGER');
             } else if (audience === 'DRIVER') {
                 recipientsQuery = recipientsQuery.eq('role', 'DRIVER');
-            } else if (audience === 'FLEET_OWNER') {
-                recipientsQuery = recipientsQuery.eq('role', 'FLEET_OWNER');
+            } else if (audience === 'FLEET_MANAGER') {
+                recipientsQuery = recipientsQuery.eq('role', 'FLEET_MANAGER');
             }
 
             const { data: recipients, error: recErr } = await recipientsQuery;
@@ -61,8 +62,17 @@ export default function AdminNotifications() {
                 is_read: false,
             }));
 
-            const { error: insertErr } = await supabase.from('notifications').insert(rows);
+            const { data: insertedRows, error: insertErr } = await supabase
+                .from('notifications')
+                .insert(rows)
+                .select('id');
             if (insertErr) throw insertErr;
+
+            for (const row of ((insertedRows ?? []) as Array<{ id?: string }>)) {
+                if (row.id) {
+                    void sendNotificationPush({ notificationId: row.id, kind: 'SYSTEM' });
+                }
+            }
 
             setTitle('');
             setBody('');
@@ -109,7 +119,7 @@ export default function AdminNotifications() {
                     className="bg-white rounded-3xl border border-gray-200/80 p-5 shadow-sm space-y-4"
                 >
                     <div className="flex flex-wrap gap-1.5">
-                        {(['ALL', 'PASSENGER', 'DRIVER', 'FLEET_OWNER'] as BroadcastAudience[]).map((aud) => (
+                        {(['ALL', 'PASSENGER', 'DRIVER', 'FLEET_MANAGER'] as BroadcastAudience[]).map((aud) => (
                             <button
                                 key={aud}
                                 type="button"

@@ -33,6 +33,13 @@ import { supabase } from '../../lib/supabase';
 import { computeFleetOverviewMetrics, formatMzn, getMobileBucketForView } from '../../services/fleet-core';
 import { FleetService } from '../../services/fleet.service';
 import { NotificationsCenterService } from '../../services/notifications-center.service';
+import {
+    getGeolocationPermissionStatus,
+    getNotificationsPermissionStatus,
+    isPermissionOnboardingCoolingDown,
+    type PermissionUiStatus,
+} from '../../services/permissions.service';
+import { PermissionSetupSheet } from '../../components/permissions/PermissionSetupSheet';
 import { useAuthStore } from '../../stores/useAuthStore';
 import type { FleetRecord, FleetSnapshot, FleetViewId } from '../../types/fleet';
 import AssignmentsPanel from './components/AssignmentsPanel';
@@ -116,6 +123,8 @@ export default function FleetDashboard() {
 
     const [view, setView] = useState<FleetViewId>('overview');
     const [unreadNotifs, setUnreadNotifs] = useState(0);
+    const [permissionSheetOpen, setPermissionSheetOpen] = useState(false);
+    const [geoPermStatus, setGeoPermStatus] = useState<PermissionUiStatus>('prompt');
     const [copyBanner, setCopyBanner] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
     const refreshTimerRef = useRef<number | null>(null);
 
@@ -152,7 +161,18 @@ export default function FleetDashboard() {
     useEffect(() => {
         void loadFleet();
         void NotificationsCenterService.countUnread().then(setUnreadNotifs).catch(() => undefined);
+        void getGeolocationPermissionStatus().then(setGeoPermStatus);
     }, [loadFleet]);
+
+    useEffect(() => {
+        if (!fleet?.id || isPermissionOnboardingCoolingDown()) return;
+        const notifStatus = getNotificationsPermissionStatus();
+        if (notifStatus !== 'prompt') return;
+        const timer = window.setTimeout(() => {
+            setPermissionSheetOpen(true);
+        }, 900);
+        return () => window.clearTimeout(timer);
+    }, [fleet?.id]);
 
     useEffect(() => {
         if (!fleet?.id) return;
@@ -1150,6 +1170,18 @@ export default function FleetDashboard() {
                 onSelectView={setView}
                 operationsAlertCount={operationsAlertCount}
                 managementAlertCount={managementAlertCount}
+            />
+
+            <PermissionSetupSheet
+                isOpen={permissionSheetOpen}
+                onClose={() => setPermissionSheetOpen(false)}
+                role="fleet"
+                geoStatus={geoPermStatus}
+                notifStatus={getNotificationsPermissionStatus()}
+                accuracy={null}
+                onRetryGps={() => {
+                    void getGeolocationPermissionStatus().then(setGeoPermStatus);
+                }}
             />
         </div>
     );

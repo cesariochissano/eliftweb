@@ -26,10 +26,27 @@ async function getReadySwRegistration(): Promise<ServiceWorkerRegistration | nul
     try {
         return await Promise.race([
             navigator.serviceWorker.ready,
-            new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
         ]);
     } catch {
         return null;
+    }
+}
+
+export async function hasActiveDevicePushSubscription(): Promise<boolean> {
+    if (
+        typeof window === 'undefined'
+        || !('PushManager' in window)
+        || getNotificationsPermissionStatus() !== 'granted'
+    ) {
+        return false;
+    }
+    try {
+        const registration = await getReadySwRegistration();
+        const subscription = await registration?.pushManager?.getSubscription?.();
+        return Boolean(subscription?.endpoint);
+    } catch {
+        return false;
     }
 }
 
@@ -119,5 +136,86 @@ export async function sendTripPushNotification(params: {
         await supabase.functions.invoke('send-push', { body: params });
     } catch {
         // Silent background notification best-effort
+    }
+}
+
+export async function sendNotificationPush(params: {
+    notificationId?: string;
+    targetUserId?: string;
+    kind?: 'DOCUMENTS' | 'SYSTEM' | 'SUPPORT' | 'FLEET' | 'PROMO';
+    title?: string;
+    body?: string;
+    url?: string;
+}): Promise<{ sent: number; skipped?: string }> {
+    if (typeof supabase.functions?.invoke !== 'function') {
+        return { sent: 0, skipped: 'functions_unavailable' };
+    }
+    try {
+        const { data, error } = await supabase.functions.invoke('send-push', { body: params });
+        if (error || !data || typeof data !== 'object') {
+            return { sent: 0, skipped: 'invoke_error' };
+        }
+        const rec = data as { sent?: number; skipped?: string };
+        return {
+            sent: typeof rec.sent === 'number' ? rec.sent : 0,
+            skipped: typeof rec.skipped === 'string' ? rec.skipped : undefined,
+        };
+    } catch {
+        return { sent: 0, skipped: 'invoke_error' };
+    }
+}
+
+export async function sendSelfTestPushNotification(): Promise<{
+    ok: boolean;
+    message: string;
+}> {
+    const synced = await syncDevicePushSubscription();
+    if (!synced) {
+        const vapidKey = getVapidPublicKey();
+        if (!vapidKey) {
+            return {
+                ok: false,
+                message: 'Chave pública Web Push (VITE_VAPID_PUBLIC_KEY) ainda não configurada neste ambiente.',
+            };
+        }
+        return {
+            ok: false,
+            message: 'Não foi possível registar este dispositivo para Web Push. Confirme que o app está instalado no Chrome/Safari e que as notificações estão permitidas.',
+        };
+    }
+
+    if (typeof supabase.functions?.invoke !== 'function') {
+        return { ok: false, message: 'Serviço de push indisponível.' };
+    }
+
+    try {
+        const { data, error } = await supabase.functions.invoke('send-push', {
+            body: { selfTest: true },
+        });
+        if (error) {
+            return { ok: false, message: 'Erro ao contactar o servidor de notificações.' };
+        }
+        const rec = (data && typeof data === 'object' ? data : {}) as {
+            sent?: number;
+            skipped?: string;
+        };
+        if (rec.skipped === 'vapid_secrets_missing') {
+            return {
+                ok: false,
+                message: 'Chaves VAPID do servidor (Supabase Edge Function) ainda não configuradas.',
+            };
+        }
+        if ((rec.sent ?? 0) > 0) {
+            return {
+                ok: true,
+                message: 'Notificação de teste enviada para o teu telemóvel!',
+            };
+        }
+        return {
+            ok: false,
+            message: 'Subscrição gravada, mas o serviço de push do navegador não confirmou entrega agora.',
+        };
+    } catch {
+        return { ok: false, message: 'Falha ao enviar notificação de teste.' };
     }
 }

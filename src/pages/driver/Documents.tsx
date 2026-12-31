@@ -27,6 +27,7 @@ import { getSignedStorageDocumentUrl } from '../../services/storage-documents.se
 import { formatSupabaseError } from '../../services/trip-dispatch-core';
 import {
     computeDriverOnboardingProgress,
+    getApprovedBackSideMissingItems,
     isPdfDocumentPath,
 } from '../../services/driver-onboarding-core';
 import { MobilePageShell } from '../../components/navigation/MobilePageShell';
@@ -506,6 +507,10 @@ export default function DriverDocuments() {
 
     const licenseIsPdf = isPdfDocumentPath(documents.license_url);
     const idCardIsPdf = isPdfDocumentPath(documents.id_card_url);
+    const approvedBackMissing =
+        documents.status === 'APPROVED'
+            ? getApprovedBackSideMissingItems(documents)
+            : [];
     const vehicleMeta = ITEM_BADGE_META[documents.vehicle_photo_status];
 
     const checklistItems = [
@@ -659,9 +664,17 @@ export default function DriverDocuments() {
                                 </p>
                             </div>
                         ) : documents.status === 'APPROVED' ? (
-                            <div className="rounded-2xl bg-[#10d772]/20 border border-[#10d772]/40 px-3.5 py-2.5 flex items-center gap-2 text-xs text-white font-bold">
-                                <CheckCircle size={16} className="text-[#10d772] shrink-0" />
-                                <span>Conta aprovada! Já podes ficar online e receber viagens.</span>
+                            <div className="rounded-2xl bg-[#10d772]/20 border border-[#10d772]/40 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-white">
+                                <CheckCircle size={16} className="text-[#10d772] shrink-0 mt-0.5" />
+                                <p className="leading-snug">
+                                    {approvedBackMissing.length > 0 ? (
+                                        <>
+                                            <strong>Conta activa e aprovada (sem qualquer bloqueio).</strong> Quando tiveres um minuto, envia por favor <strong>{approvedBackMissing.join(' e ')}</strong> abaixo para completar o teu arquivo.
+                                        </>
+                                    ) : (
+                                        <strong>Conta aprovada! Já podes ficar online e receber viagens.</strong>
+                                    )}
+                                </p>
                             </div>
                         ) : null}
 
