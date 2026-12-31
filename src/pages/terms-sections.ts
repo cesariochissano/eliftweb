@@ -182,14 +182,14 @@ export const ELIFT_LEGAL_SECTIONS: LegalDocumentSection[] = [
         updatedAt: '31.12.2026',
         articles: [
             {
-                heading: '1. Comissão da Plataforma (15% Oficial · 13% Fase Piloto)',
+                heading: '1. Comissão da Plataforma (15% Oficial · 13% Fase Piloto · Escada -3%)',
                 paragraphs: [
-                    'A comissão oficial da eLift é de 15% por viagem concluída. Na fase piloto actual, a taxa base foi reduzida para 13% para valorizar ainda mais o trabalho dos primeiros parceiros.',
+                    'A comissão oficial da eLift é de 15% por viagem concluída. Na fase piloto actual, a taxa base foi reduzida para 13%. O nosso lema para motoristas é: "Ganhas mais quanto mais trabalhas".',
                 ],
                 bullets: [
-                    'Motorista independente: base de 13% na fase piloto (15% na tarifa oficial).',
-                    'Bónus de produtividade diária: redução de -1% ao superar 10 viagens no dia e -2% adicionais ao superar 20 viagens no dia (podendo descer até 9% no piloto / 10% oficial).',
-                    'Motoristas vinculados a frotas parceiras: taxa diferenciada de plataforma (12% na fase piloto / 14% na tarifa oficial).',
+                    'Motorista independente: base de 13% na fase piloto (15% na tarifa oficial) durante a meta diária da categoria.',
+                    'Escada progressiva -3% após bater a meta diária: Lift Drive (12 viagens), Lift Bike (14 viagens), Lift Txopela (10 viagens) e Lift Carga (10 fretes). A cada novo patamar (+4 viagens em Drive/Bike/Txopela ou +3 fretes em Carga), a comissão desce -3% (13% → 10% → 7% → 4% no piloto; 15% → 12% → 9% → 6% oficial).',
+                    'Motoristas vinculados a frotas parceiras: taxa diferenciada de plataforma (12% na fase piloto / 14% na tarifa oficial) com a mesma escada progressiva -3%.',
                     'Protecção de qualidade: apenas contas com avaliação abaixo de 4.5 ou taxa de cancelamento superior a 10% sofrem acréscimo moderado (+2% por critério), respeitando sempre o tecto máximo (18% no piloto / 20% oficial).',
                 ],
             },

@@ -6,7 +6,7 @@ const FAQ_DATA = [
     {
         category: 'Motoristas & Comissões',
         items: [
-            { question: 'Qual é a comissão da eLift?', answer: 'A comissão oficial da eLift é de 15%. Na fase piloto actual, a taxa base está reduzida para 13% (e 12% para frotas), com reduções adicionais por produtividade ao superar 10 e 20 viagens por dia.' },
+            { question: 'Qual é a comissão da eLift?', answer: 'A comissão oficial da eLift é de 15% (reduzida para 13% na fase piloto, e 12% para frotas). Sob o lema "Ganhas mais quanto mais trabalhas", assim que bates a meta diária da tua categoria (12 Drive, 14 Bike, 10 Txopela, 10 Carga), a comissão cai -3% a cada novo patamar (13% → 10% → 7% → 4% no piloto)!' },
             { question: 'Quanto tempo demora a aprovação dos documentos?', answer: 'Após enviares Carta de Condução (frente e verso ou PDF), BI (frente e verso ou PDF), Dados e Foto da Viatura, a equipa eLift analisa o teu cadastro em até 24h úteis.' },
             { question: 'Preciso de código de convite de frota?', answer: 'Não! O código de frota é opcional. Se conduzes a tua própria viatura, basta ignorar esse campo e concluir os documentos obrigatórios.' },
             { question: 'A câmera não abre ao carregar a foto', answer: 'Se abriste o link pelo Facebook, Instagram ou WhatsApp, toca em ⋮ no canto superior e escolhe "Abrir no Chrome" (Android) ou "Abrir no Safari" (iPhone). Depois usa o botão "Tirar foto".' },

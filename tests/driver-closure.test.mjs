@@ -130,14 +130,22 @@ test('EliftIntelligence enforces official minimum fares and 13% pilot / 15% stan
         130
     );
 
-    // Productivity tiers reduce commission in PILOT mode
+    // Stepped -3% ladder for Lift Drive (daily goal = 12, step = +4): 13% -> 10% -> 7% -> 4%
     assert.equal(
-        EliftIntelligence.calculateCommissionRate({ driverRating: 4.9, tripsToday: 12, isFleetDriver: false, cancelRate: 0 }).ratePct,
-        12
+        EliftIntelligence.calculateCommissionRate({ driverRating: 4.9, tripsToday: 11, isFleetDriver: false, cancelRate: 0, serviceType: 'drive' }).ratePct,
+        13
     );
     assert.equal(
-        EliftIntelligence.calculateCommissionRate({ driverRating: 4.9, tripsToday: 25, isFleetDriver: false, cancelRate: 0 }).ratePct,
+        EliftIntelligence.calculateCommissionRate({ driverRating: 4.9, tripsToday: 12, isFleetDriver: false, cancelRate: 0, serviceType: 'drive' }).ratePct,
         10
+    );
+    assert.equal(
+        EliftIntelligence.calculateCommissionRate({ driverRating: 4.9, tripsToday: 16, isFleetDriver: false, cancelRate: 0, serviceType: 'drive' }).ratePct,
+        7
+    );
+    assert.equal(
+        EliftIntelligence.calculateCommissionRate({ driverRating: 4.9, tripsToday: 20, isFleetDriver: false, cancelRate: 0, serviceType: 'drive' }).ratePct,
+        4
     );
 
     // Fleet driver in PILOT mode starts at 12%
@@ -146,10 +154,14 @@ test('EliftIntelligence enforces official minimum fares and 13% pilot / 15% stan
         12
     );
 
-    // STANDARD official mode is 15% independent / 14% fleet
+    // STANDARD official mode is 15% independent / 14% fleet, stepping -3% after goal (15 -> 12 -> 9 -> 6)
     assert.equal(
         EliftIntelligence.calculateCommissionRate({ driverRating: 4.9, tripsToday: 2, isFleetDriver: false, cancelRate: 0, mode: 'STANDARD' }).ratePct,
         15
+    );
+    assert.equal(
+        EliftIntelligence.calculateCommissionRate({ driverRating: 4.9, tripsToday: 12, isFleetDriver: false, cancelRate: 0, serviceType: 'drive', mode: 'STANDARD' }).ratePct,
+        12
     );
     assert.equal(
         EliftIntelligence.calculateCommissionRate({ driverRating: 4.9, tripsToday: 2, isFleetDriver: true, cancelRate: 0, mode: 'STANDARD' }).ratePct,

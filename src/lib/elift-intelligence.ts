@@ -1,6 +1,10 @@
 
 // eLift Core Intelligence - System Rules & Logic
 // This file implements the "Permanent and Non-Negotiable" rules of the eLift AI system.
+import {
+    computeSteppedDailyCommission,
+    type DriverGoalConfig,
+} from '../services/gamification-core.ts';
 
 export interface PricingParams {
     distanceKm: number;
@@ -30,6 +34,8 @@ export interface CommissionParams {
     tripsToday: number;
     isFleetDriver: boolean;
     cancelRate: number;
+    serviceType?: string | null;
+    goalConfig?: Partial<DriverGoalConfig> | null;
     mode?: CommissionMode;
 }
 
@@ -41,8 +47,6 @@ export const ELIFT_COMMISSION_TIERS: Record<
         label: string;
         baseRate: number;
         fleetRate: number;
-        over10Discount: number;
-        over20ExtraDiscount: number;
         lowRatingPenalty: number;
         highCancelPenalty: number;
         minRate: number;
@@ -53,22 +57,18 @@ export const ELIFT_COMMISSION_TIERS: Record<
         label: 'Fase Piloto',
         baseRate: 0.13,
         fleetRate: 0.12,
-        over10Discount: 0.01,
-        over20ExtraDiscount: 0.02,
         lowRatingPenalty: 0.02,
         highCancelPenalty: 0.02,
-        minRate: 0.09,
+        minRate: 0.04,
         maxRate: 0.18,
     },
     STANDARD: {
         label: 'Tarifa Oficial',
         baseRate: 0.15,
         fleetRate: 0.14,
-        over10Discount: 0.01,
-        over20ExtraDiscount: 0.02,
         lowRatingPenalty: 0.02,
         highCancelPenalty: 0.02,
-        minRate: 0.10,
+        minRate: 0.06,
         maxRate: 0.20,
     },
 };
@@ -233,35 +233,52 @@ export class EliftIntelligence {
         };
     }
 
-    // --- 2. Cálculo Avançado de Comissão (15% Oficial · 13% Fase Piloto) ---
+    // --- 2. Cálculo Avançado de Comissão (Escada -3% após bater meta · 13% Piloto / 15% Oficial) ---
     static calculateCommissionRate(params: Omit<CommissionParams, 'tripPrice'>): {
         rate: number;
         ratePct: number;
         mode: CommissionMode;
         modeLabel: string;
+        tierReached: number;
+        discountPct: number;
     } {
-        const { driverRating, tripsToday, isFleetDriver, cancelRate, mode = ELIFT_COMMISSION_MODE } = params;
+        const {
+            driverRating,
+            tripsToday,
+            isFleetDriver,
+            cancelRate,
+            serviceType = 'drive',
+            goalConfig = null,
+            mode = ELIFT_COMMISSION_MODE,
+        } = params;
         const tier = ELIFT_COMMISSION_TIERS[mode];
 
-        let commRate = isFleetDriver ? tier.fleetRate : tier.baseRate;
+        const baseRatePct = Math.round((isFleetDriver ? tier.fleetRate : tier.baseRate) * 100);
+        const minFloorPct = Math.round(tier.minRate * 100);
+        const maxCeilPct = Math.round(tier.maxRate * 100);
 
-        // Meritocracia: redução para motoristas mais activos no dia
-        if (tripsToday > 10) commRate -= tier.over10Discount;
-        if (tripsToday > 20) commRate -= tier.over20ExtraDiscount;
+        const stepped = computeSteppedDailyCommission({
+            tripsToday,
+            baseRatePct,
+            minFloorPct,
+            serviceType,
+            config: goalConfig,
+        });
 
+        let finalPct = stepped.effectiveRatePct;
         // Protecção de qualidade de serviço
-        if (driverRating < 4.5) commRate += tier.lowRatingPenalty;
-        if (cancelRate > 10) commRate += tier.highCancelPenalty;
+        if (driverRating < 4.5) finalPct += Math.round(tier.lowRatingPenalty * 100);
+        if (cancelRate > 10) finalPct += Math.round(tier.highCancelPenalty * 100);
 
-        // Limites rígidos (piso e tecto)
-        commRate = Math.max(tier.minRate, Math.min(tier.maxRate, commRate));
-        const ratePct = Math.round(commRate * 100);
+        finalPct = Math.max(minFloorPct, Math.min(maxCeilPct, finalPct));
 
         return {
-            rate: commRate,
-            ratePct,
+            rate: finalPct / 100,
+            ratePct: finalPct,
             mode,
-            modeLabel: tier.label,
+            modeLabel: stepped.tierReached > 0 ? `Meta ${stepped.tierReached} (-${stepped.discountPct}%)` : tier.label,
+            tierReached: stepped.tierReached,
+            discountPct: stepped.discountPct,
         };
     }
 
@@ -443,7 +460,7 @@ export class EliftIntelligence {
                     cancelRate: Math.max(0, 100 - acceptanceRate),
                 });
                 return {
-                    text: `Com base nos seus dados reais (${tripsToday} viagens hoje, avaliação ${rating.toFixed(1)}, ${isFleetDriver ? 'motorista de frota' : 'conta individual'}), a comissão actual da eLift é de ${ratePct}% (${modeLabel} · base 13% no piloto / 15% tarifa oficial), descendo ainda mais ao superar 10 e 20 viagens/dia.`
+                    text: `Com base nos seus dados reais (${tripsToday} viagens hoje, avaliação ${rating.toFixed(1)}, ${isFleetDriver ? 'motorista de frota' : 'conta individual'}), a comissão actual da eLift é de ${ratePct}% (${modeLabel} · base 13% no piloto / 15% tarifa oficial). Ganhas mais quanto mais trabalhas: ao bater a meta do dia, a comissão desce -3% a cada novo patamar!`
                 };
             }
             if (msg.includes('procura') || msg.includes('zona') || msg.includes('onde') || msg.includes('dica')) {

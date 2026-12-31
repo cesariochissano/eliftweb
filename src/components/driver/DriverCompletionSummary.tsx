@@ -39,6 +39,7 @@ export function DriverCompletionSummary({
         tripsToday,
         isFleetDriver,
         cancelRate: 0,
+        serviceType: trip.serviceId,
     });
     const commission = Math.round(grossTotal * commissionInfo.rate);
     const driverNet = Math.max(0, grossTotal - commission);

@@ -36,6 +36,8 @@ export interface DriverAccountInfo {
     fleetType: 'INDIVIDUAL' | 'CORPORATE' | null;
     fleetMembershipStatus?: 'ACTIVE' | 'PENDING' | 'SUSPENDED' | null;
     missingBackSides?: string[];
+    isFounderPartner?: boolean;
+    founderNumber?: number | null;
     vehicle: DriverVehicleInfo;
 }
 
@@ -485,6 +487,8 @@ export const useDriverStore = create<DriverState>()(
                             fleetType,
                             fleetMembershipStatus: fleetId ? fleetMembershipStatus : null,
                             missingBackSides,
+                            isFounderPartner: Boolean(driverRow?.is_founder_partner),
+                            founderNumber: typeof driverRow?.founder_number === 'number' ? driverRow.founder_number : null,
                             vehicle,
                         },
                     });

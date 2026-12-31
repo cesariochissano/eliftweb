@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     Check,
     Copy,
+    Flame,
+    Medal,
     PauseCircle,
     PlayCircle,
     Plus,
@@ -12,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { ConfirmDialog, InlineFeedbackBanner } from '../../components/ui/confirm-dialog';
+import { AdminGamificationPanel } from './components/AdminGamificationPanel';
 import {
     AdminPromotionsService,
     computePromoLifecycleState,
@@ -31,6 +34,7 @@ const STATUS_BADGE: Record<PromoLifecycleStatus, { label: string; className: str
 };
 
 export default function AdminPromotions() {
+    const [activeTab, setActiveTab] = useState<'promos' | 'goals' | 'ranking'>('promos');
     const [promos, setPromos] = useState<PromoCodeRecord[]>([]);
     const [loading, setLoading] = useState(true);
     const [submitting, setSubmitting] = useState(false);
@@ -174,35 +178,69 @@ export default function AdminPromotions() {
             <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                     <h1 className="text-2xl sm:text-3xl font-black text-[#101b0d] tracking-tight flex items-center gap-2">
-                        <Ticket className="text-[#0a9e52]" size={24} /> Códigos Promocionais
+                        <Ticket className="text-[#0a9e52]" size={24} /> Promoções, Metas &amp; Ranking
                     </h1>
                     <p className="text-sm text-gray-500 mt-0.5">
-                        Gere campanhas, limites por passageiro e valida descontos em tempo real.
+                        Códigos promocionais para passageiros, escada -3% por meta e ranking mensal de motoristas.
                     </p>
                 </div>
 
-                <div className="flex items-center gap-2">
-                    <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => void loadPromotions()}
-                        className="h-10 rounded-full border-gray-200 bg-white font-bold px-3.5"
-                    >
-                        <RefreshCw size={14} className={loading ? 'animate-spin mr-1.5' : 'mr-1.5'} />
-                        Actualizar
-                    </Button>
-                    <Button
-                        type="button"
-                        size="sm"
-                        onClick={() => setShowCreateForm((v) => !v)}
-                        className="h-10 rounded-full bg-[#101b0d] hover:bg-black text-white font-extrabold text-xs px-4"
-                    >
-                        <Plus size={15} className="mr-1 text-[#10d772]" />
-                        {showCreateForm ? 'Fechar formulário' : 'Novo código'}
-                    </Button>
-                </div>
+                {activeTab === 'promos' && (
+                    <div className="flex items-center gap-2">
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => void loadPromotions()}
+                            className="h-10 rounded-full border-gray-200 bg-white font-bold px-3.5"
+                        >
+                            <RefreshCw size={14} className={loading ? 'animate-spin mr-1.5' : 'mr-1.5'} />
+                            Actualizar
+                        </Button>
+                        <Button
+                            type="button"
+                            size="sm"
+                            onClick={() => setShowCreateForm((v) => !v)}
+                            className="h-10 rounded-full bg-[#101b0d] hover:bg-black text-white font-extrabold text-xs px-4"
+                        >
+                            <Plus size={15} className="mr-1 text-[#10d772]" />
+                            {showCreateForm ? 'Fechar formulário' : 'Novo código'}
+                        </Button>
+                    </div>
+                )}
             </header>
+
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+                {(
+                    [
+                        { id: 'promos', label: 'Códigos Promocionais', icon: Ticket },
+                        { id: 'goals', label: 'Metas & Escada -3%', icon: Flame },
+                        { id: 'ranking', label: 'Ranking do Mês', icon: Medal },
+                    ] as const
+                ).map((tab) => {
+                    const Icon = tab.icon;
+                    return (
+                        <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setActiveTab(tab.id)}
+                            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-extrabold whitespace-nowrap transition-all ${
+                                activeTab === tab.id
+                                    ? 'bg-[#101b0d] text-white shadow-sm'
+                                    : 'bg-white border border-gray-200/80 text-gray-600'
+                            }`}
+                        >
+                            <Icon size={13} className={activeTab === tab.id ? 'text-[#10d772]' : ''} />
+                            {tab.label}
+                        </button>
+                    );
+                })}
+            </div>
+
+            {activeTab !== 'promos' ? (
+                <AdminGamificationPanel view={activeTab} />
+            ) : (
+                <>
 
             <InlineFeedbackBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
 
@@ -468,6 +506,8 @@ export default function AdminPromotions() {
                 onConfirm={() => void handleConfirmDelete()}
                 onCancel={() => setDeleteTarget(null)}
             />
+                </>
+            )}
         </div>
     );
 }
