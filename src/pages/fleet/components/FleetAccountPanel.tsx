@@ -332,7 +332,7 @@ export default function FleetAccountPanel({
                 </button>
                 <button
                     type="button"
-                    onClick={() => navigate('/terms')}
+                    onClick={() => navigate('/terms?sec=frotas')}
                     className="w-full p-4 flex items-center justify-between hover:bg-gray-50 text-left"
                 >
                     <div className="flex items-center gap-3">
@@ -340,8 +340,8 @@ export default function FleetAccountPanel({
                             <FileText size={17} />
                         </div>
                         <div>
-                            <p className="text-sm font-extrabold text-[#101b0d]">Termos &amp; Condições</p>
-                            <p className="text-xs text-gray-500">Regras da plataforma para frotistas parceiros</p>
+                            <p className="text-sm font-extrabold text-[#101b0d]">Regras de Frotas, Comissões &amp; Termos</p>
+                            <p className="text-xs text-gray-500">Modelos Individual/Corporativo, tarifas e documentação legal</p>
                         </div>
                     </div>
                     <ChevronRight size={17} className="text-gray-400" />

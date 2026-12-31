@@ -95,11 +95,16 @@ test('validateRouteSetupStep gates Continuar transition on valid pickup, destina
 });
 
 test('legal center resolves structured eLift sections safely', () => {
-    assert.equal(ELIFT_LEGAL_SECTIONS.length, 4);
+    assert.equal(ELIFT_LEGAL_SECTIONS.length, 9);
     assert.deepEqual(
         ELIFT_LEGAL_SECTIONS.map((s) => s.id),
-        ['termos', 'privacidade', 'seguranca', 'protecao']
+        ['termos', 'tipos', 'comissoes', 'motoristas', 'passageiros', 'frotas', 'privacidade', 'seguranca', 'protecao']
     );
+    assert.equal(resolveLegalSection('tipos'), 'tipos');
+    assert.equal(resolveLegalSection('COMISSOES'), 'comissoes');
+    assert.equal(resolveLegalSection('motoristas'), 'motoristas');
+    assert.equal(resolveLegalSection('passageiros'), 'passageiros');
+    assert.equal(resolveLegalSection('frotas'), 'frotas');
     assert.equal(resolveLegalSection('privacidade'), 'privacidade');
     assert.equal(resolveLegalSection('SEGURANCA'), 'seguranca');
     assert.equal(resolveLegalSection('protecao'), 'protecao');

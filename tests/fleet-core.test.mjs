@@ -133,9 +133,9 @@ test('computes real fleet financial split in MZN for INDIVIDUAL and CORPORATE mo
 
     assert.equal(individualToday.tripCount, 1);
     assert.equal(individualToday.totalGross, 500);
-    assert.equal(individualToday.platformTake, 90);
+    assert.equal(individualToday.platformTake, 60);
     assert.equal(individualToday.fleetTake, 50);
-    assert.equal(individualToday.driverTake, 360);
+    assert.equal(individualToday.driverTake, 390);
     assert.equal(individualToday.netAfterMaintenance, 30);
     assert.equal(individualToday.byDriver[0].settledToDriverMzn, 150);
 
@@ -151,8 +151,8 @@ test('computes real fleet financial split in MZN for INDIVIDUAL and CORPORATE mo
 
     assert.equal(corporateAll.tripCount, 2);
     assert.equal(corporateAll.totalGross, 1500);
-    assert.equal(corporateAll.platformTake, 270);
-    assert.equal(corporateAll.fleetTake, 1230);
+    assert.equal(corporateAll.platformTake, 180);
+    assert.equal(corporateAll.fleetTake, 1320);
     assert.equal(corporateAll.driverTake, 0);
 });
 

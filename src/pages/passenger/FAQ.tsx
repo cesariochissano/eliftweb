@@ -4,11 +4,21 @@ import { MobilePageShell } from '../../components/navigation/MobilePageShell';
 
 const FAQ_DATA = [
     {
-        category: 'Motoristas & Cadastro',
+        category: 'Motoristas & Comissões',
         items: [
+            { question: 'Qual é a comissão da eLift?', answer: 'A comissão oficial da eLift é de 15%. Na fase piloto actual, a taxa base está reduzida para 13% (e 12% para frotas), com reduções adicionais por produtividade ao superar 10 e 20 viagens por dia.' },
             { question: 'Quanto tempo demora a aprovação dos documentos?', answer: 'Após enviares Carta de Condução (frente e verso ou PDF), BI (frente e verso ou PDF), Dados e Foto da Viatura, a equipa eLift analisa o teu cadastro em até 24h úteis.' },
             { question: 'Preciso de código de convite de frota?', answer: 'Não! O código de frota é opcional. Se conduzes a tua própria viatura, basta ignorar esse campo e concluir os documentos obrigatórios.' },
             { question: 'A câmera não abre ao carregar a foto', answer: 'Se abriste o link pelo Facebook, Instagram ou WhatsApp, toca em ⋮ no canto superior e escolhe "Abrir no Chrome" (Android) ou "Abrir no Safari" (iPhone). Depois usa o botão "Tirar foto".' },
+        ],
+    },
+    {
+        category: 'Tarifas, Passageiros & Bagagem',
+        items: [
+            { question: 'Existe negociação de preço na eLift?', answer: 'Não. A eLift calcula preços transparentes e justos automaticamente através do Lift Intelligence (respeitando tarifas mínimas para viagens curtas), eliminando leilões e negociações na recolha.' },
+            { question: 'Há cobrança extra por número de passageiros?', answer: 'Não cobramos por pessoa: pode viajar acompanhado respeitando a lotação legal do veículo. Se precisar de recolher ou deixar outra pessoa noutro endereço, adicione uma Paragem na app para recálculo automático.' },
+            { question: 'Posso levar compras de supermercado (rancho) no Lift Drive?', answer: 'Sim, sem taxa extra, desde que as compras ou malas caibam normalmente na bagageira sem danificar nem sujar o carro. Para móveis, electrodomésticos, material de construção ou grandes volumes, escolha o Lift Carga.' },
+            { question: 'Métodos de pagamento aceites', answer: 'Atualmente aceitamos pagamento em Dinheiro diretamente no fim da viagem. Pagamentos digitais (Carteira eLift, M-Pesa e cartões) serão ativados em breve.' },
         ],
     },
     {
@@ -19,21 +29,13 @@ const FAQ_DATA = [
         ],
     },
     {
-        category: 'Conta',
+        category: 'Conta & Privacidade',
         items: [
             { question: 'Como desbloquear a minha conta?', answer: 'Para desbloquear a sua conta, entre em contacto com o suporte ou redefina a sua palavra-passe.' },
             { question: 'Como trocar o número de telefone?', answer: 'Por razões de segurança, o número de telemóvel está bloqueado para edição direta. Contacte o suporte na secção Ajuda para solicitar a atualização.' },
-            { question: 'Informações de Privacidade', answer: 'Levamos a sua privacidade a sério. Consulte os nossos termos de serviço para mais detalhes.' }
-        ]
+            { question: 'Onde posso ver os Termos, Direitos e Regras completas?', answer: 'Todas as políticas (Termos, Tipos de Lift, Comissões, Direitos e Deveres de Motoristas e Passageiros, Frotas e Privacidade) estão disponíveis na secção Legal & Segurança da app.' },
+        ],
     },
-    {
-        category: 'Pagamento e preços',
-        items: [
-            { question: 'Métodos de pagamento aceites', answer: 'Atualmente aceitamos pagamento em Dinheiro diretamente no fim da viagem. Pagamentos digitais (Carteira eLift, M-Pesa e cartões) serão ativados em breve.' },
-            { question: 'Estimativa de preços', answer: 'O preço é estimado com base na distância e tempo da viagem.' },
-            { question: 'Taxa de cancelamento', answer: 'Pode ser cobrada uma taxa se cancelar após o motorista já se ter deslocado.' }
-        ]
-    }
 ];
 
 export default function FAQ() {

@@ -22,13 +22,56 @@ export interface FareBreakdown {
     total: number;
 }
 
+export type CommissionMode = 'PILOT' | 'STANDARD';
+
 export interface CommissionParams {
     tripPrice: number;
     driverRating: number;
     tripsToday: number;
     isFleetDriver: boolean;
     cancelRate: number;
+    mode?: CommissionMode;
 }
+
+export const ELIFT_COMMISSION_MODE: CommissionMode = 'PILOT';
+
+export const ELIFT_COMMISSION_TIERS: Record<
+    CommissionMode,
+    {
+        label: string;
+        baseRate: number;
+        fleetRate: number;
+        over10Discount: number;
+        over20ExtraDiscount: number;
+        lowRatingPenalty: number;
+        highCancelPenalty: number;
+        minRate: number;
+        maxRate: number;
+    }
+> = {
+    PILOT: {
+        label: 'Fase Piloto',
+        baseRate: 0.13,
+        fleetRate: 0.12,
+        over10Discount: 0.01,
+        over20ExtraDiscount: 0.02,
+        lowRatingPenalty: 0.02,
+        highCancelPenalty: 0.02,
+        minRate: 0.09,
+        maxRate: 0.18,
+    },
+    STANDARD: {
+        label: 'Tarifa Oficial',
+        baseRate: 0.15,
+        fleetRate: 0.14,
+        over10Discount: 0.01,
+        over20ExtraDiscount: 0.02,
+        lowRatingPenalty: 0.02,
+        highCancelPenalty: 0.02,
+        minRate: 0.10,
+        maxRate: 0.20,
+    },
+};
 
 export interface FleetSplitParams {
     tripPrice: number;
@@ -84,15 +127,16 @@ Identifique automaticamente o tipo de utilizador e estado atual.
 `;
 
 
-// Pricing Configuration
+// Pricing Configuration (aligned with official eLift minimum fares)
 
-
-const PRICING_RULES: Record<string, { base: number; perKm: number; perMin: number; minPrice: number }> = {
-    'drive': { base: 70, perKm: 45, perMin: 4, minPrice: 80 },
-    'txopela': { base: 40, perKm: 30, perMin: 2.5, minPrice: 60 },
-    'bike': { base: 30, perKm: 25, perMin: 2, minPrice: 50 },
-    'carga': { base: 250, perKm: 85, perMin: 5, minPrice: 200 },
+export const ELIFT_PRICING_RULES: Record<string, { base: number; perKm: number; perMin: number; minPrice: number }> = {
+    'drive': { base: 70, perKm: 45, perMin: 4, minPrice: 120 },
+    'txopela': { base: 40, perKm: 30, perMin: 2.5, minPrice: 90 },
+    'bike': { base: 30, perKm: 25, perMin: 2, minPrice: 80 },
+    'carga': { base: 350, perKm: 85, perMin: 5, minPrice: 500 },
 };
+
+const PRICING_RULES = ELIFT_PRICING_RULES;
 
 export class EliftIntelligence {
 
@@ -189,34 +233,42 @@ export class EliftIntelligence {
         };
     }
 
-    // --- 2. Cálculo Avançado de Comissão ---
+    // --- 2. Cálculo Avançado de Comissão (15% Oficial · 13% Fase Piloto) ---
+    static calculateCommissionRate(params: Omit<CommissionParams, 'tripPrice'>): {
+        rate: number;
+        ratePct: number;
+        mode: CommissionMode;
+        modeLabel: string;
+    } {
+        const { driverRating, tripsToday, isFleetDriver, cancelRate, mode = ELIFT_COMMISSION_MODE } = params;
+        const tier = ELIFT_COMMISSION_TIERS[mode];
+
+        let commRate = isFleetDriver ? tier.fleetRate : tier.baseRate;
+
+        // Meritocracia: redução para motoristas mais activos no dia
+        if (tripsToday > 10) commRate -= tier.over10Discount;
+        if (tripsToday > 20) commRate -= tier.over20ExtraDiscount;
+
+        // Protecção de qualidade de serviço
+        if (driverRating < 4.5) commRate += tier.lowRatingPenalty;
+        if (cancelRate > 10) commRate += tier.highCancelPenalty;
+
+        // Limites rígidos (piso e tecto)
+        commRate = Math.max(tier.minRate, Math.min(tier.maxRate, commRate));
+        const ratePct = Math.round(commRate * 100);
+
+        return {
+            rate: commRate,
+            ratePct,
+            mode,
+            modeLabel: tier.label,
+        };
+    }
+
     // Returns the AMOUNT the platform takes (The Commission)
     static calculateCommission(params: CommissionParams): number {
-        const { tripPrice, driverRating, tripsToday, isFleetDriver, cancelRate } = params;
-
-        // Base Commission: 20%
-        let commRate = 0.20;
-
-        // Rule: Reduced commission for productive drivers
-        if (tripsToday > 10) commRate -= 0.02; // -2% if > 10 trips
-        if (tripsToday > 20) commRate -= 0.03; // -3% extra if > 20 trips
-
-        // Rule: Performance Penalty
-        if (driverRating < 4.5) commRate += 0.05; // +5% penalty
-        if (cancelRate > 10) commRate += 0.05; // +5% penalty for high cancellations
-
-        // Rule: Fleet Differentiation
-        if (isFleetDriver) {
-            // Fleet drivers might have a slightly higher base platform fee if the fleet agreement covers it, 
-            // OR lower if the fleet manages support. Let's assume Standard:
-            // Actually, usually fleets negotiate lower rates.
-            commRate = 0.18; // Flat 18% for fleets
-        }
-
-        // Rule: Hard Limits (Min 10%, Max 35%)
-        commRate = Math.max(0.10, Math.min(0.35, commRate));
-
-        return Math.round(tripPrice * commRate);
+        const { rate } = EliftIntelligence.calculateCommissionRate(params);
+        return Math.round(params.tripPrice * rate);
     }
 
     // --- 4. Cálculo de Divisão (Split) de Frotas ---
@@ -337,8 +389,14 @@ export class EliftIntelligence {
             if (msg.includes('cancel') || msg.includes('cancelar')) {
                 return { text: "Você pode cancelar a viagem a qualquer momento. Se o motorista já estiver a caminho, uma taxa de cancelamento poderá ser aplicada. Deseja prosseguir?" };
             }
-            if (msg.includes('preço') || msg.includes('price') || msg.includes('valor')) {
-                return { text: "O preço da viagem é calculado dinamicamente com base na distância, tempo estimado e demanda atual da região." };
+            if (msg.includes('preço') || msg.includes('price') || msg.includes('valor') || msg.includes('negocia')) {
+                return { text: "Na eLift não existe negociação manual: o Lift Intelligence calcula um valor justo e transparente antes de confirmar, com base em distância, tempo, categoria e horário (respeitando tarifas mínimas para viagens curtas)." };
+            }
+            if (msg.includes('carga') || msg.includes('bagag') || msg.includes('rancho') || msg.includes('compra')) {
+                return { text: "Compras normais de supermercado (rancho) e malas que caibam na bagageira não têm taxa extra no Lift Drive. Para móveis, electrodomésticos ou grandes volumes, escolha a categoria Lift Carga." };
+            }
+            if (msg.includes('passageiro') || msg.includes('pessoa') || msg.includes('paragem')) {
+                return { text: "Não cobramos taxa por pessoa: pode viajar acompanhado respeitando a lotação do carro. Se precisar de recolher ou deixar alguém noutro ponto, use 'Adicionar Paragem' na app." };
             }
             if (msg.includes('ola') || msg.includes('olá') || msg.includes('oi')) {
                 return { text: "Olá! Sou a Assistente eLift. Como posso ajudar com a sua viagem hoje?" };
@@ -378,16 +436,14 @@ export class EliftIntelligence {
                 };
             }
             if (msg.includes('comissão') || msg.includes('comissao') || msg.includes('taxa')) {
-                const sampleCommission = EliftIntelligence.calculateCommission({
-                    tripPrice: 1000,
+                const { ratePct, modeLabel } = EliftIntelligence.calculateCommissionRate({
                     driverRating: rating,
                     tripsToday,
                     isFleetDriver,
                     cancelRate: Math.max(0, 100 - acceptanceRate),
                 });
-                const ratePct = Math.round((sampleCommission / 1000) * 100);
                 return {
-                    text: `Com base nos seus dados reais (${tripsToday} viagens hoje, avaliação ${rating.toFixed(1)}, ${isFleetDriver ? 'motorista de frota' : 'conta individual'}), a comissão estimada actual da plataforma é de ${ratePct}% (entre 10% e 35%, descendo quando passa de 10 e 20 viagens/dia).`
+                    text: `Com base nos seus dados reais (${tripsToday} viagens hoje, avaliação ${rating.toFixed(1)}, ${isFleetDriver ? 'motorista de frota' : 'conta individual'}), a comissão actual da eLift é de ${ratePct}% (${modeLabel} · base 13% no piloto / 15% tarifa oficial), descendo ainda mais ao superar 10 e 20 viagens/dia.`
                 };
             }
             if (msg.includes('procura') || msg.includes('zona') || msg.includes('onde') || msg.includes('dica')) {

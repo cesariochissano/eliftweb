@@ -440,13 +440,28 @@ export function DriverAccountPanel({
                     <button
                         type="button"
                         onClick={() => navigate('/support')}
-                        className="w-full flex items-center justify-between p-3.5 text-left hover:bg-gray-50/70 rounded-b-3xl"
+                        className="w-full flex items-center justify-between p-3.5 text-left hover:bg-gray-50/70"
                     >
                         <div className="flex items-center gap-3">
                             <HelpCircle size={18} className="text-[#0a9e52]" />
                             <div>
                                 <p className="text-sm font-bold text-[#101b0d]">Ajuda &amp; Suporte</p>
                                 <p className="text-[11px] text-gray-500">Perguntas frequentes e abrir ticket</p>
+                            </div>
+                        </div>
+                        <ChevronRight size={17} className="text-gray-400" />
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => navigate('/terms?sec=motoristas')}
+                        className="w-full flex items-center justify-between p-3.5 text-left hover:bg-gray-50/70 rounded-b-3xl"
+                    >
+                        <div className="flex items-center gap-3">
+                            <FileCheck size={18} className="text-[#0a9e52]" />
+                            <div>
+                                <p className="text-sm font-bold text-[#101b0d]">Regras, Comissões &amp; Termos</p>
+                                <p className="text-[11px] text-gray-500">Direitos, deveres, tarifas e comissões eLift</p>
                             </div>
                         </div>
                         <ChevronRight size={17} className="text-gray-400" />

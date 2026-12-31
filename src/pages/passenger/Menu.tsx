@@ -5,6 +5,7 @@ import {
     Bell,
     Car,
     ChevronRight,
+    FileText,
     Headphones,
     History,
     LogOut,
@@ -84,7 +85,8 @@ export default function Menu() {
     ];
 
     const supportItems: AccountMenuItem[] = [
-        { label: 'Suporte', path: '/passenger/support', icon: Headphones },
+        { label: 'Suporte', path: '/support', icon: Headphones },
+        { label: 'Regras, Tipos de Lift & Termos', path: '/terms?sec=passageiros', icon: FileText },
         { label: 'Definições', path: '/passenger/settings', icon: Settings },
     ];
 

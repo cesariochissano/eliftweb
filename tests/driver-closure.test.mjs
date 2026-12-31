@@ -108,3 +108,51 @@ test('EliftIntelligence answers driver queries with live account stats rather th
     });
     assert.equal(incompleteInsight.tone, 'warning');
 });
+
+test('EliftIntelligence enforces official minimum fares and 13% pilot / 15% standard dynamic commissions', () => {
+    // Very short distance trips respect official carousel minimum floors
+    assert.ok(EliftIntelligence.calculatePrice({ distanceKm: 0.2, durationMin: 1, basePrice: 0, serviceType: 'drive' }) >= 120);
+    assert.ok(EliftIntelligence.calculatePrice({ distanceKm: 0.2, durationMin: 1, basePrice: 0, serviceType: 'txopela' }) >= 90);
+    assert.ok(EliftIntelligence.calculatePrice({ distanceKm: 0.2, durationMin: 1, basePrice: 0, serviceType: 'bike' }) >= 80);
+    assert.ok(EliftIntelligence.calculatePrice({ distanceKm: 0.2, durationMin: 1, basePrice: 0, serviceType: 'carga' }) >= 500);
+
+    // Default active mode is PILOT (13% independent, 12% fleet)
+    const pilotBase = EliftIntelligence.calculateCommissionRate({
+        driverRating: 4.9,
+        tripsToday: 3,
+        isFleetDriver: false,
+        cancelRate: 0,
+    });
+    assert.equal(pilotBase.mode, 'PILOT');
+    assert.equal(pilotBase.ratePct, 13);
+    assert.equal(
+        EliftIntelligence.calculateCommission({ tripPrice: 1000, driverRating: 4.9, tripsToday: 3, isFleetDriver: false, cancelRate: 0 }),
+        130
+    );
+
+    // Productivity tiers reduce commission in PILOT mode
+    assert.equal(
+        EliftIntelligence.calculateCommissionRate({ driverRating: 4.9, tripsToday: 12, isFleetDriver: false, cancelRate: 0 }).ratePct,
+        12
+    );
+    assert.equal(
+        EliftIntelligence.calculateCommissionRate({ driverRating: 4.9, tripsToday: 25, isFleetDriver: false, cancelRate: 0 }).ratePct,
+        10
+    );
+
+    // Fleet driver in PILOT mode starts at 12%
+    assert.equal(
+        EliftIntelligence.calculateCommissionRate({ driverRating: 4.9, tripsToday: 2, isFleetDriver: true, cancelRate: 0 }).ratePct,
+        12
+    );
+
+    // STANDARD official mode is 15% independent / 14% fleet
+    assert.equal(
+        EliftIntelligence.calculateCommissionRate({ driverRating: 4.9, tripsToday: 2, isFleetDriver: false, cancelRate: 0, mode: 'STANDARD' }).ratePct,
+        15
+    );
+    assert.equal(
+        EliftIntelligence.calculateCommissionRate({ driverRating: 4.9, tripsToday: 2, isFleetDriver: true, cancelRate: 0, mode: 'STANDARD' }).ratePct,
+        14
+    );
+});

@@ -34,13 +34,13 @@ export function DriverCompletionSummary({
     const stopAdjust = Number(trip.routeAdjustmentCost || 0);
     const grossTotal = tripPrice + waitCost + stopAdjust;
 
-    const commission = EliftIntelligence.calculateCommission({
-        tripPrice: grossTotal,
+    const commissionInfo = EliftIntelligence.calculateCommissionRate({
         driverRating: driverRating ?? 5.0,
         tripsToday,
         isFleetDriver,
         cancelRate: 0,
     });
+    const commission = Math.round(grossTotal * commissionInfo.rate);
     const driverNet = Math.max(0, grossTotal - commission);
 
     const handleCompleteAction = async () => {
@@ -84,7 +84,9 @@ export function DriverCompletionSummary({
                     <span className="font-extrabold text-[#101b0d]">Dinheiro (no acto)</span>
                 </div>
                 <div className="flex items-center justify-between">
-                    <span className="text-gray-500 font-semibold">Comissão estimada eLift</span>
+                    <span className="text-gray-500 font-semibold">
+                        Comissão eLift ({commissionInfo.ratePct}% · {commissionInfo.modeLabel})
+                    </span>
                     <span className="font-bold text-gray-700">-{commission.toLocaleString('pt-MZ')} MT</span>
                 </div>
                 <div className="border-t border-gray-200/80 pt-2 flex items-center justify-between text-sm">

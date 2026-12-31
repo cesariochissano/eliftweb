@@ -1,6 +1,17 @@
 import { useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { FileText, Lock, ShieldCheck, KeyRound, Mail } from 'lucide-react';
+import {
+    Car,
+    FileText,
+    KeyRound,
+    Lock,
+    Mail,
+    Percent,
+    ShieldCheck,
+    Truck,
+    UserCheck,
+    Users,
+} from 'lucide-react';
 import { MobilePageShell } from '../components/navigation/MobilePageShell';
 import {
     ELIFT_LEGAL_SECTIONS,
@@ -10,6 +21,11 @@ import {
 
 const SECTION_ICON: Record<LegalSectionId, typeof FileText> = {
     termos: FileText,
+    tipos: Car,
+    comissoes: Percent,
+    motoristas: UserCheck,
+    passageiros: Users,
+    frotas: Truck,
     privacidade: Lock,
     seguranca: ShieldCheck,
     protecao: KeyRound,
