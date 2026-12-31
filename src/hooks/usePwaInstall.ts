@@ -1,5 +1,6 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { initPwaInstallListeners, usePwaStore } from '../stores/usePwaStore';
+import { isInAppBrowser } from '../services/driver-onboarding-core';
 
 /** Hook reading global PWA installability state captured since initial bootstrap. */
 export function usePwaInstall() {
@@ -15,15 +16,21 @@ export function usePwaInstall() {
         initPwaInstallListeners();
     }, []);
 
-    const canInstall = Boolean(deferredPrompt) && !isInstalled;
-    const isIosPromptEligible = isIos && !isInstalled;
+    const inAppBrowser = useMemo(() => {
+        if (typeof navigator === 'undefined') return false;
+        return isInAppBrowser(navigator.userAgent);
+    }, []);
+
+    const canInstall = Boolean(deferredPrompt) && !isInstalled && !inAppBrowser;
+    const isIosPromptEligible = isIos && !isInstalled && !inAppBrowser;
 
     return {
         canInstall,
         isInstalled,
         isIos: isIosPromptEligible,
+        isInAppBrowser: inAppBrowser && !isInstalled,
         installOutcome,
-        canShowBanner: (canInstall || isIosPromptEligible) && dismissedAtMs === null,
+        canShowBanner: (canInstall || isIosPromptEligible || (inAppBrowser && !isInstalled)) && dismissedAtMs === null,
         promptInstall,
         dismissBanner,
     };

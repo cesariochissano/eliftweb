@@ -102,7 +102,7 @@ export default function RoleSelection() {
             }
 
             await fetchProfile(user.id);
-            navigate(getDefaultRouteForRole(selectedRole));
+            navigate(selectedRole === 'DRIVER' ? '/driver/documents?onboarding=1' : getDefaultRouteForRole(selectedRole));
         } catch (error: unknown) {
             console.error('Error saving role:', error);
             setErrorMessage(

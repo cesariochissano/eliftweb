@@ -174,31 +174,43 @@ export default function AdminDashboard() {
                 </button>
             )}
 
-            {/* Global Stat Cards */}
+            {/* Global Stat Cards (All Clickable) */}
             <div className={`grid grid-cols-2 ${canFinancials ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-3 sm:gap-4`}>
-                <div className="bg-white p-5 rounded-3xl border border-gray-200/80 shadow-sm">
+                <button
+                    type="button"
+                    onClick={() => navigate('/admin/users')}
+                    className="bg-white p-5 rounded-3xl border border-gray-200/80 shadow-sm text-left hover:border-[#10d772] transition-all"
+                >
                     <div className="w-10 h-10 rounded-2xl bg-[#f7f8f6] text-[#101b0d] flex items-center justify-center mb-3">
                         <Users size={19} />
                     </div>
                     <div className="text-2xl font-black text-[#101b0d] tabular-nums">{stats.totalUsers}</div>
-                    <div className="text-xs font-bold text-gray-500 mt-0.5">Total Utilizadores</div>
-                </div>
+                    <div className="text-xs font-bold text-gray-500 mt-0.5">Total Utilizadores →</div>
+                </button>
 
-                <div className="bg-white p-5 rounded-3xl border border-gray-200/80 shadow-sm">
+                <button
+                    type="button"
+                    onClick={() => navigate('/admin/verifications')}
+                    className="bg-white p-5 rounded-3xl border border-gray-200/80 shadow-sm text-left hover:border-[#10d772] transition-all"
+                >
                     <div className="w-10 h-10 rounded-2xl bg-[#f7f8f6] text-[#101b0d] flex items-center justify-center mb-3">
                         <Car size={19} />
                     </div>
                     <div className="text-2xl font-black text-[#101b0d] tabular-nums">{stats.totalDrivers}</div>
-                    <div className="text-xs font-bold text-gray-500 mt-0.5">Total Motoristas</div>
-                </div>
+                    <div className="text-xs font-bold text-gray-500 mt-0.5">Total Motoristas →</div>
+                </button>
 
-                <div className="bg-white p-5 rounded-3xl border border-gray-200/80 shadow-sm">
+                <button
+                    type="button"
+                    onClick={() => navigate('/admin/trips')}
+                    className="bg-white p-5 rounded-3xl border border-gray-200/80 shadow-sm text-left hover:border-[#10d772] transition-all"
+                >
                     <div className="w-10 h-10 rounded-2xl bg-[#10d772]/15 text-[#0a9e52] flex items-center justify-center mb-3">
                         <Activity size={19} />
                     </div>
                     <div className="text-2xl font-black text-[#101b0d] tabular-nums">{stats.totalTrips}</div>
-                    <div className="text-xs font-bold text-gray-500 mt-0.5">Viagens na Rede</div>
-                </div>
+                    <div className="text-xs font-bold text-gray-500 mt-0.5">Viagens na Rede →</div>
+                </button>
 
                 {canFinancials && stats.totalRevenue !== null && (
                     <button

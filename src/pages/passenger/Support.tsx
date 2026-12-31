@@ -6,13 +6,13 @@ export default function Support() {
     const navigate = useNavigate();
 
     const options = [
-        { label: 'Perguntas frequentes', icon: FileQuestion, path: '/passenger/faq' },
-        { label: 'Os seus tickets de suporte', icon: Ticket, path: '/passenger/tickets' },
-        { label: 'Contacte-nos', icon: Phone, path: '/passenger/contact' },
+        { label: 'Perguntas frequentes', icon: FileQuestion, path: '/support/faq' },
+        { label: 'Os seus tickets de suporte', icon: Ticket, path: '/support/tickets' },
+        { label: 'Contacte-nos', icon: Phone, path: '/support/contact' },
     ];
 
     return (
-        <MobilePageShell title="Suporte">
+        <MobilePageShell title="Ajuda & Suporte">
             <div className="flex flex-col gap-3">
                 {options.map((item, index) => (
                     <button

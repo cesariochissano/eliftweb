@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
+    Activity,
     Bell,
     CreditCard,
     FileCheck,
@@ -138,6 +139,8 @@ export default function AdminLayout() {
     const menuItems = useMemo<AdminMenuItem[]>(() => {
         const base: AdminMenuItem[] = [
             { label: 'Dashboard', icon: LayoutDashboard, path: '/admin', permission: 'dashboard', badge: 0 },
+            { label: 'Utilizadores', icon: Users, path: '/admin/users', permission: 'dashboard', badge: 0 },
+            { label: 'Viagens', icon: Activity, path: '/admin/trips', permission: 'dashboard', badge: 0 },
             {
                 label: 'Central SOS',
                 icon: ShieldAlert,

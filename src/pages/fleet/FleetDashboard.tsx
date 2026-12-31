@@ -10,6 +10,7 @@ import {
     Copy,
     DollarSign,
     FileCheck,
+    HelpCircle,
     LayoutGrid,
     Link as LinkIcon,
     LogOut,
@@ -442,6 +443,18 @@ export default function FleetDashboard() {
                             );
                         })}
                     </div>
+
+                    <button
+                        type="button"
+                        onClick={() => navigate('/support')}
+                        className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-gray-300 font-semibold hover:bg-white/10 hover:text-white transition-all text-sm"
+                    >
+                        <span className="flex items-center gap-2.5">
+                            <HelpCircle size={18} />
+                            Ajuda &amp; Suporte
+                        </span>
+                        <ChevronRight size={15} className="text-gray-400 shrink-0" />
+                    </button>
 
                     <button
                         type="button"

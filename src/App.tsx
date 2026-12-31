@@ -52,6 +52,8 @@ import AdminPromotions from './pages/admin/AdminPromotions';
 import AdminSafetyAlerts from './pages/admin/AdminSafetyAlerts';
 import AdminNotifications from './pages/admin/AdminNotifications';
 import AdminTeam from './pages/admin/AdminTeam';
+import AdminUsers from './pages/admin/AdminUsers';
+import AdminTrips from './pages/admin/AdminTrips';
 import AdminLayout from './components/admin/AdminLayout';
 import NotificationsPage from './pages/Notifications';
 
@@ -154,11 +156,35 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
-export default function App() {
-  const [isOnline, setIsOnline] = useState(navigator.onLine);
+const STATIC_NO_RECONNECT_PREFIXES = ['/driver/documents', '/auth/', '/terms', '/support', '/passenger/support', '/passenger/faq', '/passenger/contact'];
+
+function SyncStatusOverlay({ isOnline }: { isOnline: boolean }) {
+  const location = useLocation();
   const isSyncing = useTripStore((state) => state.isSyncing);
   const tripsConnectionIssue = useTripStore((state) => state.tripsConnectionIssue);
   const offlineQueueCount = useTripStore((state) => state.offlineQueue.length);
+
+  const isStaticPage =
+    location.pathname === '/' ||
+    STATIC_NO_RECONNECT_PREFIXES.some((prefix) => location.pathname.startsWith(prefix));
+
+  const showIssue = isStaticPage ? false : tripsConnectionIssue;
+  const showSyncing = isStaticPage ? offlineQueueCount > 0 : isSyncing;
+
+  return (
+    <div className="fixed top-[max(10px,env(safe-area-inset-top))] lg:top-[68px] left-1/2 -translate-x-1/2 z-[9990] pointer-events-none">
+      <SyncStatusPill
+        isOnline={isOnline}
+        isSyncing={showSyncing}
+        hasConnectionIssue={showIssue}
+        pendingCount={offlineQueueCount}
+      />
+    </div>
+  );
+}
+
+export default function App() {
+  const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [bootSplashDone, setBootSplashDone] = useState<boolean>(() => {
     try {
       return window.sessionStorage.getItem('elift_boot_splash_done') === '1';
@@ -199,19 +225,11 @@ export default function App() {
         {!bootSplashDone && <BrandSplashScreen />}
       </AnimatePresence>
 
-      <div className="fixed top-[max(10px,env(safe-area-inset-top))] lg:top-[68px] left-1/2 -translate-x-1/2 z-[9990] pointer-events-none">
-        <SyncStatusPill
-          isOnline={isOnline}
-          isSyncing={isSyncing}
-          hasConnectionIssue={tripsConnectionIssue}
-          pendingCount={offlineQueueCount}
-        />
-      </div>
-
       <PwaUpdateBanner />
 
       <div className="flex-1 flex flex-col relative w-full min-h-full">
         <BrowserRouter>
+          <SyncStatusOverlay isOnline={isOnline} />
           <AuthProvider>
             <Routes>
               <Route path="/" element={<LoginEmail />} />
@@ -311,7 +329,29 @@ export default function App() {
                     </ProtectedRoute>
                   }
                 />
+                <Route
+                  path="/admin/users"
+                  element={
+                    <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'SERVICE_ADMIN']} requiredAdminPermission="dashboard">
+                      <AdminUsers />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin/trips"
+                  element={
+                    <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'SERVICE_ADMIN']} requiredAdminPermission="dashboard">
+                      <AdminTrips />
+                    </ProtectedRoute>
+                  }
+                />
               </Route>
+
+              {/* Suporte universal multi-papel */}
+              <Route path="/support" element={<ProtectedRoute allowedRoles={['PASSENGER', 'DRIVER', 'FLEET_MANAGER', 'SERVICE_ADMIN', 'SUPER_ADMIN']}><PassengerSupport /></ProtectedRoute>} />
+              <Route path="/support/faq" element={<ProtectedRoute allowedRoles={['PASSENGER', 'DRIVER', 'FLEET_MANAGER', 'SERVICE_ADMIN', 'SUPER_ADMIN']}><PassengerFAQ /></ProtectedRoute>} />
+              <Route path="/support/contact" element={<ProtectedRoute allowedRoles={['PASSENGER', 'DRIVER', 'FLEET_MANAGER', 'SERVICE_ADMIN', 'SUPER_ADMIN']}><ContactSupport /></ProtectedRoute>} />
+              <Route path="/support/tickets" element={<ProtectedRoute allowedRoles={['PASSENGER', 'DRIVER', 'FLEET_MANAGER', 'SERVICE_ADMIN', 'SUPER_ADMIN']}><PassengerTickets /></ProtectedRoute>} />
 
               {/* Notificações partilhadas */}
               <Route path="/notifications" element={<ProtectedRoute allowedRoles={['PASSENGER', 'DRIVER', 'FLEET_MANAGER', 'SERVICE_ADMIN', 'SUPER_ADMIN']}><NotificationsPage /></ProtectedRoute>} />

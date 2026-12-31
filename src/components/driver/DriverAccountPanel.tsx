@@ -18,6 +18,7 @@ import {
     Bot,
     LogOut,
     ChevronRight,
+    HelpCircle,
 } from 'lucide-react';
 import { Button } from '../ui/button';
 import { AvatarCropModal } from '../ui/avatar-crop-modal';
@@ -424,13 +425,28 @@ export function DriverAccountPanel({
                     <button
                         type="button"
                         onClick={() => navigate('/notifications')}
-                        className="w-full flex items-center justify-between p-3.5 text-left hover:bg-gray-50/70 rounded-b-3xl"
+                        className="w-full flex items-center justify-between p-3.5 text-left hover:bg-gray-50/70"
                     >
                         <div className="flex items-center gap-3">
                             <Bell size={18} className="text-[#0a9e52]" />
                             <div>
                                 <p className="text-sm font-bold text-[#101b0d]">Centro de Notificações</p>
                                 <p className="text-[11px] text-gray-500">Validação de documentos, frota e suporte</p>
+                            </div>
+                        </div>
+                        <ChevronRight size={17} className="text-gray-400" />
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => navigate('/support')}
+                        className="w-full flex items-center justify-between p-3.5 text-left hover:bg-gray-50/70 rounded-b-3xl"
+                    >
+                        <div className="flex items-center gap-3">
+                            <HelpCircle size={18} className="text-[#0a9e52]" />
+                            <div>
+                                <p className="text-sm font-bold text-[#101b0d]">Ajuda &amp; Suporte</p>
+                                <p className="text-[11px] text-gray-500">Perguntas frequentes e abrir ticket</p>
                             </div>
                         </div>
                         <ChevronRight size={17} className="text-gray-400" />
@@ -450,9 +466,16 @@ export function DriverAccountPanel({
 
             {/* Fleet Association */}
             <section className="space-y-2.5">
-                <h3 className="text-xs font-extrabold text-gray-500 uppercase tracking-wider px-1">
-                    Gestão de Frota
-                </h3>
+                <div className="flex items-center justify-between px-1">
+                    <h3 className="text-xs font-extrabold text-gray-500 uppercase tracking-wider">
+                        Gestão de Frota
+                    </h3>
+                    {!accountInfo.fleetId && (
+                        <span className="px-2 py-0.5 rounded-full bg-gray-200/80 text-gray-600 text-[10px] font-black uppercase tracking-wider">
+                            Opcional
+                        </span>
+                    )}
+                </div>
                 {accountInfo.fleetId && accountInfo.fleetName ? (
                     <div className="bg-[#10d772]/10 border border-[#10d772]/35 rounded-3xl p-4">
                         <div className="flex items-center gap-3">

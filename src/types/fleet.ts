@@ -70,8 +70,12 @@ export interface FleetDriverRow {
     document_status: DriverDocumentStatus | string;
     license_url: string | null;
     license_status?: string | null;
+    license_back_url?: string | null;
+    license_back_status?: string | null;
     id_card_url: string | null;
     id_card_status?: string | null;
+    id_card_back_url?: string | null;
+    id_card_back_status?: string | null;
     vehicle_photo_url: string | null;
     vehicle_photo_status?: string | null;
     vehicle_make: string | null;

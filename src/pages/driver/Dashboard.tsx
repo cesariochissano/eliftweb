@@ -988,14 +988,16 @@ export default function DriverDashboard() {
                             <button
                                 type="button"
                                 onClick={() => navigate('/driver/documents')}
-                                className="w-full rounded-2xl bg-amber-50 border border-amber-200/80 px-3 py-2.5 flex items-center justify-between gap-2 text-left"
+                                className="w-full rounded-2xl bg-amber-50 border border-amber-200/80 px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-left"
                             >
-                                <span className="text-xs font-bold text-amber-800 flex items-center gap-2 min-w-0">
-                                    <FileCheck size={15} className="shrink-0" />
-                                    <span className="truncate">
-                                        {accountInfo.documentStatus === 'PENDING'
-                                            ? 'Documentos em revisão · pode testar normalmente'
-                                            : 'Documentos incompletos · carregue na aba Conta'}
+                                <span className="text-xs font-bold text-amber-800 flex items-start gap-2 min-w-0">
+                                    <FileCheck size={15} className="shrink-0 mt-0.5" />
+                                    <span className="leading-snug">
+                                        {accountInfo.documentStatus === 'REJECTED'
+                                            ? 'Alguns documentos precisam de correcção. Rever em Documentos & Viatura.'
+                                            : accountInfo.documentStatus === 'PENDING'
+                                              ? 'Documentos em análise (até 24h úteis). Avisaremos assim que a conta estiver activa.'
+                                              : 'Faltam documentos para activar o teu turno. Concluir em Documentos & Viatura.'}
                                     </span>
                                 </span>
                                 <span className="text-[11px] font-extrabold text-amber-900 shrink-0 underline">Ver</span>
@@ -1014,9 +1016,9 @@ export default function DriverDashboard() {
                                         : 'bg-[#f7f8f6] border-gray-200/80 text-[#101b0d]'
                             }`}
                         >
-                            <span className="flex items-center gap-2 text-xs font-bold min-w-0">
-                                <Sparkles size={14} className="text-[#0a9e52] shrink-0" />
-                                <span className="truncate">{proactiveInsight.label}</span>
+                            <span className="flex items-start gap-2 text-xs font-bold min-w-0">
+                                <Sparkles size={14} className="text-[#0a9e52] shrink-0 mt-0.5" />
+                                <span className="line-clamp-2 leading-snug">{proactiveInsight.label}</span>
                             </span>
                             <Bot size={15} className="text-gray-500 shrink-0" />
                         </button>

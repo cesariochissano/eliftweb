@@ -4,6 +4,21 @@ import { MobilePageShell } from '../../components/navigation/MobilePageShell';
 
 const FAQ_DATA = [
     {
+        category: 'Motoristas & Cadastro',
+        items: [
+            { question: 'Quanto tempo demora a aprovação dos documentos?', answer: 'Após enviares Carta de Condução (frente e verso ou PDF), BI (frente e verso ou PDF), Dados e Foto da Viatura, a equipa eLift analisa o teu cadastro em até 24h úteis.' },
+            { question: 'Preciso de código de convite de frota?', answer: 'Não! O código de frota é opcional. Se conduzes a tua própria viatura, basta ignorar esse campo e concluir os documentos obrigatórios.' },
+            { question: 'A câmera não abre ao carregar a foto', answer: 'Se abriste o link pelo Facebook, Instagram ou WhatsApp, toca em ⋮ no canto superior e escolhe "Abrir no Chrome" (Android) ou "Abrir no Safari" (iPhone). Depois usa o botão "Tirar foto".' },
+        ],
+    },
+    {
+        category: 'Frotistas',
+        items: [
+            { question: 'Como adiciono motoristas à minha frota?', answer: 'Partilha o código de convite único visível na Visão Geral ou na aba Conta & Definições. O motorista insere esse código no perfil dele.' },
+            { question: 'Posso aprovar documentos legais na rede?', answer: 'A aprovação legal oficial é feita pela equipa eLift, mas podes consultar os anexos dos teus motoristas, deixar notas internas e suspender ou reactivar vínculos na tua frota.' },
+        ],
+    },
+    {
         category: 'Conta',
         items: [
             { question: 'Como desbloquear a minha conta?', answer: 'Para desbloquear a sua conta, entre em contacto com o suporte ou redefina a sua palavra-passe.' },

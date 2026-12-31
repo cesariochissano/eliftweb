@@ -4,11 +4,37 @@ import { Send, AlertCircle } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { supabase } from '../../lib/supabase';
+import { useAuthStore } from '../../stores/useAuthStore';
 import { MobilePageShell } from '../../components/navigation/MobilePageShell';
+
+const SUBJECT_SUGGESTIONS: Record<string, string[]> = {
+    DRIVER: [
+        'Dúvida sobre documentos / aprovação',
+        'Problema numa viagem',
+        'Ganhos ou carteira',
+        'Associação a frota',
+    ],
+    FLEET_MANAGER: [
+        'Gestão de viaturas',
+        'Aprovação de motoristas',
+        'Financeiro / comissões',
+        'Outro assunto da frota',
+    ],
+    PASSENGER: [
+        'Esqueci um item na viagem',
+        'Problema com o motorista',
+        'Pagamento ou código promocional',
+        'Outro assunto',
+    ],
+};
 
 export default function ContactSupport() {
     const navigate = useNavigate();
     const location = useLocation();
+    const profileRole = useAuthStore((state) => state.profile?.role);
+    const suggestionKey =
+        profileRole === 'DRIVER' ? 'DRIVER' : profileRole === 'FLEET_MANAGER' ? 'FLEET_MANAGER' : 'PASSENGER';
+    const suggestions = SUBJECT_SUGGESTIONS[suggestionKey];
 
     const { tripId, initialSubject, reportType } = (location.state as {
         tripId?: string;
@@ -67,17 +93,18 @@ export default function ContactSupport() {
                 subject: cleanSubject,
                 message: finalTicketMessage,
                 trip_id: tripId || null,
-                status: 'OPEN'
+                status: 'OPEN',
             };
 
             let { error: insertError } = await supabase
                 .from('support_tickets')
                 .insert({
                     ...basePayload,
-                    type: reportType || 'general'
+                    type: reportType || 'general',
+                    user_role: profileRole ?? null,
                 });
 
-            if (insertError && /type|column/i.test(insertError.message || '')) {
+            if (insertError && /user_role|type|column/i.test(insertError.message || '')) {
                 const retry = await supabase
                     .from('support_tickets')
                     .insert(basePayload);
@@ -105,7 +132,7 @@ export default function ContactSupport() {
                     Recebemos o seu pedido de suporte. Pode acompanhar as respostas na secção de tickets.
                 </p>
                 <div className="w-full max-w-xs space-y-3">
-                    <Button className="w-full h-14 rounded-2xl bg-[#101b0d] text-white hover:bg-black font-bold" onClick={() => navigate('/passenger/tickets')}>
+                    <Button className="w-full h-14 rounded-2xl bg-[#101b0d] text-white hover:bg-black font-bold" onClick={() => navigate('/support/tickets')}>
                         Ver os meus tickets
                     </Button>
                     <Button variant="ghost" className="w-full h-12 rounded-2xl font-bold" onClick={() => navigate(-1)}>
@@ -188,9 +215,27 @@ export default function ContactSupport() {
                         <Input
                             value={subject}
                             onChange={(e) => setSubject(e.target.value)}
-                            placeholder="Ex.: Dúvida sobre viagem, objeto perdido..."
+                            placeholder="Ex.: Dúvida sobre viagem, documentos..."
                             className="bg-gray-50"
                         />
+                        {!initialSubject && !reportType && (
+                            <div className="flex flex-wrap gap-1.5 mt-2.5">
+                                {suggestions.map((item) => (
+                                    <button
+                                        key={item}
+                                        type="button"
+                                        onClick={() => setSubject(item)}
+                                        className={`px-3 py-1 rounded-full text-[11px] font-bold border transition-colors ${
+                                            subject === item
+                                                ? 'bg-[#101b0d] text-[#10d772] border-[#101b0d]'
+                                                : 'bg-white text-gray-600 border-gray-200 hover:border-[#10d772]'
+                                        }`}
+                                    >
+                                        {item}
+                                    </button>
+                                ))}
+                            </div>
+                        )}
                     </div>
 
                     <div>

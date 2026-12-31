@@ -129,7 +129,7 @@ export default function PassengerTickets() {
             rightAction={
                 <Button
                     size="sm"
-                    onClick={() => navigate('/passenger/contact')}
+                    onClick={() => navigate('/support/contact')}
                     className="rounded-full gap-1 bg-[#10d772] text-[#101b0d] hover:bg-[#0ec266] font-extrabold text-xs px-3"
                 >
                     <Plus size={15} /> Novo
@@ -159,7 +159,7 @@ export default function PassengerTickets() {
                             Quando enviar um pedido ou ocorrência ao suporte, poderá acompanhar as respostas aqui.
                         </p>
                         <Button
-                            onClick={() => navigate('/passenger/contact')}
+                            onClick={() => navigate('/support/contact')}
                             className="rounded-full bg-[#101b0d] text-white hover:bg-black"
                         >
                             Contactar Suporte

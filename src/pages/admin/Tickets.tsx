@@ -8,6 +8,7 @@ import { formatSupabaseError } from '../../services/trip-dispatch-core';
 interface AdminTicketRow {
     id: string;
     user_id: string;
+    user_role?: string | null;
     subject: string;
     message: string;
     status: 'OPEN' | 'CLOSED' | string;
@@ -17,8 +18,17 @@ interface AdminTicketRow {
         first_name: string | null;
         last_name: string | null;
         email: string | null;
+        role?: string | null;
     } | null;
 }
+
+type RoleFilter = 'ALL' | 'PASSENGER' | 'DRIVER' | 'FLEET_MANAGER';
+
+const ROLE_BADGE_MAP: Record<string, { label: string; className: string }> = {
+    PASSENGER: { label: 'Passageiro', className: 'bg-gray-100 text-gray-700' },
+    DRIVER: { label: 'Motorista', className: 'bg-[#101b0d] text-[#10d772]' },
+    FLEET_MANAGER: { label: 'Frotista', className: 'bg-blue-50 text-blue-700' },
+};
 
 interface AdminReplyRow {
     id: string;
@@ -32,6 +42,7 @@ export default function AdminTickets() {
     const [tickets, setTickets] = useState<AdminTicketRow[]>([]);
     const [loading, setLoading] = useState(true);
     const [filter, setFilter] = useState<'ALL' | 'OPEN' | 'CLOSED'>('OPEN');
+    const [roleFilter, setRoleFilter] = useState<RoleFilter>('ALL');
     const [expandedTicket, setExpandedTicket] = useState<string | null>(null);
     const [replies, setReplies] = useState<Record<string, AdminReplyRow[]>>({});
     const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
@@ -49,22 +60,24 @@ export default function AdminTickets() {
             if (error) throw error;
             const rows = (data ?? []) as AdminTicketRow[];
             const userIds = Array.from(new Set(rows.map((r) => r.user_id).filter(Boolean)));
-            const profileMap = new Map<string, { first_name: string | null; last_name: string | null; email: string | null }>();
+            const profileMap = new Map<string, { first_name: string | null; last_name: string | null; email: string | null; role: string | null }>();
             if (userIds.length > 0) {
                 const { data: profilesData } = await supabase
                     .from('profiles')
-                    .select('id, first_name, last_name, email')
+                    .select('id, first_name, last_name, email, role')
                     .in('id', userIds);
                 for (const p of (profilesData ?? []) as Array<{
                     id: string;
                     first_name: string | null;
                     last_name: string | null;
                     email: string | null;
+                    role: string | null;
                 }>) {
                     profileMap.set(p.id, {
                         first_name: p.first_name,
                         last_name: p.last_name,
                         email: p.email,
+                        role: p.role,
                     });
                 }
             }
@@ -180,34 +193,65 @@ export default function AdminTickets() {
         await fetchTickets();
     };
 
-    const filteredTickets = tickets.filter((t) => (filter === 'ALL' ? true : t.status === filter));
+    const filteredTickets = tickets.filter((t) => {
+        const matchesStatus = filter === 'ALL' ? true : t.status === filter;
+        const effectiveRole = (t.user_role || t.user?.role || '').toUpperCase();
+        const matchesRole = roleFilter === 'ALL' ? true : effectiveRole === roleFilter;
+        return matchesStatus && matchesRole;
+    });
 
     return (
         <div className="space-y-6">
-            <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                    <h1 className="text-2xl font-black text-[#101b0d] tracking-tight">Suporte ao Cliente</h1>
-                    <p className="text-sm text-gray-500">Atendimento directo aos pedidos e relatos da rede eLift.</p>
+            <header className="flex flex-col gap-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                        <h1 className="text-2xl font-black text-[#101b0d] tracking-tight">Suporte ao Cliente</h1>
+                        <p className="text-sm text-gray-500">Atendimento directo aos pedidos e relatos da rede eLift.</p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                        {(
+                            [
+                                { id: 'OPEN', label: 'Abertos' },
+                                { id: 'CLOSED', label: 'Fechados' },
+                                { id: 'ALL', label: 'Todos' },
+                            ] as const
+                        ).map((tab) => (
+                            <button
+                                key={tab.id}
+                                type="button"
+                                onClick={() => setFilter(tab.id)}
+                                className={`px-4 py-2 rounded-full text-xs font-extrabold transition-all ${
+                                    filter === tab.id
+                                        ? 'bg-[#101b0d] text-white'
+                                        : 'bg-white border border-gray-200/80 text-gray-600'
+                                }`}
+                            >
+                                {tab.label}
+                            </button>
+                        ))}
+                    </div>
                 </div>
-                <div className="flex items-center gap-1.5">
+
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                     {(
                         [
-                            { id: 'OPEN', label: 'Abertos' },
-                            { id: 'CLOSED', label: 'Fechados' },
-                            { id: 'ALL', label: 'Todos' },
+                            { id: 'ALL', label: 'Todos perfis' },
+                            { id: 'PASSENGER', label: 'Passageiros' },
+                            { id: 'DRIVER', label: 'Motoristas' },
+                            { id: 'FLEET_MANAGER', label: 'Frotistas' },
                         ] as const
-                    ).map((tab) => (
+                    ).map((r) => (
                         <button
-                            key={tab.id}
+                            key={r.id}
                             type="button"
-                            onClick={() => setFilter(tab.id)}
-                            className={`px-4 py-2 rounded-full text-xs font-extrabold transition-all ${
-                                filter === tab.id
-                                    ? 'bg-[#101b0d] text-white'
-                                    : 'bg-white border border-gray-200/80 text-gray-600'
+                            onClick={() => setRoleFilter(r.id)}
+                            className={`px-3 py-1.5 rounded-full text-[11px] font-extrabold whitespace-nowrap transition-all ${
+                                roleFilter === r.id
+                                    ? 'bg-[#10d772]/20 text-[#0a9e52] border border-[#10d772]/50'
+                                    : 'bg-white border border-gray-200/80 text-gray-500'
                             }`}
                         >
-                            {tab.label}
+                            {r.label}
                         </button>
                     ))}
                 </div>
@@ -255,7 +299,7 @@ export default function AdminTickets() {
                                                 'Utilizador'}{' '}
                                             {ticket.user?.email ? `· ${ticket.user.email}` : ''}
                                         </p>
-                                        <div className="flex items-center gap-2 mt-2">
+                                        <div className="flex items-center gap-2 mt-2 flex-wrap">
                                             <span
                                                 className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${
                                                     ticket.status === 'OPEN'
@@ -265,6 +309,16 @@ export default function AdminTickets() {
                                             >
                                                 {ticket.status === 'OPEN' ? 'Aberto' : 'Resolvido'}
                                             </span>
+                                            {(() => {
+                                                const roleKey = (ticket.user_role || ticket.user?.role || '').toUpperCase();
+                                                const meta = ROLE_BADGE_MAP[roleKey];
+                                                if (!meta) return null;
+                                                return (
+                                                    <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${meta.className}`}>
+                                                        {meta.label}
+                                                    </span>
+                                                );
+                                            })()}
                                             <span className="text-[11px] text-gray-400 font-semibold">
                                                 {new Date(ticket.created_at).toLocaleDateString('pt-MZ')}
                                             </span>

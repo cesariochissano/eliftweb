@@ -4,6 +4,7 @@ import {
     ChevronRight,
     Copy,
     FileText,
+    HelpCircle,
     LogOut,
     MapPin,
     RefreshCw,
@@ -309,6 +310,22 @@ export default function FleetAccountPanel({
                         <div>
                             <p className="text-sm font-extrabold text-[#101b0d]">Melhorar Mapa eLift</p>
                             <p className="text-xs text-gray-500">Sugira pontos e referências locais na sua zona</p>
+                        </div>
+                    </div>
+                    <ChevronRight size={17} className="text-gray-400" />
+                </button>
+                <button
+                    type="button"
+                    onClick={() => navigate('/support')}
+                    className="w-full p-4 flex items-center justify-between hover:bg-gray-50 text-left"
+                >
+                    <div className="flex items-center gap-3">
+                        <div className="w-9 h-9 rounded-xl bg-[#f7f8f6] text-[#0a9e52] flex items-center justify-center">
+                            <HelpCircle size={17} />
+                        </div>
+                        <div>
+                            <p className="text-sm font-extrabold text-[#101b0d]">Ajuda &amp; Suporte</p>
+                            <p className="text-xs text-gray-500">Perguntas frequentes e abrir ticket com a equipa eLift</p>
                         </div>
                     </div>
                     <ChevronRight size={17} className="text-gray-400" />

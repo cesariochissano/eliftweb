@@ -251,25 +251,49 @@ export default function DocumentsReviewPanel({
                                 </div>
 
                                 {/* Document Attachment Slots */}
-                                <div className="grid grid-cols-3 gap-2">
+                                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                                     {(
                                         [
                                             {
                                                 key: 'license',
-                                                title: 'Carta',
-                                                label: 'Carta de Condução',
+                                                title: 'Carta (Frente)',
+                                                label: 'Carta de Condução (Frente)',
                                                 url: d.license_url,
                                                 status: d.license_status,
                                                 isCamera: false,
                                             },
+                                            ...(d.license_back_url
+                                                ? [
+                                                      {
+                                                          key: 'license_back',
+                                                          title: 'Carta (Verso)',
+                                                          label: 'Carta de Condução (Verso)',
+                                                          url: d.license_back_url,
+                                                          status: d.license_back_status,
+                                                          isCamera: false,
+                                                      } as const,
+                                                  ]
+                                                : []),
                                             {
                                                 key: 'id_card',
-                                                title: 'BI',
-                                                label: 'Bilhete de Identidade',
+                                                title: 'BI (Frente)',
+                                                label: 'Bilhete de Identidade (Frente)',
                                                 url: d.id_card_url,
                                                 status: d.id_card_status,
                                                 isCamera: false,
                                             },
+                                            ...(d.id_card_back_url
+                                                ? [
+                                                      {
+                                                          key: 'id_card_back',
+                                                          title: 'BI (Verso)',
+                                                          label: 'Bilhete de Identidade (Verso)',
+                                                          url: d.id_card_back_url,
+                                                          status: d.id_card_back_status,
+                                                          isCamera: false,
+                                                      } as const,
+                                                  ]
+                                                : []),
                                             {
                                                 key: 'vehicle_photo',
                                                 title: 'Foto Viatura',

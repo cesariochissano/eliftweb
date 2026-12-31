@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+    Bell,
     Camera,
     Check,
     FileText,
+    MessageCircle,
     RefreshCw,
     Search,
     ShieldCheck,
@@ -17,12 +19,17 @@ import {
     type DocumentItemStatus,
 } from '../../components/ui/document-preview-modal';
 import { supabase } from '../../lib/supabase';
+import {
+    buildWhatsAppNudgeUrl,
+    computeDriverOnboardingProgress,
+    isPdfDocumentPath,
+} from '../../services/driver-onboarding-core';
 import { ELIFT_SERVICES, normalizeEliftServiceType } from '../../services/fleet-core';
 import { getSignedStorageDocumentUrl } from '../../services/storage-documents.service';
 import { formatSupabaseError } from '../../services/trip-dispatch-core';
 
-type VerificationTab = 'PENDING' | 'INCOMPLETE' | 'APPROVED' | 'REJECTED';
-type DocTarget = 'license' | 'id_card' | 'vehicle_photo';
+type VerificationTab = 'READY' | 'PARTIAL' | 'EMPTY' | 'APPROVED' | 'REJECTED';
+type DocTarget = 'license' | 'license_back' | 'id_card' | 'id_card_back' | 'vehicle_photo';
 
 interface DriverVerificationRow {
     id: string;
@@ -41,9 +48,15 @@ interface DriverVerificationRow {
     license_url: string | null;
     license_status: DocumentItemStatus;
     license_note: string | null;
+    license_back_url: string | null;
+    license_back_status: DocumentItemStatus;
+    license_back_note: string | null;
     id_card_url: string | null;
     id_card_status: DocumentItemStatus;
     id_card_note: string | null;
+    id_card_back_url: string | null;
+    id_card_back_status: DocumentItemStatus;
+    id_card_back_note: string | null;
     vehicle_photo_url: string | null;
     vehicle_photo_status: DocumentItemStatus;
     vehicle_photo_note: string | null;
@@ -68,17 +81,43 @@ const DOC_PILL_STYLE: Record<DocumentItemStatus, string> = {
 };
 
 const DOC_LABEL: Record<DocTarget, string> = {
-    license: 'Carta de Condução',
-    id_card: 'Bilhete de Identidade',
+    license: 'Carta de Condução (Frente)',
+    license_back: 'Carta de Condução (Verso)',
+    id_card: 'Bilhete de Identidade (Frente)',
+    id_card_back: 'Bilhete de Identidade (Verso)',
     vehicle_photo: 'Foto da Viatura',
 };
 
+const DOC_MISSING_LABEL: Record<DocTarget, string> = {
+    license: 'Carta (F) falta',
+    license_back: 'Carta (V) falta',
+    id_card: 'BI (F) falta',
+    id_card_back: 'BI (V) falta',
+    vehicle_photo: 'Viatura falta',
+};
+
+function getDocFields(driver: DriverVerificationRow, target: DocTarget) {
+    switch (target) {
+        case 'license':
+            return { url: driver.license_url, status: driver.license_status, note: driver.license_note };
+        case 'license_back':
+            return { url: driver.license_back_url, status: driver.license_back_status, note: driver.license_back_note };
+        case 'id_card':
+            return { url: driver.id_card_url, status: driver.id_card_status, note: driver.id_card_note };
+        case 'id_card_back':
+            return { url: driver.id_card_back_url, status: driver.id_card_back_status, note: driver.id_card_back_note };
+        case 'vehicle_photo':
+            return { url: driver.vehicle_photo_url, status: driver.vehicle_photo_status, note: driver.vehicle_photo_note };
+    }
+}
+
 export default function AdminVerifications() {
     const [allDrivers, setAllDrivers] = useState<DriverVerificationRow[]>([]);
-    const [tab, setTab] = useState<VerificationTab>('PENDING');
+    const [tab, setTab] = useState<VerificationTab>('READY');
     const [searchTerm, setSearchTerm] = useState('');
     const [loading, setLoading] = useState(true);
     const [busyId, setBusyId] = useState<string | null>(null);
+    const [nudgingId, setNudgingId] = useState<string | null>(null);
     const [confirmReject, setConfirmReject] = useState<DriverVerificationRow | null>(null);
     const [feedback, setFeedback] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
 
@@ -126,9 +165,15 @@ export default function AdminVerifications() {
                     license_url,
                     license_status,
                     license_note,
+                    license_back_url,
+                    license_back_status,
+                    license_back_note,
                     id_card_url,
                     id_card_status,
                     id_card_note,
+                    id_card_back_url,
+                    id_card_back_status,
+                    id_card_back_note,
                     vehicle_photo_url,
                     vehicle_photo_status,
                     vehicle_photo_note,
@@ -158,14 +203,16 @@ export default function AdminVerifications() {
                         ? d.document_status
                         : 'PENDING';
                 const licUrl = typeof d.license_url === 'string' ? d.license_url : null;
+                const licBackUrl = typeof d.license_back_url === 'string' ? d.license_back_url : null;
                 const idUrl = typeof d.id_card_url === 'string' ? d.id_card_url : null;
+                const idBackUrl = typeof d.id_card_back_url === 'string' ? d.id_card_back_url : null;
                 const vehUrl = typeof d.vehicle_photo_url === 'string' ? d.vehicle_photo_url : null;
 
                 return {
                     id: String(d.id),
                     first_name: typeof prof?.first_name === 'string' && prof.first_name ? prof.first_name : 'Motorista',
                     last_name: typeof prof?.last_name === 'string' ? prof.last_name : '',
-                    phone: typeof prof?.phone === 'string' && prof.phone ? prof.phone : 'Sem telemóvel',
+                    phone: typeof prof?.phone === 'string' && prof.phone ? prof.phone : '',
                     avatar_url: typeof prof?.avatar_url === 'string' ? prof.avatar_url : null,
                     fleet_name: typeof fleetRaw?.name === 'string' ? fleetRaw.name : null,
                     service_type: typeof d.service_type === 'string' ? d.service_type : 'drive',
@@ -178,9 +225,15 @@ export default function AdminVerifications() {
                     license_url: licUrl,
                     license_status: resolveDocStatus(d.license_status, Boolean(licUrl), globalStatus),
                     license_note: typeof d.license_note === 'string' ? d.license_note : null,
+                    license_back_url: licBackUrl,
+                    license_back_status: resolveDocStatus(d.license_back_status, Boolean(licBackUrl), globalStatus),
+                    license_back_note: typeof d.license_back_note === 'string' ? d.license_back_note : null,
                     id_card_url: idUrl,
                     id_card_status: resolveDocStatus(d.id_card_status, Boolean(idUrl), globalStatus),
                     id_card_note: typeof d.id_card_note === 'string' ? d.id_card_note : null,
+                    id_card_back_url: idBackUrl,
+                    id_card_back_status: resolveDocStatus(d.id_card_back_status, Boolean(idBackUrl), globalStatus),
+                    id_card_back_note: typeof d.id_card_back_note === 'string' ? d.id_card_back_note : null,
                     vehicle_photo_url: vehUrl,
                     vehicle_photo_status: resolveDocStatus(d.vehicle_photo_status, Boolean(vehUrl), globalStatus),
                     vehicle_photo_note: typeof d.vehicle_photo_note === 'string' ? d.vehicle_photo_note : null,
@@ -206,42 +259,24 @@ export default function AdminVerifications() {
     }, [fetchDrivers]);
 
     const openDocument = async (driver: DriverVerificationRow, target: DocTarget) => {
-        const urlOrPath =
-            target === 'license'
-                ? driver.license_url
-                : target === 'id_card'
-                  ? driver.id_card_url
-                  : driver.vehicle_photo_url;
-        if (!urlOrPath) return;
-
-        const docStatus =
-            target === 'license'
-                ? driver.license_status
-                : target === 'id_card'
-                  ? driver.id_card_status
-                  : driver.vehicle_photo_status;
-        const docNote =
-            target === 'license'
-                ? driver.license_note
-                : target === 'id_card'
-                  ? driver.id_card_note
-                  : driver.vehicle_photo_note;
+        const fields = getDocFields(driver, target);
+        if (!fields.url) return;
 
         setPreview({
             open: true,
             driver,
             target,
             title: DOC_LABEL[target],
-            subtitle: `${driver.first_name} ${driver.last_name}`.trim() + ` · ${driver.phone}`,
+            subtitle: `${driver.first_name} ${driver.last_name}`.trim() + (driver.phone ? ` · ${driver.phone}` : ''),
             url: null,
-            rawPath: urlOrPath,
+            rawPath: fields.url,
             loading: true,
             error: null,
-            status: docStatus,
-            note: docNote,
+            status: fields.status,
+            note: fields.note,
         });
 
-        const signed = await getSignedStorageDocumentUrl(urlOrPath);
+        const signed = await getSignedStorageDocumentUrl(fields.url);
         setPreview((curr) => ({
             ...curr,
             url: signed,
@@ -268,7 +303,6 @@ export default function AdminVerifications() {
 
             if (rpcErr) {
                 if (rpcErr.code === 'PGRST202' || rpcErr.code === '42883') {
-                    // Fallback for legacy schema / mocked REST endpoints
                     if (target === 'driver') {
                         const { error: directErr } = await supabase
                             .from('drivers')
@@ -315,70 +349,76 @@ export default function AdminVerifications() {
         }
     };
 
-    const counts = useMemo(() => {
-        let pending = 0;
-        let incomplete = 0;
-        let approved = 0;
-        let rejected = 0;
-        for (const d of allDrivers) {
-            const hasFiles = Boolean(d.license_url || d.id_card_url || d.vehicle_photo_url);
-            if (d.document_status === 'APPROVED') approved += 1;
-            else if (d.document_status === 'REJECTED') rejected += 1;
-            else if (hasFiles) pending += 1;
-            else incomplete += 1;
+    const sendNudge = async (driver: DriverVerificationRow) => {
+        setNudgingId(driver.id);
+        setFeedback(null);
+        try {
+            const { data, error } = await supabase.rpc('send_driver_onboarding_nudge', {
+                p_driver_id: driver.id,
+            });
+            if (error) throw error;
+            const res = (data && typeof data === 'object' ? data : {}) as { sent?: boolean; reason?: string };
+            if (res.sent) {
+                setFeedback({
+                    type: 'ok',
+                    text: `Lembrete personalizado enviado para ${driver.first_name}!`,
+                });
+            } else {
+                setFeedback({
+                    type: 'ok',
+                    text: `Nenhum lembrete necessário para ${driver.first_name}.`,
+                });
+            }
+        } catch (err) {
+            setFeedback({
+                type: 'error',
+                text: formatSupabaseError(err, 'Erro ao enviar lembrete automático.'),
+            });
+        } finally {
+            setNudgingId(null);
         }
-        return { pending, incomplete, approved, rejected };
+    };
+
+    const classified = useMemo(() => {
+        const hasAnyFile = (d: DriverVerificationRow) =>
+            Boolean(d.license_url || d.license_back_url || d.id_card_url || d.id_card_back_url || d.vehicle_photo_url);
+
+        return allDrivers.map((driver) => {
+            const progress = computeDriverOnboardingProgress(driver);
+            let bucket: VerificationTab;
+            if (driver.document_status === 'APPROVED') bucket = 'APPROVED';
+            else if (driver.document_status === 'REJECTED') bucket = 'REJECTED';
+            else if (progress.isAllDocsSent) bucket = 'READY';
+            else if (hasAnyFile(driver)) bucket = 'PARTIAL';
+            else bucket = 'EMPTY';
+            return { driver, progress, bucket };
+        });
     }, [allDrivers]);
 
-    const filteredDrivers = useMemo(() => {
+    const counts = useMemo(() => {
+        const c = { READY: 0, PARTIAL: 0, EMPTY: 0, APPROVED: 0, REJECTED: 0 };
+        for (const item of classified) {
+            c[item.bucket] += 1;
+        }
+        return c;
+    }, [classified]);
+
+    const filteredItems = useMemo(() => {
         const q = searchTerm.trim().toLowerCase();
-        return allDrivers.filter((d) => {
-            const hasFiles = Boolean(d.license_url || d.id_card_url || d.vehicle_photo_url);
-            const matchesTab =
-                tab === 'APPROVED'
-                    ? d.document_status === 'APPROVED'
-                    : tab === 'REJECTED'
-                      ? d.document_status === 'REJECTED'
-                      : tab === 'PENDING'
-                        ? d.document_status === 'PENDING' && hasFiles
-                        : d.document_status === 'PENDING' && !hasFiles;
-            if (!matchesTab) return false;
+        return classified.filter(({ driver, bucket }) => {
+            if (bucket !== tab) return false;
             if (!q) return true;
-            const hay = `${d.first_name} ${d.last_name} ${d.phone} ${d.vehicle_plate || ''} ${d.vehicle_make || ''} ${d.vehicle_model || ''}`.toLowerCase();
+            const hay = `${driver.first_name} ${driver.last_name} ${driver.phone} ${driver.vehicle_plate || ''} ${driver.vehicle_make || ''} ${driver.vehicle_model || ''}`.toLowerCase();
             return hay.includes(q);
         });
-    }, [allDrivers, tab, searchTerm]);
-
-    const canApproveWholeDriver = (d: DriverVerificationRow) =>
-        Boolean(d.license_url && d.id_card_url && d.vehicle_photo_url)
-        && d.license_status !== 'REJECTED'
-        && d.id_card_status !== 'REJECTED'
-        && d.vehicle_photo_status !== 'REJECTED';
+    }, [classified, tab, searchTerm]);
 
     const renderDocChip = (driver: DriverVerificationRow, target: DocTarget, shortLabel: string) => {
-        const url =
-            target === 'license'
-                ? driver.license_url
-                : target === 'id_card'
-                  ? driver.id_card_url
-                  : driver.vehicle_photo_url;
-        const st =
-            target === 'license'
-                ? driver.license_status
-                : target === 'id_card'
-                  ? driver.id_card_status
-                  : driver.vehicle_photo_status;
-
-        if (!url) {
-            const missingLabel =
-                target === 'license'
-                    ? 'Carta em falta'
-                    : target === 'id_card'
-                      ? 'BI em falta'
-                      : 'Foto em falta';
+        const fields = getDocFields(driver, target);
+        if (!fields.url) {
             return (
                 <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full border border-dashed border-gray-200 text-gray-400">
-                    {missingLabel}
+                    {DOC_MISSING_LABEL[target]}
                 </span>
             );
         }
@@ -388,13 +428,27 @@ export default function AdminVerifications() {
             <button
                 type="button"
                 onClick={() => void openDocument(driver, target)}
-                className={`inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-1 rounded-full border transition-colors ${DOC_PILL_STYLE[st]}`}
+                className={`inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-1 rounded-full border transition-colors ${DOC_PILL_STYLE[fields.status]}`}
             >
                 <Icon size={12} />
                 <span>{shortLabel}</span>
-                {st === 'APPROVED' && <Check size={11} />}
-                {st === 'REJECTED' && <X size={11} />}
+                {fields.status === 'APPROVED' && <Check size={11} />}
+                {fields.status === 'REJECTED' && <X size={11} />}
             </button>
+        );
+    };
+
+    const renderAllDocChips = (driver: DriverVerificationRow) => {
+        const licIsPdf = isPdfDocumentPath(driver.license_url);
+        const idIsPdf = isPdfDocumentPath(driver.id_card_url);
+        return (
+            <div className="flex flex-wrap gap-1.5">
+                {renderDocChip(driver, 'license', licIsPdf ? 'Carta (PDF)' : 'Carta (F)')}
+                {(!licIsPdf || driver.license_back_url) && renderDocChip(driver, 'license_back', 'Carta (V)')}
+                {renderDocChip(driver, 'id_card', idIsPdf ? 'BI (PDF)' : 'BI (F)')}
+                {(!idIsPdf || driver.id_card_back_url) && renderDocChip(driver, 'id_card_back', 'BI (V)')}
+                {renderDocChip(driver, 'vehicle_photo', 'Viatura')}
+            </div>
         );
     };
 
@@ -421,13 +475,43 @@ export default function AdminVerifications() {
         );
     };
 
+    const renderNudgeButtons = (driver: DriverVerificationRow, missingItems: string[]) => {
+        if (driver.document_status === 'APPROVED' || missingItems.length === 0) return null;
+        const waUrl = buildWhatsAppNudgeUrl(driver.phone, driver.first_name, missingItems);
+
+        return (
+            <div className="flex items-center gap-1.5">
+                <button
+                    type="button"
+                    disabled={nudgingId === driver.id}
+                    onClick={() => void sendNudge(driver)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[11px] font-extrabold disabled:opacity-50"
+                >
+                    <Bell size={12} />
+                    {nudgingId === driver.id ? 'A enviar…' : 'Lembrar agora'}
+                </button>
+                {waUrl && (
+                    <a
+                        href={waUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[#10d772]/15 hover:bg-[#10d772]/25 border border-[#10d772]/40 text-[#0a9e52] text-[11px] font-extrabold"
+                    >
+                        <MessageCircle size={12} />
+                        WhatsApp
+                    </a>
+                )}
+            </div>
+        );
+    };
+
     return (
         <div className="space-y-6">
             <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                     <h1 className="text-2xl font-black text-[#101b0d] tracking-tight">Verificação de Motoristas</h1>
                     <p className="text-sm text-gray-500">
-                        Inspeccione Carta, BI e Foto da Viatura individualmente antes de aprovar a entrada online.
+                        Revise frente e verso (ou PDF único) de Carta, BI e Foto da Viatura antes de aprovar.
                     </p>
                 </div>
                 <Button
@@ -449,17 +533,18 @@ export default function AdminVerifications() {
                 <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
                     {(
                         [
-                            { id: 'PENDING', label: `Pendentes (${counts.pending})` },
-                            { id: 'INCOMPLETE', label: `Incompletos (${counts.incomplete})` },
-                            { id: 'APPROVED', label: `Aprovados (${counts.approved})` },
-                            { id: 'REJECTED', label: `Rejeitados (${counts.rejected})` },
+                            { id: 'READY', label: `Prontos (${counts.READY})` },
+                            { id: 'PARTIAL', label: `Parciais (${counts.PARTIAL})` },
+                            { id: 'EMPTY', label: `Sem envios (${counts.EMPTY})` },
+                            { id: 'APPROVED', label: `Aprovados (${counts.APPROVED})` },
+                            { id: 'REJECTED', label: `Rejeitados (${counts.REJECTED})` },
                         ] as const
                     ).map((item) => (
                         <button
                             key={item.id}
                             type="button"
                             onClick={() => setTab(item.id)}
-                            className={`px-4 py-2 rounded-full text-xs font-extrabold whitespace-nowrap transition-all ${
+                            className={`px-3.5 py-2 rounded-full text-xs font-extrabold whitespace-nowrap transition-all ${
                                 tab === item.id
                                     ? 'bg-[#101b0d] text-white'
                                     : 'bg-white border border-gray-200/80 text-gray-600'
@@ -486,30 +571,22 @@ export default function AdminVerifications() {
                 <div className="bg-white rounded-3xl p-10 text-center text-sm text-gray-400 border border-gray-200/80">
                     A carregar verificações…
                 </div>
-            ) : filteredDrivers.length === 0 ? (
+            ) : filteredItems.length === 0 ? (
                 <div className="bg-white rounded-3xl p-10 text-center border border-dashed border-gray-200 space-y-2.5">
                     <ShieldCheck size={30} className="mx-auto text-[#0a9e52]" />
                     <p className="font-extrabold text-sm text-[#101b0d]">
-                        {tab === 'PENDING'
-                            ? 'Nenhum documento por aprovar neste momento.'
+                        {tab === 'READY'
+                            ? 'Nenhum motorista pronto para aprovar neste momento.'
                             : 'Nenhum motorista encontrado nesta secção.'}
                     </p>
-                    {tab === 'PENDING' && counts.incomplete > 0 && (
-                        <div className="space-y-2 pt-1">
-                            <p className="text-xs text-gray-500">
-                                {counts.incomplete}{' '}
-                                {counts.incomplete === 1
-                                    ? 'motorista ainda não carregou os 3 documentos obrigatórios.'
-                                    : 'motoristas ainda não carregaram os 3 documentos obrigatórios.'}
-                            </p>
-                            <button
-                                type="button"
-                                onClick={() => setTab('INCOMPLETE')}
-                                className="inline-flex items-center px-4 py-2 rounded-full bg-[#101b0d] text-white text-xs font-extrabold hover:bg-black transition-colors"
-                            >
-                                Ver incompletos ({counts.incomplete})
-                            </button>
-                        </div>
+                    {tab === 'READY' && counts.PARTIAL > 0 && (
+                        <button
+                            type="button"
+                            onClick={() => setTab('PARTIAL')}
+                            className="inline-flex items-center px-4 py-2 rounded-full bg-[#101b0d] text-white text-xs font-extrabold hover:bg-black transition-colors"
+                        >
+                            Ver parciais ({counts.PARTIAL})
+                        </button>
                     )}
                 </div>
             ) : (
@@ -521,13 +598,13 @@ export default function AdminVerifications() {
                                 <thead className="bg-[#f7f8f6] border-b border-gray-200/70 text-[11px] font-extrabold uppercase tracking-wider text-gray-500">
                                     <tr>
                                         <th className="p-4">Motorista &amp; Viatura</th>
-                                        <th className="p-4">Documentos Privados (Clique para rever)</th>
-                                        <th className="p-4 text-right">Decisão Final</th>
+                                        <th className="p-4">Documentos Privados (Frente / Verso)</th>
+                                        <th className="p-4 text-right">Acções</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-gray-100">
-                                    {filteredDrivers.map((driver) => {
-                                        const approvable = canApproveWholeDriver(driver);
+                                    {filteredItems.map(({ driver, progress }) => {
+                                        const approvable = progress.isAllDocsSent && !progress.hasRejectedItem;
                                         return (
                                             <tr key={driver.id} className="hover:bg-[#f7f8f6]/60 transition-colors">
                                                 <td className="p-4">
@@ -542,17 +619,16 @@ export default function AdminVerifications() {
                                                             <div className="font-extrabold text-sm text-[#101b0d]">
                                                                 {driver.first_name} {driver.last_name}
                                                             </div>
-                                                            <div className="text-xs text-gray-500">{driver.phone}</div>
+                                                            <div className="text-xs text-gray-500">
+                                                                {driver.phone || 'Sem telemóvel'}
+                                                            </div>
                                                             {renderVehicleSummary(driver)}
                                                         </div>
                                                     </div>
                                                 </td>
-                                                <td className="p-4">
-                                                    <div className="flex flex-wrap gap-2">
-                                                        {renderDocChip(driver, 'license', 'Carta')}
-                                                        {renderDocChip(driver, 'id_card', 'BI')}
-                                                        {renderDocChip(driver, 'vehicle_photo', 'Viatura')}
-                                                    </div>
+                                                <td className="p-4 space-y-2">
+                                                    {renderAllDocChips(driver)}
+                                                    {renderNudgeButtons(driver, progress.missingItems)}
                                                 </td>
                                                 <td className="p-4 text-right">
                                                     <div className="flex justify-end gap-2">
@@ -573,17 +649,21 @@ export default function AdminVerifications() {
                                                                 type="button"
                                                                 size="sm"
                                                                 disabled={busyId === driver.id || !approvable}
-                                                                title={approvable ? 'Aprovar todos os anexos e libertar motorista' : 'Faltam anexos ou existem documentos rejeitados'}
+                                                                title={
+                                                                    approvable
+                                                                        ? 'Aprovar todos os anexos e libertar motorista'
+                                                                        : `Em falta: ${progress.missingItems.join(', ')}`
+                                                                }
                                                                 className="rounded-full bg-[#101b0d] hover:bg-black text-white text-xs font-extrabold disabled:opacity-45"
                                                                 onClick={() => void runReview(driver, 'driver', 'APPROVED')}
                                                             >
-                                                                <Check size={14} className="mr-1 text-[#10d772]" /> Aprovar Motorista
+                                                                <Check size={14} className="mr-1 text-[#10d772]" /> Aprovar
                                                             </Button>
                                                         )}
                                                     </div>
                                                     {!approvable && driver.document_status !== 'APPROVED' && (
                                                         <p className="text-[10px] font-semibold text-gray-400 mt-1.5">
-                                                            Requer Carta, BI e Foto sem rejeições
+                                                            Falta: {progress.missingItems.join(', ')}
                                                         </p>
                                                     )}
                                                 </td>
@@ -597,8 +677,8 @@ export default function AdminVerifications() {
 
                     {/* Mobile Cards */}
                     <div className="md:hidden space-y-3">
-                        {filteredDrivers.map((driver) => {
-                            const approvable = canApproveWholeDriver(driver);
+                        {filteredItems.map(({ driver, progress }) => {
+                            const approvable = progress.isAllDocsSent && !progress.hasRejectedItem;
                             return (
                                 <div
                                     key={driver.id}
@@ -615,20 +695,19 @@ export default function AdminVerifications() {
                                             <div className="font-extrabold text-sm text-[#101b0d] truncate">
                                                 {driver.first_name} {driver.last_name}
                                             </div>
-                                            <div className="text-xs text-gray-500">{driver.phone}</div>
+                                            <div className="text-xs text-gray-500">
+                                                {driver.phone || 'Sem telemóvel'}
+                                            </div>
                                             {renderVehicleSummary(driver)}
                                         </div>
                                     </div>
 
-                                    <div className="flex flex-wrap gap-2">
-                                        {renderDocChip(driver, 'license', 'Carta')}
-                                        {renderDocChip(driver, 'id_card', 'BI')}
-                                        {renderDocChip(driver, 'vehicle_photo', 'Viatura')}
-                                    </div>
+                                    {renderAllDocChips(driver)}
+                                    {renderNudgeButtons(driver, progress.missingItems)}
 
                                     {!approvable && driver.document_status !== 'APPROVED' && (
-                                        <p className="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200/70 rounded-2xl px-3 py-2">
-                                            Carregue os 3 documentos obrigatórios (Carta, BI e Foto da Viatura) sem rejeições para activar a aprovação.
+                                        <p className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200/70 rounded-2xl px-3 py-2">
+                                            Em falta: {progress.missingItems.join(', ')}
                                         </p>
                                     )}
 
